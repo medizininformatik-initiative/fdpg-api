@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Document, Model } from 'mongoose';
@@ -25,6 +25,7 @@ import { DataDeliveryEventService } from './events/data-delivery/data-delivery-e
 import { Location } from '../location/schema/location.schema';
 import { PublicationNotificationService } from './events/publications/publication-notification.service';
 import { ReportNotificationService } from './events/reports/report-notification.service';
+import { isEmailSuppressed } from './is-email-suppressed.util';
 
 type MongoDocument = Document<unknown, unknown, unknown> & { _id: unknown };
 type ProposalMeta = Omit<Proposal, 'userProject'>;
@@ -32,6 +33,8 @@ type ProposalMetaDocument = Promise<ProposalMeta & MongoDocument>;
 
 @Injectable()
 export class EventEngineService {
+  private readonly logger = new Logger(EventEngineService.name);
+
   constructor(
     @InjectModel(Proposal.name)
     private proposalModel: Model<ProposalDocument>,
@@ -62,7 +65,23 @@ export class EventEngineService {
     return this.proposalModel.findById(proposalId, { userProject: 0 });
   }
 
+  // Callers have saved every other effect before they call the engine, so
+  // returning here stops only the sending.
+  private skipForCopiedRegistration(
+    proposal: Pick<Proposal, '_id' | 'type' | 'registerInfo'> | null | undefined,
+    event: string,
+  ): boolean {
+    if (!isEmailSuppressed(proposal)) {
+      return false;
+    }
+    this.logger.log(`No e-mail for copied registration ${proposal._id}: ${event}`);
+    return true;
+  }
+
   async handleProposalStatusChange(proposal: Proposal) {
+    if (this.skipForCopiedRegistration(proposal, `handleProposalStatusChange:${proposal?.status}`)) {
+      return;
+    }
     if (proposal) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.statusChangeService.handleStatusChange(proposal, proposalUrl);
@@ -70,6 +89,9 @@ export class EventEngineService {
   }
 
   async handleProposalLockChange(proposal: Proposal) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalLockChange')) {
+      return;
+    }
     if (proposal) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.proposalLockService.handleProposalLockChange(proposal, proposalUrl);
@@ -79,8 +101,10 @@ export class EventEngineService {
   async handleProposalStatusSchedule(event: Schedule) {
     const proposal = await this.getProposalMetaDataById(event.referenceDocumentId);
     if (proposal) {
-      const proposalUrl = this.getProposalUrl(proposal);
-      await this.statusReminderService.handleStatusReminder(proposal, proposalUrl, event);
+      if (!this.skipForCopiedRegistration(proposal, `handleProposalStatusSchedule:${event.type}`)) {
+        const proposalUrl = this.getProposalUrl(proposal);
+        await this.statusReminderService.handleStatusReminder(proposal, proposalUrl, event);
+      }
 
       proposal.scheduledEvents = proposal.scheduledEvents.filter(
         (eventsOnProposal) => eventsOnProposal.scheduleId !== event._id.toString(),
@@ -90,6 +114,9 @@ export class EventEngineService {
   }
 
   async handleProposalDizApproval(proposal: Proposal, vote: boolean, location: string) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalDizApproval')) {
+      return;
+    }
     if (proposal) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.locationVoteService.handleDizApproval(proposal, vote, location, proposalUrl);
@@ -97,6 +124,9 @@ export class EventEngineService {
   }
 
   async handleProposalSecondDizApproval(proposal: Proposal, vote: boolean, location: string) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalSecondDizApproval')) {
+      return;
+    }
     if (proposal) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.locationVoteService.sendCompletedMailIfNecessary(proposal, vote, location, proposalUrl);
@@ -104,6 +134,9 @@ export class EventEngineService {
   }
 
   async handleProposalUacApproval(proposal: Proposal, vote: boolean, location: string) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalUacApproval')) {
+      return;
+    }
     if (proposal) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.locationVoteService.handleUacApproval(proposal, vote, location, proposalUrl);
@@ -111,6 +144,9 @@ export class EventEngineService {
   }
 
   async handleProposalContractSign(proposal: Proposal, vote: boolean, user: IRequestUser) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalContractSign')) {
+      return;
+    }
     if (proposal) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.contractingService.handleContractSign(proposal, vote, user, proposalUrl);
@@ -118,6 +154,9 @@ export class EventEngineService {
   }
 
   async handleProposalContractingSkip(proposal: Proposal) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalContractingSkip')) {
+      return;
+    }
     if (proposal) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.contractingService.handleLocationSign(proposal, proposalUrl);
@@ -125,6 +164,9 @@ export class EventEngineService {
   }
 
   async handleProposalCommentCreation(proposal: Proposal, comment: Comment, user: IRequestUser) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalCommentCreation')) {
+      return;
+    }
     if (
       (proposal && comment && user && proposal.status !== ProposalStatus.Draft) ||
       (proposal.status === ProposalStatus.Draft && comment.type === CommentType.ProposalMessageToOwner)
@@ -135,6 +177,9 @@ export class EventEngineService {
   }
 
   async handleProposalCommentAnswerCreation(proposal: Proposal, comment: Comment, answer: Answer, user: IRequestUser) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalCommentAnswerCreation')) {
+      return;
+    }
     if (
       (proposal && answer && user && proposal.status !== ProposalStatus.Draft) ||
       (proposal.status === ProposalStatus.Draft && comment.type === CommentType.ProposalMessageToOwner)
@@ -145,6 +190,9 @@ export class EventEngineService {
   }
 
   async handleProposalTaskCompletion(proposal: Proposal, comment: Comment, user: IRequestUser) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalTaskCompletion')) {
+      return;
+    }
     if (proposal && comment && user) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.commentEventService.handleTaskCompletion(proposal, comment, user, proposalUrl);
@@ -152,6 +200,9 @@ export class EventEngineService {
   }
 
   async handleProposalReportCreate(proposal: Proposal, report: ReportDto) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalReportCreate')) {
+      return;
+    }
     if (proposal && report) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.reportNotificationService.handleReportCreate(proposal, report, proposalUrl);
@@ -159,6 +210,9 @@ export class EventEngineService {
   }
 
   async handleProposalPublicationCreate(proposal: Proposal, publication: PublicationCreateDto) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalPublicationCreate')) {
+      return;
+    }
     if (proposal && publication) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.publicationNotificationService.handlePublicationCreate(proposal, publication, proposalUrl);
@@ -166,6 +220,9 @@ export class EventEngineService {
   }
 
   async handleProposalPublicationUpdate(proposal: Proposal, publicationId: string, publication: PublicationUpdateDto) {
+    if (this.skipForCopiedRegistration(proposal, 'handleProposalPublicationUpdate')) {
+      return;
+    }
     if (proposal && publication) {
       const proposalUrl = this.getProposalUrl(proposal);
       await this.publicationNotificationService.handlePublicationUpdate(proposal, publication, proposalUrl);
@@ -173,21 +230,33 @@ export class EventEngineService {
   }
 
   async handleDeadlineChange(proposal: Proposal, changeList: Record<DueDateEnum, Date | null>) {
+    if (this.skipForCopiedRegistration(proposal, 'handleDeadlineChange')) {
+      return;
+    }
     const proposalUrl = this.getProposalUrl(proposal);
     await this.deadlineEventService.sendForDeadlineChange(proposal, changeList, proposalUrl);
   }
 
   async handleDataDeliveryInitiated(proposal: Proposal, locations: Location[]) {
+    if (this.skipForCopiedRegistration(proposal, 'handleDataDeliveryInitiated')) {
+      return;
+    }
     const proposalUrl = this.getProposalUrl(proposal);
     await this.dataDeliveryEventService.handleDataDeliveryInitiated(proposal, proposalUrl, locations);
   }
 
   async handleDataDeliveryDataReady(proposal: Proposal, locations: Location[]) {
+    if (this.skipForCopiedRegistration(proposal, 'handleDataDeliveryDataReady')) {
+      return;
+    }
     const proposalUrl = this.getProposalUrl(proposal);
     await this.dataDeliveryEventService.handleDataDeliveryDataReady(proposal, proposalUrl, locations);
   }
 
   async handleDataDeliveryDataReturn(proposal: Proposal) {
+    if (this.skipForCopiedRegistration(proposal, 'handleDataDeliveryDataReturn')) {
+      return;
+    }
     const proposalUrl = this.getProposalUrl(proposal);
     await this.dataDeliveryEventService.handleDataDeliveryDataReturn(proposal, proposalUrl);
   }
@@ -195,11 +264,13 @@ export class EventEngineService {
   async handleParticipatingResearcherSummarySchedule(event: Schedule) {
     const proposal = await this.getProposalMetaDataById(event.referenceDocumentId);
     if (proposal) {
-      const proposalUrl = this.getProposalUrl(proposal);
-      const fromDate = new Date(event.dueAfter);
-      fromDate.setDate(fromDate.getDate() - 1);
-      fromDate.setHours(0, 0, 0, 0);
-      await this.participantEmailSummaryService.handleParticipatingScientistSummary(proposal, proposalUrl, fromDate);
+      if (!this.skipForCopiedRegistration(proposal, `handleParticipatingResearcherSummarySchedule:${event.type}`)) {
+        const proposalUrl = this.getProposalUrl(proposal);
+        const fromDate = new Date(event.dueAfter);
+        fromDate.setDate(fromDate.getDate() - 1);
+        fromDate.setHours(0, 0, 0, 0);
+        await this.participantEmailSummaryService.handleParticipatingScientistSummary(proposal, proposalUrl, fromDate);
+      }
 
       proposal.scheduledEvents = proposal.scheduledEvents.filter(
         (eventsOnProposal) => eventsOnProposal.scheduleId !== event._id.toString(),

@@ -5,6 +5,7 @@ import { Proposal } from 'src/modules/proposal/schema/proposal.schema';
 import { Role } from 'src/shared/enums/role.enum';
 import { StatusChangeService } from '../status-change.service';
 import { ProposalStatus } from 'src/modules/proposal/enums/proposal-status.enum';
+import { EmailCategory } from 'src/modules/email/types/email-category.enum';
 
 describe('StatusChangeService', () => {
   let statusChangeService: StatusChangeService;
@@ -83,6 +84,13 @@ describe('StatusChangeService', () => {
     ])('for status `%s`', async (status: ProposalStatus) => {
       await statusChangeService.handleStatusChange({ ...proposal, status }, proposalUrl);
       expect(emailService.send).toHaveBeenCalled();
+    });
+
+    it('should tag every mail with the status change category', async () => {
+      await statusChangeService.handleStatusChange({ ...proposal, status: ProposalStatus.FdpgCheck }, proposalUrl);
+
+      const categories = (emailService.send as jest.Mock).mock.calls.map(([mail]) => mail.categories);
+      expect(categories).toEqual([[EmailCategory.StatusChange], [EmailCategory.StatusChange]]);
     });
 
     it('should not send a mail', async () => {

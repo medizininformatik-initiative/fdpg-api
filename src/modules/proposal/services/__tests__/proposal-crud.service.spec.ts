@@ -27,6 +27,8 @@ import { CheckUniqueProposalDto } from '../../dto/check-unique-proposal.dto';
 import { ProposalFormService } from 'src/modules/proposal-form/proposal-form.service';
 import { ProposalSyncService } from '../proposal-sync.service';
 import { LocationService } from 'src/modules/location/service/location.service';
+import { ProposalType } from '../../enums/proposal-type.enum';
+import { mergeProposal } from '../../utils/merge-proposal.util';
 
 class ProposalModel {
   constructor(data) {
@@ -227,6 +229,28 @@ describe('ProposalCrudService', () => {
       );
 
       expect(result.status).toEqual(proposal.status);
+    });
+
+    it('should store false for isInternalRegistration whatever the request sends', async () => {
+      const registerInfo = { isInternalRegistration: true, originalProposalId: 'originalId', projectUrl: 'url' };
+      const createDto = {
+        projectAbbreviation: 'test',
+        status: ProposalStatus.Draft,
+        type: ProposalType.RegisteringForm,
+        registerInfo: { ...registerInfo },
+      } as any as ProposalCreateDto;
+
+      const result = await proposalCrudService.create(createDto, request.user);
+
+      expect(result.registerInfo).toEqual({ ...registerInfo, isInternalRegistration: false });
+    });
+
+    it('should not create registerInfo for a proposal without it', async () => {
+      const createDto = { projectAbbreviation: 'test', status: ProposalStatus.Draft } as any as ProposalCreateDto;
+
+      const result = await proposalCrudService.create(createDto, request.user);
+
+      expect(result.registerInfo).toBeUndefined();
     });
   });
 
@@ -448,6 +472,104 @@ describe('ProposalCrudService', () => {
         }
       },
     );
+
+    describe('isInternalRegistration', () => {
+      const proposalId = 'proposalId';
+
+      // bodyExtras holds what the request body adds; the validation pipe turns a body without
+      // registerInfo into a DTO whose registerInfo key exists and is undefined.
+      const updateWith = async (storedRegisterInfo: unknown, bodyExtras: Record<string, unknown>) => {
+        const proposalUpdate = {
+          _id: proposalId,
+          status: ProposalStatus.Draft,
+          projectAbbreviation: 'test',
+          ...bodyExtras,
+        } as any as ProposalUpdateDto;
+        const toBeUpdated = {
+          _id: proposalId,
+          status: ProposalStatus.Draft,
+          type: ProposalType.RegisteringForm,
+          ...(storedRegisterInfo ? { registerInfo: storedRegisterInfo } : {}),
+          save: jest.fn().mockReturnValue({ toObject: jest.fn().mockReturnValue({}) }),
+        } as any as ProposalDocument;
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(toBeUpdated);
+
+        await proposalCrudService.update(proposalId, proposalUpdate, request.user);
+
+        expect(mergeProposal).toHaveBeenCalledWith(toBeUpdated, proposalUpdate);
+        return proposalUpdate;
+      };
+
+      it('should keep true for a copied registration when the body sends false', async () => {
+        const merged = await updateWith(
+          { isInternalRegistration: true, originalProposalId: 'originalId' },
+          { registerInfo: { isInternalRegistration: false, originalProposalId: 'originalId', projectUrl: 'url' } },
+        );
+
+        expect(merged.registerInfo).toEqual({
+          isInternalRegistration: true,
+          originalProposalId: 'originalId',
+          projectUrl: 'url',
+        });
+      });
+
+      it('should keep false for a form registration when the body sends true', async () => {
+        const merged = await updateWith(
+          { isInternalRegistration: false },
+          { registerInfo: { isInternalRegistration: true, projectUrl: 'url' } },
+        );
+
+        expect(merged.registerInfo).toEqual({ isInternalRegistration: false, projectUrl: 'url' });
+      });
+
+      it('should store false when nothing is stored and the body sends true', async () => {
+        const merged = await updateWith(undefined, { registerInfo: { isInternalRegistration: true } });
+
+        expect(merged.registerInfo).toEqual({ isInternalRegistration: false });
+      });
+
+      it('should change nothing when the body sends the stored value', async () => {
+        const body = { isInternalRegistration: true, originalProposalId: 'originalId', projectUrl: 'url' };
+        const expected = JSON.parse(JSON.stringify(body));
+
+        const merged = await updateWith(
+          { isInternalRegistration: true, originalProposalId: 'originalId' },
+          { registerInfo: body },
+        );
+
+        expect(merged).toEqual({
+          _id: proposalId,
+          status: ProposalStatus.Draft,
+          projectAbbreviation: 'test',
+          registerInfo: expected,
+        });
+      });
+
+      it('should not add registerInfo to a body without it', async () => {
+        const merged = await updateWith({ isInternalRegistration: true }, {});
+
+        expect(merged.registerInfo).toBeUndefined();
+      });
+
+      it.each([
+        ['undefined', undefined],
+        ['null', null],
+      ])('should keep the stored registerInfo of a copy when the body sends %s', async (_label, value) => {
+        const merged = await updateWith(
+          { isInternalRegistration: true, originalProposalId: 'originalId' },
+          { registerInfo: value },
+        );
+
+        expect('registerInfo' in merged).toBe(false);
+      });
+
+      it('should leave a missing registerInfo as today for a form registration', async () => {
+        const merged = await updateWith({ isInternalRegistration: false }, { registerInfo: undefined });
+
+        expect('registerInfo' in merged).toBe(true);
+        expect(merged.registerInfo).toBeUndefined();
+      });
+    });
   });
 
   describe('delete', () => {

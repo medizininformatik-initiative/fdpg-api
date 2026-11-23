@@ -55,6 +55,7 @@ export class ProposalCrudService {
 
   async create(createProposalDto: ProposalCreateDto, user: IRequestUser): Promise<ProposalGetDto> {
     const createdProposal = new this.proposalModel(createProposalDto) as ProposalDocument;
+    this.keepServerOwnedRegisterInfo(createdProposal.registerInfo, false);
     createdProposal.version = { mayor: 0, minor: 0 };
     createdProposal.ownerId = user.userId;
     createdProposal.ownerName = user.fullName;
@@ -81,6 +82,17 @@ export class ProposalCrudService {
       groups: [ProposalValidation.IsOutput],
       selectedDataSources: [...(saveResult.selectedDataSources ? saveResult.selectedDataSources : [])],
     } as ClassTransformOptions);
+  }
+
+  // Only RegistrationFormCopyService marks a registration as copied, so the
+  // value a request body sends is replaced by the server-owned one.
+  private keepServerOwnedRegisterInfo(
+    registerInfo: { isInternalRegistration?: boolean } | undefined,
+    isInternalRegistration: boolean,
+  ): void {
+    if (registerInfo) {
+      registerInfo.isInternalRegistration = isInternalRegistration;
+    }
   }
 
   async findDocument(
@@ -176,6 +188,15 @@ export class ProposalCrudService {
       validateStatusChange(toBeUpdated, updateProposalDto.status, user);
     }
 
+    // Without registerInfo in the body the merge would clear it and turn a copied
+    // registration into a form registration, so a copy keeps its stored registerInfo.
+    if (toBeUpdated.registerInfo?.isInternalRegistration === true && !updateProposalDto.registerInfo) {
+      delete updateProposalDto.registerInfo;
+    }
+    this.keepServerOwnedRegisterInfo(
+      updateProposalDto.registerInfo,
+      toBeUpdated.registerInfo?.isInternalRegistration ?? false,
+    );
     mergeProposal(toBeUpdated, updateProposalDto);
 
     // Handle DIFE dataSourceLocaleId

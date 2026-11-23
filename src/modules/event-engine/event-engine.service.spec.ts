@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { getModelToken } from '@nestjs/mongoose';
 import { TestingModule, Test } from '@nestjs/testing';
@@ -17,6 +18,9 @@ import { DeadlineEventService } from './events/deadlines/deadline-event.service'
 import { ParticipantEmailSummaryService } from './events/summary/participant-email-summary.service';
 import { DataDeliveryEventService } from './events/data-delivery/data-delivery-event.service';
 import { Location } from '../location/schema/location.schema';
+import { ProposalStatus } from '../proposal/enums/proposal-status.enum';
+import { ProposalType } from '../proposal/enums/proposal-type.enum';
+import { ScheduleType } from '../scheduler/enums/schedule-type.enum';
 
 describe('EventEngineService', () => {
   let eventEngineService: EventEngineService;
@@ -81,6 +85,7 @@ describe('EventEngineService', () => {
           useValue: {
             handleDizApproval: jest.fn(),
             handleUacApproval: jest.fn(),
+            sendCompletedMailIfNecessary: jest.fn(),
           },
         },
         {
@@ -205,6 +210,18 @@ describe('EventEngineService', () => {
     const location = 'UKL';
     await eventEngineService.handleProposalDizApproval(proposal as any, vote, location);
     expect(locationVoteService.handleDizApproval).toHaveBeenCalledWith(proposal, vote, location, expectedUrl);
+  });
+
+  it('should handleProposalSecondDizApproval', async () => {
+    const vote = true;
+    const location = 'UKL';
+    await eventEngineService.handleProposalSecondDizApproval(proposal as any, vote, location);
+    expect(locationVoteService.sendCompletedMailIfNecessary).toHaveBeenCalledWith(
+      proposal,
+      vote,
+      location,
+      expectedUrl,
+    );
   });
 
   it('should handleProposalUacApproval', async () => {
@@ -344,5 +361,293 @@ describe('EventEngineService', () => {
       expectedFromDate,
     );
     expect(saveMock).toHaveBeenCalled();
+  });
+
+  describe('copied registrations', () => {
+    const suppressionPrefix = 'No e-mail for copied registration';
+
+    type Fixture = {
+      _id: string;
+      status: ProposalStatus;
+      type: ProposalType;
+      registerInfo?: { isInternalRegistration: boolean; originalProposalId?: string };
+    };
+
+    const copiedRegistration: Fixture = {
+      _id: 'copiedRegistrationId',
+      status: ProposalStatus.FdpgCheck,
+      type: ProposalType.RegisteringForm,
+      registerInfo: { isInternalRegistration: true, originalProposalId: 'proposalId' },
+    };
+    const formRegistration: Fixture = {
+      _id: 'formRegistrationId',
+      status: ProposalStatus.FdpgCheck,
+      type: ProposalType.RegisteringForm,
+      registerInfo: { isInternalRegistration: false },
+    };
+    const applicationForm: Fixture = {
+      _id: 'applicationFormId',
+      status: ProposalStatus.FdpgCheck,
+      type: ProposalType.ApplicationForm,
+    };
+
+    const vote = true;
+    const location = 'UKL';
+    const user = { name: 'Test' } as any;
+    const comment = { content: 'comment' } as any;
+    const answer = { content: 'answer' } as any;
+    const report = { content: 'report' } as any;
+    const publication = { content: 'publication' } as any;
+    const changeList = { DUE_DAYS_LOCATION_CHECK: new Date('2024-01-01') } as any;
+    const statusScheduleEvent = {
+      type: ScheduleType.ReminderFdpgCheck,
+      referenceDocumentId: 'referenceDocumentId',
+      _id: { toString: () => 'scheduleId' },
+    } as any;
+    const summaryScheduleEvent = {
+      type: ScheduleType.ParticipatingResearcherSummary,
+      referenceDocumentId: 'referenceDocumentId',
+      dueAfter: new Date('2024-01-15T10:00:00Z'),
+      _id: { toString: () => 'scheduleId' },
+    } as any;
+    const expectedFromDate = new Date(summaryScheduleEvent.dueAfter);
+    expectedFromDate.setDate(expectedFromDate.getDate() - 1);
+    expectedFromDate.setHours(0, 0, 0, 0);
+
+    const urlOf = (fixture: Fixture) => `PORTAL_HOST/proposals/${fixture._id}/details`;
+
+    const loadFromDatabase = (fixture: Fixture) => {
+      const document = {
+        ...fixture,
+        save: jest.fn(),
+        scheduledEvents: [{ scheduleId: 'scheduleId' }, { scheduleId: 'scheduleId2' }],
+      };
+      jest.spyOn(proposalModel, 'findById').mockResolvedValueOnce(document as any);
+      return document;
+    };
+
+    type GuardCase = {
+      method: string;
+      event?: (fixture: Fixture) => string;
+      call: (fixture: Fixture) => Promise<void>;
+      delegate: () => unknown;
+      expectedArgs: (fixture: Fixture) => unknown[];
+    };
+
+    // One row per public engine method. The completeness test below fails when a
+    // new handler is added without a row here, and so without the guard.
+    const guardCases: GuardCase[] = [
+      {
+        method: 'handleProposalStatusChange',
+        event: (fixture) => `handleProposalStatusChange:${fixture.status}`,
+        call: (fixture) => eventEngineService.handleProposalStatusChange(fixture as any),
+        delegate: () => statusChangeService.handleStatusChange,
+        expectedArgs: (fixture) => [fixture, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalLockChange',
+        call: (fixture) => eventEngineService.handleProposalLockChange(fixture as any),
+        delegate: () => proposalLockService.handleProposalLockChange,
+        expectedArgs: (fixture) => [fixture, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalStatusSchedule',
+        event: () => `handleProposalStatusSchedule:${ScheduleType.ReminderFdpgCheck}`,
+        call: (fixture) => {
+          loadFromDatabase(fixture);
+          return eventEngineService.handleProposalStatusSchedule(statusScheduleEvent);
+        },
+        delegate: () => statusReminderService.handleStatusReminder,
+        expectedArgs: (fixture) => [expect.objectContaining({ _id: fixture._id }), urlOf(fixture), statusScheduleEvent],
+      },
+      {
+        method: 'handleProposalDizApproval',
+        call: (fixture) => eventEngineService.handleProposalDizApproval(fixture as any, vote, location),
+        delegate: () => locationVoteService.handleDizApproval,
+        expectedArgs: (fixture) => [fixture, vote, location, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalSecondDizApproval',
+        call: (fixture) => eventEngineService.handleProposalSecondDizApproval(fixture as any, vote, location),
+        delegate: () => locationVoteService.sendCompletedMailIfNecessary,
+        expectedArgs: (fixture) => [fixture, vote, location, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalUacApproval',
+        call: (fixture) => eventEngineService.handleProposalUacApproval(fixture as any, vote, location),
+        delegate: () => locationVoteService.handleUacApproval,
+        expectedArgs: (fixture) => [fixture, vote, location, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalContractSign',
+        call: (fixture) => eventEngineService.handleProposalContractSign(fixture as any, vote, user),
+        delegate: () => contractingService.handleContractSign,
+        expectedArgs: (fixture) => [fixture, vote, user, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalContractingSkip',
+        call: (fixture) => eventEngineService.handleProposalContractingSkip(fixture as any),
+        delegate: () => contractingService.handleLocationSign,
+        expectedArgs: (fixture) => [fixture, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalCommentCreation',
+        call: (fixture) => eventEngineService.handleProposalCommentCreation(fixture as any, comment, user),
+        delegate: () => commentEventService.handleCommentCreation,
+        expectedArgs: (fixture) => [fixture, comment, user, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalCommentAnswerCreation',
+        call: (fixture) =>
+          eventEngineService.handleProposalCommentAnswerCreation(fixture as any, comment, answer, user),
+        delegate: () => commentAnswerEventService.handleCommentAnswerCreation,
+        expectedArgs: (fixture) => [fixture, comment, answer, user, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalTaskCompletion',
+        call: (fixture) => eventEngineService.handleProposalTaskCompletion(fixture as any, comment, user),
+        delegate: () => commentEventService.handleTaskCompletion,
+        expectedArgs: (fixture) => [fixture, comment, user, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalReportCreate',
+        call: (fixture) => eventEngineService.handleProposalReportCreate(fixture as any, report),
+        delegate: () => reportNotificationService.handleReportCreate,
+        expectedArgs: (fixture) => [fixture, report, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalPublicationCreate',
+        call: (fixture) => eventEngineService.handleProposalPublicationCreate(fixture as any, publication),
+        delegate: () => publicationNotificationService.handlePublicationCreate,
+        expectedArgs: (fixture) => [fixture, publication, urlOf(fixture)],
+      },
+      {
+        method: 'handleProposalPublicationUpdate',
+        call: (fixture) => eventEngineService.handleProposalPublicationUpdate(fixture as any, 'pub-123', publication),
+        delegate: () => publicationNotificationService.handlePublicationUpdate,
+        expectedArgs: (fixture) => [fixture, publication, urlOf(fixture)],
+      },
+      {
+        method: 'handleDeadlineChange',
+        call: (fixture) => eventEngineService.handleDeadlineChange(fixture as any, changeList),
+        delegate: () => deadlineEventService.sendForDeadlineChange,
+        expectedArgs: (fixture) => [fixture, changeList, urlOf(fixture)],
+      },
+      {
+        method: 'handleDataDeliveryInitiated',
+        call: (fixture) => eventEngineService.handleDataDeliveryInitiated(fixture as any, locations),
+        delegate: () => dataDeliveryEventService.handleDataDeliveryInitiated,
+        expectedArgs: (fixture) => [fixture, urlOf(fixture), locations],
+      },
+      {
+        method: 'handleDataDeliveryDataReady',
+        call: (fixture) => eventEngineService.handleDataDeliveryDataReady(fixture as any, locations),
+        delegate: () => dataDeliveryEventService.handleDataDeliveryDataReady,
+        expectedArgs: (fixture) => [fixture, urlOf(fixture), locations],
+      },
+      {
+        method: 'handleDataDeliveryDataReturn',
+        call: (fixture) => eventEngineService.handleDataDeliveryDataReturn(fixture as any),
+        delegate: () => dataDeliveryEventService.handleDataDeliveryDataReturn,
+        expectedArgs: (fixture) => [fixture, urlOf(fixture)],
+      },
+      {
+        method: 'handleParticipatingResearcherSummarySchedule',
+        event: () => `handleParticipatingResearcherSummarySchedule:${ScheduleType.ParticipatingResearcherSummary}`,
+        call: (fixture) => {
+          loadFromDatabase(fixture);
+          return eventEngineService.handleParticipatingResearcherSummarySchedule(summaryScheduleEvent);
+        },
+        delegate: () => participantEmailSummaryService.handleParticipatingScientistSummary,
+        expectedArgs: (fixture) => [expect.objectContaining({ _id: fixture._id }), urlOf(fixture), expectedFromDate],
+      },
+    ];
+
+    let logSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      logSpy.mockRestore();
+    });
+
+    const suppressionLines = () =>
+      logSpy.mock.calls
+        .map(([message]) => message)
+        .filter((message) => typeof message === 'string' && message.startsWith(suppressionPrefix));
+
+    it.each(guardCases)(
+      '$method sends nothing for a copied registration and logs it once',
+      async ({ method, event, call, delegate }) => {
+        await call(copiedRegistration);
+
+        expect(delegate()).not.toHaveBeenCalled();
+        const eventName = event ? event(copiedRegistration) : method;
+        expect(logSpy).toHaveBeenCalledTimes(1);
+        expect(logSpy).toHaveBeenCalledWith(`${suppressionPrefix} ${copiedRegistration._id}: ${eventName}`);
+      },
+    );
+
+    describe.each([
+      ['a form registration', formRegistration],
+      ['a proposal', applicationForm],
+    ])('for %s', (_label, fixture) => {
+      it.each(guardCases)('$method delegates as today', async ({ call, delegate, expectedArgs }) => {
+        await call(fixture);
+
+        expect(delegate()).toHaveBeenCalledTimes(1);
+        expect(delegate()).toHaveBeenCalledWith(...expectedArgs(fixture));
+        expect(suppressionLines()).toEqual([]);
+      });
+    });
+
+    it.each([
+      {
+        method: 'handleProposalStatusSchedule',
+        call: () => eventEngineService.handleProposalStatusSchedule(statusScheduleEvent),
+        delegate: () => statusReminderService.handleStatusReminder,
+      },
+      {
+        method: 'handleParticipatingResearcherSummarySchedule',
+        call: () => eventEngineService.handleParticipatingResearcherSummarySchedule(summaryScheduleEvent),
+        delegate: () => participantEmailSummaryService.handleParticipatingScientistSummary,
+      },
+    ])('$method still removes the processed event from a copied registration', async ({ call, delegate }) => {
+      const document = loadFromDatabase(copiedRegistration);
+
+      await call();
+
+      expect(delegate()).not.toHaveBeenCalled();
+      expect(document.scheduledEvents).toEqual([{ scheduleId: 'scheduleId2' }]);
+      expect(document.save).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      {
+        method: 'handleProposalStatusChange',
+        call: () => eventEngineService.handleProposalStatusChange(null),
+        delegate: () => statusChangeService.handleStatusChange,
+      },
+      {
+        method: 'handleProposalLockChange',
+        call: () => eventEngineService.handleProposalLockChange(null),
+        delegate: () => proposalLockService.handleProposalLockChange,
+      },
+    ])('$method does nothing for a missing proposal', async ({ call, delegate }) => {
+      await expect(call()).resolves.toBeUndefined();
+
+      expect(delegate()).not.toHaveBeenCalled();
+      expect(suppressionLines()).toEqual([]);
+    });
+
+    it('has a guard case for every public handler', () => {
+      const handlers = Object.getOwnPropertyNames(EventEngineService.prototype)
+        .filter((name) => name.startsWith('handle'))
+        .sort();
+
+      expect(handlers).toEqual(guardCases.map(({ method }) => method).sort());
+    });
   });
 });
