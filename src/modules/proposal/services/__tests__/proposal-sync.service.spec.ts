@@ -566,6 +566,148 @@ describe('ProposalSyncService', () => {
     });
   });
 
+  describe('featured_media', () => {
+    // Earlier tests sync proposals that share mockProposal.registerInfo, and a successful sync writes
+    // acptPluginId into it. Copy it before any test runs, so every sync here starts unsynced.
+    const unsyncedRegisterInfo = { ...mockProposal.registerInfo };
+
+    const syncWith = async (
+      registerInfo: Partial<ProposalDocument['registerInfo']> = {},
+      wordPressIds: { researcher?: string | null; location?: string | null } = {},
+    ) => {
+      const proposal = {
+        ...mockProposal,
+        registerInfo: { ...unsyncedRegisterInfo, ...registerInfo },
+        save: jest.fn().mockResolvedValue(mockProposal),
+      };
+      mockFindById.mockResolvedValue(proposal);
+      mockFindResearcherByName.mockResolvedValue(
+        wordPressIds.researcher === undefined ? 'researcher-wp-id' : wordPressIds.researcher,
+      );
+      mockFindLocationByName.mockResolvedValue(
+        wordPressIds.location === undefined ? 'location-wp-id' : wordPressIds.location,
+      );
+      mockCreateProject.mockResolvedValue({ id: 'project-wp-id' });
+      mockUpdateProject.mockResolvedValue({ id: 'existing-wp-id' });
+      return service.syncProposal('proposal-123', mockFdpgUser);
+    };
+
+    const categoryMediaIds: [string, number][] = [
+      ['category1', 1273],
+      ['category2', 3560],
+      ['category3', 1150],
+      ['category4', 4922],
+      ['category5', 4129],
+      ['category6', 771],
+      ['category7', 3532],
+      ['category8', 3937],
+      ['category9', 1148],
+      ['category10', 778],
+      ['category11', 1152],
+    ];
+
+    const categoriesWithoutImage: (string | null | undefined)[] = [
+      undefined,
+      null,
+      '',
+      'Some Category',
+      'category0',
+      'category12',
+      'Category1',
+      ' category1',
+      'toString',
+      '__proto__',
+    ];
+
+    it('should send only title, status, content and acpt when the registration has no category', async () => {
+      const result = await syncWith();
+
+      expect(result.success).toBe(true);
+      const request = mockCreateProject.mock.calls[0][0];
+      expect(Object.keys(request).sort()).toEqual(['acpt', 'content', 'status', 'title']);
+    });
+
+    it.each(categoryMediaIds)('should send the media ID of %s as featured_media', async (category, mediaId) => {
+      const result = await syncWith({ projectCategory: category });
+
+      expect(result.success).toBe(true);
+      const request = mockCreateProject.mock.calls[0][0];
+      expect(request.featured_media).toBe(mediaId);
+      expect(typeof request.featured_media).toBe('number');
+    });
+
+    it('should send featured_media at the top level of the JSON request, not as a meta field', async () => {
+      await syncWith({ projectCategory: 'category1' });
+
+      const sent = JSON.parse(JSON.stringify(mockCreateProject.mock.calls[0][0]));
+      expect(sent.featured_media).toBe(1273);
+      expect(Object.keys(sent)).toEqual(['title', 'status', 'content', 'featured_media', 'acpt']);
+      expect(JSON.stringify(sent.acpt.meta)).not.toContain('featured');
+    });
+
+    it('should leave the meta fields unchanged when a category is set', async () => {
+      await syncWith();
+      await syncWith({ projectCategory: 'category1' });
+
+      const withoutCategory = mockCreateProject.mock.calls[0][0];
+      const withCategory = mockCreateProject.mock.calls[1][0];
+      expect(withCategory.acpt.meta).toEqual(withoutCategory.acpt.meta);
+      expect(withCategory.title).toBe(withoutCategory.title);
+      expect(withCategory.status).toBe(withoutCategory.status);
+      expect(withCategory.content).toBe(withoutCategory.content);
+    });
+
+    it('should send featured_media when updating an existing project', async () => {
+      const result = await syncWith({ projectCategory: 'category3', acptPluginId: 'existing-wp-id' });
+
+      expect(result.success).toBe(true);
+      expect(mockUpdateProject).toHaveBeenCalledWith(
+        'existing-wp-id',
+        expect.objectContaining({ featured_media: 1150 }),
+      );
+      expect(mockCreateProject).not.toHaveBeenCalled();
+    });
+
+    it('should send featured_media when an update falls back to create after a 404', async () => {
+      mockUpdateProject.mockRejectedValueOnce(new Error('ACPT Plugin API error: Request failed with status code 404'));
+
+      const result = await syncWith({ projectCategory: 'category3', acptPluginId: 'existing-wp-id' });
+
+      expect(result.success).toBe(true);
+      expect(mockUpdateProject).toHaveBeenCalledWith(
+        'existing-wp-id',
+        expect.objectContaining({ featured_media: 1150 }),
+      );
+      expect(mockCreateProject).toHaveBeenCalledTimes(1);
+      expect(mockCreateProject.mock.calls[0][0].featured_media).toBe(1150);
+    });
+
+    it.each(categoriesWithoutImage.map((category) => [category]))(
+      'should not send featured_media for the category %p',
+      async (category) => {
+        const result = await syncWith({ projectCategory: category as string });
+
+        expect(result.success).toBe(true);
+        expect(mockCreateProject.mock.calls[0][0]).not.toHaveProperty('featured_media');
+      },
+    );
+
+    it('should not send featured_media in the researcher and location requests', async () => {
+      mockCreateResearcher.mockResolvedValue({ id: 'new-researcher-id' });
+      mockCreateLocation.mockResolvedValue({ id: 'new-location-id' });
+
+      const result = await syncWith({ projectCategory: 'category1' }, { researcher: null, location: null });
+
+      expect(result.success).toBe(true);
+      expect(mockCreateResearcher).toHaveBeenCalled();
+      expect(mockCreateLocation).toHaveBeenCalled();
+      [...mockCreateResearcher.mock.calls, ...mockCreateLocation.mock.calls].forEach(([request]) => {
+        expect(request).not.toHaveProperty('featured_media');
+      });
+      expect(mockCreateProject.mock.calls[0][0].featured_media).toBe(1273);
+    });
+  });
+
   describe('syncAllProposals', () => {
     // NOTE: This test passes individually but fails when run with the full suite due to Jest mock state management.
     // The functionality is proven to work correctly (test passes in isolation).

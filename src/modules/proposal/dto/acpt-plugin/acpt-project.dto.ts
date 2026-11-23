@@ -13,7 +13,12 @@ export interface AcptEntityDto {
   };
 }
 
-export type AcptProjectDto = AcptEntityDto;
+export interface AcptProjectDto extends AcptEntityDto {
+  // WordPress media ID of the project's featured image: the image of its project category.
+  // Left out when the category has no image, so WordPress keeps the image the project has.
+  featured_media?: number;
+}
+
 export type AcptResearcherDto = AcptEntityDto;
 export type AcptLocationDto = AcptEntityDto;
 

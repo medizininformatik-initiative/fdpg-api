@@ -18,6 +18,7 @@ import { DirectUpload } from '../enums/upload-type.enum';
 import { LocationDto } from 'src/modules/location/dto/location.dto';
 import { BiosampleCode } from '../enums/biosample-code.enum';
 import { Department } from '../enums/department.enum';
+import { getProjectCategoryMediaId } from '../utils/project-category-media.util';
 
 @Injectable()
 export class ProposalSyncService {
@@ -948,10 +949,18 @@ export class ProposalSyncService {
       }
     }
 
+    const featuredMediaId = getProjectCategoryMediaId(proposal.registerInfo?.projectCategory);
+    if (featuredMediaId === undefined && proposal.registerInfo?.projectCategory) {
+      this.logger.warn(
+        `Project category "${proposal.registerInfo.projectCategory}" of ${proposal.projectAbbreviation} has no media ID; featured_media is not sent`,
+      );
+    }
+
     return {
       title: proposal.userProject?.generalProjectInformation?.projectTitle || proposal.projectAbbreviation,
       status: 'pending', // WordPress post status
       content: proposal.userProject?.projectDetails?.simpleProjectDescription || '',
+      ...(featuredMediaId === undefined ? {} : { featured_media: featuredMediaId }),
       acpt: {
         meta,
       },
