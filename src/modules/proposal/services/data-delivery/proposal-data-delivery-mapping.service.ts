@@ -4,6 +4,19 @@ import { DeliveryInfo } from '../../schema/sub-schema/data-delivery/delivery-inf
 import { SubDelivery } from '../../schema/sub-schema/data-delivery/sub-delivery.schema';
 import { SubDeliveryUpdateDto } from '../../dto/proposal/data-delivery/sub-delivery.dto';
 
+// Fields of a delivery that only the server sets. A client never sends them reliably
+// (fhirTaskId and fhirBusinessKey are not even exposed to it), so they are kept from
+// the stored entry when the delivery list is rebuilt.
+const SERVER_OWNED_DELIVERY_INFO_FIELDS = [
+  'resultUrl',
+  'fhirTaskId',
+  'fhirBusinessKey',
+  'forwardedOnDate',
+  'fetchedResultsOn',
+  'lastSynced',
+  'createdAt',
+] as const satisfies readonly (keyof DeliveryInfo)[];
+
 @Injectable()
 export class ProposalDataDeliveryMappingService {
   constructor() {}
@@ -20,6 +33,57 @@ export class ProposalDataDeliveryMappingService {
       manualEntry: dto.manualEntry,
       subDeliveries: (dto.subDeliveries || []).map(this.mapToSubDeliveryModel),
     }));
+  };
+
+  // The request decides which deliveries exist and their editable fields. For a delivery that
+  // is already stored, the server-owned fields and the sub-deliveries' createdAt come from the
+  // stored entry. Stored ids are ObjectIds and request ids are strings, so ids are compared as strings.
+  mergeDeliveryInfos = (
+    stored: DeliveryInfo[] | null | undefined,
+    dtos: DeliveryInfoUpdateDto[] | null | undefined,
+  ): DeliveryInfo[] => {
+    if (dtos === undefined || dtos === null) return stored ?? [];
+
+    const storedById = this.mapById(stored);
+
+    return this.mapToDeliveryInfoModel(dtos).map((deliveryInfo) => {
+      const storedDeliveryInfo = this.findStored(storedById, deliveryInfo._id);
+      if (!storedDeliveryInfo) return deliveryInfo;
+
+      SERVER_OWNED_DELIVERY_INFO_FIELDS.forEach((field) =>
+        this.keepStoredValue(deliveryInfo, storedDeliveryInfo, field),
+      );
+      this.mergeSubDeliveries(storedDeliveryInfo.subDeliveries, deliveryInfo.subDeliveries);
+
+      return deliveryInfo;
+    });
+  };
+
+  private mergeSubDeliveries = (stored: SubDelivery[] | null | undefined, subDeliveries: SubDelivery[]): void => {
+    const storedById = this.mapById(stored);
+
+    subDeliveries.forEach((subDelivery) => {
+      const storedSubDelivery = this.findStored(storedById, subDelivery._id);
+      if (storedSubDelivery) {
+        this.keepStoredValue(subDelivery, storedSubDelivery, 'createdAt');
+      }
+    });
+  };
+
+  private mapById = <T extends { _id?: unknown }>(entries: T[] | null | undefined): Map<string, T> =>
+    new Map(
+      (entries ?? [])
+        .filter((entry) => entry?._id !== undefined && entry._id !== null)
+        .map((entry) => [String(entry._id), entry]),
+    );
+
+  private findStored = <T>(storedById: Map<string, T>, id: unknown): T | undefined =>
+    id === undefined || id === null ? undefined : storedById.get(String(id));
+
+  private keepStoredValue = <T, K extends keyof T>(target: T, stored: T, key: K): void => {
+    if (stored[key] !== undefined) {
+      target[key] = stored[key];
+    }
   };
 
   mapToSubDeliveryModel = (dto: SubDeliveryUpdateDto): SubDelivery => {

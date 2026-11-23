@@ -83,10 +83,15 @@ export class ProposalDataDeliveryCrudService {
 
     const now = new Date();
 
+    const deliveryInfos = this.proposalDataDeliveryMappingService.mergeDeliveryInfos(
+      existing.deliveryInfos,
+      dto.deliveryInfos,
+    );
+
     proposal.dataDelivery = {
       dataManagementSite: dto.dataManagementSite,
       acceptance: dto.acceptance,
-      deliveryInfos: this.proposalDataDeliveryMappingService.mapToDeliveryInfoModel(dto.deliveryInfos),
+      deliveryInfos,
       createdAt: existing.createdAt ?? now,
       updatedAt: now,
     };

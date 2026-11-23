@@ -42,7 +42,7 @@ describe('ProposalDataDeliveryCrudService', () => {
         {
           provide: ProposalDataDeliveryMappingService,
           useValue: {
-            mapToDeliveryInfoModel: jest.fn(),
+            mergeDeliveryInfos: jest.fn(),
           },
         },
         {
@@ -127,15 +127,16 @@ describe('ProposalDataDeliveryCrudService', () => {
     });
 
     it('should update fields and save', async () => {
-      const existingDelivery = { createdAt: new Date('2023-01-01') };
+      const storedDeliveryInfos = [{ _id: 'd1', fhirTaskId: 'task-1' }];
+      const existingDelivery = { createdAt: new Date('2023-01-01'), deliveryInfos: storedDeliveryInfos };
       const mockDoc = createMockProposalDoc({ dataDelivery: existingDelivery });
 
       (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
-      (mappingService.mapToDeliveryInfoModel as jest.Mock).mockReturnValue(['mapped-info']);
+      (mappingService.mergeDeliveryInfos as jest.Mock).mockReturnValue(['mapped-info']);
 
       await service.updateDataDelivery(mockProposalId, updateDto, mockUser);
 
-      expect(mappingService.mapToDeliveryInfoModel).toHaveBeenCalledWith(updateDto.deliveryInfos);
+      expect(mappingService.mergeDeliveryInfos).toHaveBeenCalledWith(storedDeliveryInfos, updateDto.deliveryInfos);
       expect(mockDoc.dataDelivery.dataManagementSite).toBe('dms-new');
       expect(mockDoc.dataDelivery.deliveryInfos).toEqual(['mapped-info']);
       // Should preserve existing createdAt
