@@ -27,6 +27,7 @@ import { ProposalStatus, ProposalSubstatus } from '../../enums/proposal-status.e
 import { ProposalType } from '../../enums/proposal-type.enum';
 import { DueDateEnum } from '../../enums/due-date.enum';
 import { IProposalGetListSchema } from '../../types/proposal-get-list-schema.interface';
+import { getDataDeliveryForLocation } from '../../utils/data-delivery-for-location.util';
 import { getIsDoneOverview } from '../../utils/is-done-overview.util';
 import { getMostAdvancedState } from '../../utils/validate-access.util';
 import { IsUniqueAbbreviation } from '../../validators/is-unique-abbreviation.validator';
@@ -534,8 +535,19 @@ export class ProposalGetDto extends ProposalBaseDto {
   })
   deadlines: SetDeadlinesDto;
 
-  @Expose({ groups: [Role.FdpgMember, Role.DataSourceMember, Role.DataManagementOffice, Role.Researcher] })
+  @Expose({
+    groups: [Role.FdpgMember, Role.DataSourceMember, Role.DataManagementOffice, Role.Researcher, Role.DizMember],
+  })
   @Type(() => DataDeliveryGetDto)
+  @Transform(({ value, obj, options }) => {
+    const { role, location } = getRoleFromTransform(options);
+
+    if (role !== Role.DizMember) {
+      return value;
+    }
+
+    return getDataDeliveryForLocation(value, obj.status, location);
+  })
   @IsOptional()
   dataDelivery?: DataDeliveryGetDto | null;
 

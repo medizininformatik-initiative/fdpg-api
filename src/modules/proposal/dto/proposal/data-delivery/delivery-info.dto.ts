@@ -88,4 +88,11 @@ export class DeliveryInfoGetDto extends WithIdForObjectDto {
   @IsDate()
   @IsOptional()
   fetchedResultsOn?: Date;
+
+  // Set only for DIZ members, by getDataDeliveryForLocation (data-delivery-for-location.util.ts).
+  // Rows that are DELIVERED or ACCEPTED, out of locationCount.
+  deliveredLocationCount?: number;
+
+  // Set only for DIZ members: rows of this delivery that are not CANCELED.
+  locationCount?: number;
 }
