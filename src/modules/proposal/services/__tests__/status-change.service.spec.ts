@@ -1,10 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { getModelToken } from '@nestjs/mongoose';
 import { SchedulerService } from 'src/modules/scheduler/scheduler.service';
 import { StatusChangeService } from '../status-change.service';
 import { Role } from 'src/shared/enums/role.enum';
 import { FdpgRequest } from 'src/shared/types/request-user.interface';
 import { ProposalStatus } from '../../enums/proposal-status.enum';
-import { ProposalDocument } from '../../schema/proposal.schema';
+import { Proposal, ProposalDocument } from '../../schema/proposal.schema';
+import { ProposalType } from '../../enums/proposal-type.enum';
+import { SyncStatus } from '../../enums/sync-status.enum';
+import { HistoryEventType } from '../../enums/history-event.enum';
+import { HistoryEvent } from '../../schema/sub-schema/history-event.schema';
 import { setDueDate } from '../../utils/due-date.util';
 import { ScheduleType } from 'src/modules/scheduler/enums/schedule-type.enum';
 import {
@@ -86,11 +91,17 @@ describe('StatusChangeService', () => {
   let proposalPdfService: ProposalPdfService;
 
   let schedulerService: jest.Mocked<SchedulerService>;
+  const proposalModel = { updateOne: jest.fn() };
+
   beforeEach(async () => {
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         StatusChangeService,
+        {
+          provide: getModelToken(Proposal.name),
+          useValue: proposalModel,
+        },
         {
           provide: SchedulerService,
           useValue: {
@@ -314,6 +325,43 @@ describe('StatusChangeService', () => {
           types: [ScheduleType.ReminderResearcherPublications, ScheduleType.ParticipatingResearcherSummary],
         });
       });
+
+      it('re-adds the publication reminder and the summary when coming back from FINISHED_PROJECT', async () => {
+        const oldStatus = ProposalStatus.FinishedProject;
+        const proposalDocument = getProposalDocument();
+        proposalDocument.status = ProposalStatus.DataResearch;
+
+        await statusChangeService.handleEffects(proposalDocument, oldStatus, request.user);
+
+        expect(setDueDate).toHaveBeenCalledWith(proposalDocument);
+        expect(schedulerService.cancelEventsByTypesForProposal).toHaveBeenCalledWith(proposalDocument, []);
+        expect(schedulerService.createEvents).toHaveBeenCalledWith({
+          proposal: proposalDocument,
+          types: [ScheduleType.ReminderResearcherPublications, ScheduleType.ParticipatingResearcherSummary],
+        });
+        expect(declineUnselectedLocations).not.toHaveBeenCalled();
+        expect(declineUnansweredContracts).not.toHaveBeenCalled();
+      });
+
+      it('clears the stored origin when coming back from FINISHED_PROJECT', async () => {
+        const proposalDocument = getProposalDocument();
+        proposalDocument.status = ProposalStatus.DataResearch;
+        proposalDocument.statusBeforeFinish = ProposalStatus.DataResearch;
+
+        await statusChangeService.handleEffects(proposalDocument, ProposalStatus.FinishedProject, request.user);
+
+        expect(proposalDocument.statusBeforeFinish).toBeUndefined();
+      });
+
+      it('keeps any stored origin when coming from EXPECT_DATA_DELIVERY', async () => {
+        const proposalDocument = getProposalDocument();
+        proposalDocument.status = ProposalStatus.DataResearch;
+        proposalDocument.statusBeforeFinish = ProposalStatus.Contracting;
+
+        await statusChangeService.handleEffects(proposalDocument, ProposalStatus.ExpectDataDelivery, request.user);
+
+        expect(proposalDocument.statusBeforeFinish).toBe(ProposalStatus.Contracting);
+      });
     });
 
     describe(ProposalStatus.DataCorrupt, () => {
@@ -354,6 +402,98 @@ describe('StatusChangeService', () => {
           types: [ScheduleType.ParticipatingResearcherSummary],
         });
       });
+
+      test.each([ProposalStatus.Contracting, ProposalStatus.ExpectDataDelivery, ProposalStatus.DataResearch])(
+        'stores %s as the origin and keeps the schedule changes',
+        async (oldStatus) => {
+          const proposalDocument = getProposalDocument();
+          proposalDocument.status = ProposalStatus.FinishedProject;
+
+          await statusChangeService.handleEffects(proposalDocument, oldStatus, request.user);
+
+          expect(proposalDocument.statusBeforeFinish).toBe(oldStatus);
+          expect(setDueDate).toHaveBeenCalledWith(proposalDocument);
+          expect(schedulerService.cancelEventsByTypesForProposal).toHaveBeenCalledWith(proposalDocument, [
+            ScheduleType.ReminderResearcherPublications,
+            ScheduleType.ReminderFinishedProject1,
+            ScheduleType.ReminderFinishedProject2,
+          ]);
+          expect(schedulerService.createEvents).toHaveBeenCalledWith({
+            proposal: proposalDocument,
+            types: [ScheduleType.ParticipatingResearcherSummary],
+          });
+        },
+      );
+    });
+
+    describe('return from FINISHED_PROJECT', () => {
+      const historyWith = (...types: HistoryEventType[]) => types.map((type) => ({ type }) as HistoryEvent);
+
+      test.each([
+        [ProposalStatus.Contracting, new Date('2026-01-25T10:00:00.000Z'), true],
+        [ProposalStatus.Contracting, undefined, false],
+        [ProposalStatus.ExpectDataDelivery, new Date('2026-01-25T10:00:00.000Z'), true],
+      ])(
+        'to %s keeps the contract and sets the deadline with researcherSignedAt %p',
+        async (newStatus, researcherSignedAt, expectedFlag) => {
+          const proposalDocument = getProposalDocument();
+          proposalDocument.status = newStatus;
+          proposalDocument.statusBeforeFinish = newStatus;
+          proposalDocument.researcherSignedAt = researcherSignedAt;
+          proposalDocument.history = historyWith(HistoryEventType.ProposalContracting);
+          const signedContracts = [...proposalDocument.signedContracts];
+          const uacApprovedLocations = [...proposalDocument.uacApprovedLocations];
+
+          await statusChangeService.handleEffects(proposalDocument, ProposalStatus.FinishedProject, request.user);
+
+          expect(setDueDate).toHaveBeenCalledTimes(1);
+          expect(setDueDate).toHaveBeenCalledWith(proposalDocument, expectedFlag);
+          expect(proposalDocument.statusBeforeFinish).toBeUndefined();
+          expect(proposalDocument.signedContracts).toEqual(signedContracts);
+          expect(proposalDocument.uacApprovedLocations).toEqual(uacApprovedLocations);
+          expect(declineUnansweredConditions).not.toHaveBeenCalled();
+          expect(declineUnselectedLocations).not.toHaveBeenCalled();
+          expect(declineUnansweredContracts).not.toHaveBeenCalled();
+          expect(removeFdpgTasksForContracting).not.toHaveBeenCalled();
+          expect(removeFdpgTasksForDataDelivery).not.toHaveBeenCalled();
+          expect(schedulerService.cancelEventsByTypesForProposal).not.toHaveBeenCalled();
+          expect(schedulerService.cancelEventsForProposal).not.toHaveBeenCalled();
+          expect(schedulerService.createEvents).toHaveBeenCalledTimes(1);
+          expect(schedulerService.createEvents).toHaveBeenCalledWith({
+            proposal: proposalDocument,
+            types: [ScheduleType.ParticipatingResearcherSummary],
+          });
+        },
+      );
+
+      it('to EXPECT_DATA_DELIVERY re-creates the publication reminder after DATA_RESEARCH', async () => {
+        const proposalDocument = getProposalDocument();
+        proposalDocument.status = ProposalStatus.ExpectDataDelivery;
+        proposalDocument.history = historyWith(
+          HistoryEventType.ProposalDataResearch,
+          HistoryEventType.ProposalFinished,
+        );
+
+        await statusChangeService.handleEffects(proposalDocument, ProposalStatus.FinishedProject, request.user);
+
+        expect(schedulerService.createEvents).toHaveBeenCalledWith({
+          proposal: proposalDocument,
+          types: [ScheduleType.ParticipatingResearcherSummary, ScheduleType.ReminderResearcherPublications],
+        });
+      });
+
+      it('to CONTRACTING never creates the publication reminder', async () => {
+        const proposalDocument = getProposalDocument();
+        proposalDocument.status = ProposalStatus.Contracting;
+        proposalDocument.history = historyWith(HistoryEventType.ProposalDataResearch);
+
+        await statusChangeService.handleEffects(proposalDocument, ProposalStatus.FinishedProject, request.user);
+
+        expect(schedulerService.createEvents).toHaveBeenCalledWith({
+          proposal: proposalDocument,
+          types: [ScheduleType.ParticipatingResearcherSummary],
+        });
+      });
     });
 
     describe(`${ProposalStatus.ReadyToArchive} ${ProposalStatus.Archived} ${ProposalStatus.Draft} `, () => {
@@ -374,6 +514,16 @@ describe('StatusChangeService', () => {
           });
         },
       );
+
+      it('keeps the stored origin on READY_TO_ARCHIVE', async () => {
+        const proposalDocument = getProposalDocument();
+        proposalDocument.status = ProposalStatus.ReadyToArchive;
+        proposalDocument.statusBeforeFinish = ProposalStatus.Contracting;
+
+        await statusChangeService.handleEffects(proposalDocument, ProposalStatus.FinishedProject, request.user);
+
+        expect(proposalDocument.statusBeforeFinish).toBe(ProposalStatus.Contracting);
+      });
     });
 
     describe(ProposalStatus.Rejected, () => {
@@ -394,6 +544,52 @@ describe('StatusChangeService', () => {
         expect(excludeAllRequestedLocations).toHaveBeenCalledWith(proposalDocument);
         expect(schedulerService.cancelEventsForProposal).toHaveBeenCalledWith(proposalDocument);
       });
+    });
+  });
+
+  describe('updateLinkedRegistration', () => {
+    const applicationForm = (overrides: Partial<Proposal> = {}) =>
+      ({
+        _id: proposalId,
+        type: ProposalType.ApplicationForm,
+        status: ProposalStatus.FinishedProject,
+        registerFormId: 'registration-1',
+        ...overrides,
+      }) as Proposal;
+
+    it('marks the linked registration out of sync with the new status', async () => {
+      await statusChangeService.updateLinkedRegistration(applicationForm());
+
+      expect(proposalModel.updateOne).toHaveBeenCalledWith(
+        { _id: 'registration-1' },
+        {
+          $set: {
+            'registerInfo.originalProposalStatus': ProposalStatus.FinishedProject,
+            'registerInfo.syncStatus': SyncStatus.OutOfSync,
+          },
+        },
+      );
+    });
+
+    it('does nothing without a linked registration', async () => {
+      await statusChangeService.updateLinkedRegistration(applicationForm({ registerFormId: undefined }));
+
+      expect(proposalModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('does nothing for a registering form', async () => {
+      await statusChangeService.updateLinkedRegistration(applicationForm({ type: ProposalType.RegisteringForm }));
+
+      expect(proposalModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('logs and does not throw when the update fails', async () => {
+      proposalModel.updateOne.mockRejectedValueOnce(new Error('connection lost'));
+      const logError = jest.spyOn(statusChangeService['logger'], 'error').mockImplementation(() => undefined);
+
+      await expect(statusChangeService.updateLinkedRegistration(applicationForm())).resolves.toBeUndefined();
+
+      expect(logError).toHaveBeenCalledWith(expect.stringContaining('connection lost'));
     });
   });
 });

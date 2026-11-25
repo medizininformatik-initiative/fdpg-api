@@ -273,6 +273,7 @@ describe('ProposalMiscService', () => {
           provide: StatusChangeService,
           useValue: {
             handleEffects: jest.fn(),
+            updateLinkedRegistration: jest.fn(),
           },
         },
         {
@@ -548,6 +549,41 @@ describe('ProposalMiscService', () => {
       expect(eventEngineService.handleProposalStatusChange).not.toHaveBeenCalledWith(
         expect.objectContaining({ status: newStatus }),
       );
+    });
+
+    describe('status e-mail and website record', () => {
+      test.each([
+        [ProposalStatus.DataResearch, ProposalStatus.FinishedProject, true],
+        [ProposalStatus.Contracting, ProposalStatus.FinishedProject, true],
+        [ProposalStatus.FinishedProject, ProposalStatus.DataResearch, true],
+        [ProposalStatus.FinishedProject, ProposalStatus.Contracting, false],
+        [ProposalStatus.FinishedProject, ProposalStatus.ExpectDataDelivery, false],
+      ])('from %s to %s sends the status e-mail: %p', async (oldStatus, newStatus, sendsEmail) => {
+        const proposalDocument = getProposalDocument();
+        proposalDocument.status = oldStatus;
+        proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+        await proposalMiscService.setStatus(proposalId, newStatus, request.user);
+
+        expect(eventEngineService.handleProposalStatusChange).toHaveBeenCalledTimes(sendsEmail ? 1 : 0);
+        expect(statusChangeService.updateLinkedRegistration).toHaveBeenCalledTimes(1);
+        expect(statusChangeService.updateLinkedRegistration).toHaveBeenCalledWith(
+          expect.objectContaining({ status: newStatus }),
+        );
+        expect(proposalDocument.save).toHaveBeenCalled();
+        expect(jest.mocked(proposalDocument.save).mock.invocationCallOrder[0]).toBeLessThan(
+          statusChangeService.updateLinkedRegistration.mock.invocationCallOrder[0],
+        );
+      });
+
+      it('does not touch the website record when the status stays the same', async () => {
+        const proposalDocument = getProposalDocument();
+        proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+        await proposalMiscService.setStatus(proposalId, proposalDocument.status, request.user);
+
+        expect(statusChangeService.updateLinkedRegistration).not.toHaveBeenCalled();
+      });
     });
 
     it('should set status for LocationCheck and create the proposal Pdf', async () => {

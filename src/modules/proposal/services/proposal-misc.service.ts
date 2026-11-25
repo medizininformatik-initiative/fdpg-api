@@ -21,6 +21,7 @@ import {
 } from '../utils/proposal-history.util';
 import { validateFdpgCheckStatus } from '../utils/validate-fdpg-check-status.util';
 import { validateStatusChange } from '../utils/validate-status-change.util';
+import { isReturnFromFinished } from '../utils/return-from-finished.util';
 import { ProposalCrudService } from './proposal-crud.service';
 import { StatusChangeService } from './status-change.service';
 import { SetAdditionalLocationInformationDto } from '../dto/set-additional-location-information.dto';
@@ -188,6 +189,7 @@ export class ProposalMiscService {
       return;
     }
     validateStatusChange(toBeUpdated, status, user);
+    const isReturn = isReturnFromFinished(oldStatus, status);
 
     if (oldStatus !== ProposalStatus.Draft) {
       // TODO: Implement content validation for non-draft proposals
@@ -198,7 +200,11 @@ export class ProposalMiscService {
     await this.statusChangeService.handleEffects(toBeUpdated, oldStatus, user);
     addHistoryItemForStatus(toBeUpdated, user, oldStatus);
     const saveResult = await toBeUpdated.save();
-    await this.eventEngineService.handleProposalStatusChange(saveResult);
+    // The status e-mail of CONTRACTING would ask to start contracting again; EXPECT_DATA_DELIVERY has none.
+    if (!isReturn) {
+      await this.eventEngineService.handleProposalStatusChange(saveResult);
+    }
+    await this.statusChangeService.updateLinkedRegistration(saveResult);
 
     if (toBeUpdated.status === ProposalStatus.LocationCheck) {
       await this.proposalPdfService.createProposalPdf(saveResult, user);

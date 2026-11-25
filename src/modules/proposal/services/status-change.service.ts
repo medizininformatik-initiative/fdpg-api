@@ -1,10 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { ScheduleType } from '../../scheduler/enums/schedule-type.enum';
 import { SchedulerService } from '../../scheduler/scheduler.service';
 import { initChecklist } from '../dto/proposal/fdpg-checklist.dto';
 import { ProposalStatus } from '../enums/proposal-status.enum';
-import { Proposal } from '../schema/proposal.schema';
+import { Proposal, ProposalDocument } from '../schema/proposal.schema';
+import { ProposalType } from '../enums/proposal-type.enum';
+import { SyncStatus } from '../enums/sync-status.enum';
 import { removeFdpgTasksForContracting, removeFdpgTasksForDataDelivery } from '../utils/add-fdpg-task.util';
 import { setDueDate } from '../utils/due-date.util';
 import {
@@ -15,10 +19,15 @@ import {
 } from '../utils/location-flow.util';
 import { ProposalPdfService } from './proposal-pdf.service';
 import { ProposalScheduleTypes } from 'src/modules/scheduler/types/schedule-event.types';
+import { hasBeenInDataResearch, isReturnFromFinished } from '../utils/return-from-finished.util';
 
 @Injectable()
 export class StatusChangeService {
+  private readonly logger = new Logger(StatusChangeService.name);
+
   constructor(
+    @InjectModel(Proposal.name)
+    private proposalModel: Model<ProposalDocument>,
     private schedulerService: SchedulerService,
     private proposalPdfService: ProposalPdfService,
   ) {}
@@ -30,6 +39,10 @@ export class StatusChangeService {
     locationList?: string[],
   ): Promise<void> {
     if (proposalAfterChanges.status === oldStatus) {
+      return;
+    }
+    if (isReturnFromFinished(oldStatus, proposalAfterChanges.status)) {
+      await this.handleReturnFromFinished(proposalAfterChanges);
       return;
     }
     setDueDate(proposalAfterChanges);
@@ -142,6 +155,9 @@ export class StatusChangeService {
         break;
 
       case ProposalStatus.DataResearch:
+        if (oldStatus === ProposalStatus.FinishedProject) {
+          proposalAfterChanges.statusBeforeFinish = undefined;
+        }
         scheduleTypesToAdd.push(
           ScheduleType.ReminderResearcherPublications,
           ScheduleType.ParticipatingResearcherSummary,
@@ -153,6 +169,8 @@ export class StatusChangeService {
         break;
 
       case ProposalStatus.FinishedProject:
+        // Validation allows FINISHED_PROJECT only from CONTRACTING, EXPECT_DATA_DELIVERY and DATA_RESEARCH.
+        proposalAfterChanges.statusBeforeFinish = oldStatus;
         scheduleTypesToRemove.push(
           ScheduleType.ReminderResearcherPublications,
           ScheduleType.ReminderFinishedProject1,
@@ -179,5 +197,44 @@ export class StatusChangeService {
 
     await this.schedulerService.cancelEventsByTypesForProposal(proposalAfterChanges, scheduleTypesToRemove);
     await this.schedulerService.createEvents({ proposal: proposalAfterChanges, types: scheduleTypesToAdd });
+  }
+
+  // Update linked registering form's originalProposalStatus when application form status changes
+  async updateLinkedRegistration(proposal: Proposal): Promise<void> {
+    if (proposal.type !== ProposalType.ApplicationForm || !proposal.registerFormId) {
+      return;
+    }
+    try {
+      this.logger.log(
+        `Updating registering form ${proposal.registerFormId} originalProposalStatus to ${proposal.status}`,
+      );
+      await this.proposalModel.updateOne(
+        { _id: proposal.registerFormId },
+        {
+          $set: {
+            'registerInfo.originalProposalStatus': proposal.status,
+            'registerInfo.syncStatus': SyncStatus.OutOfSync,
+          },
+        },
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to update registering form originalProposalStatus for ${proposal.registerFormId}: ${error.message}`,
+      );
+    }
+  }
+
+  // Back from FINISHED_PROJECT to CONTRACTING or EXPECT_DATA_DELIVERY. The entry effects of those
+  // statuses must not run again: they re-decide every location and empty signedContracts. Only what
+  // finishing changed is undone.
+  private async handleReturnFromFinished(proposal: Proposal): Promise<void> {
+    setDueDate(proposal, !!proposal.researcherSignedAt);
+    proposal.statusBeforeFinish = undefined;
+
+    const scheduleTypesToAdd: ProposalScheduleTypes[] = [ScheduleType.ParticipatingResearcherSummary];
+    if (proposal.status === ProposalStatus.ExpectDataDelivery && hasBeenInDataResearch(proposal)) {
+      scheduleTypesToAdd.push(ScheduleType.ReminderResearcherPublications);
+    }
+    await this.schedulerService.createEvents({ proposal, types: scheduleTypesToAdd });
   }
 }

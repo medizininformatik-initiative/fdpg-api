@@ -708,6 +708,40 @@ describe('ProposalSyncService', () => {
     });
   });
 
+  describe('website project state', () => {
+    const unsyncedRegisterInfo = { ...mockProposal.registerInfo };
+
+    const projectStateSentFor = async (originalProposalStatus?: ProposalStatus) => {
+      const proposal = {
+        ...mockProposal,
+        registerInfo: { ...unsyncedRegisterInfo, originalProposalStatus },
+        save: jest.fn().mockResolvedValue(mockProposal),
+      };
+      mockFindById.mockResolvedValue(proposal);
+      mockFindResearcherByName.mockResolvedValue('researcher-wp-id');
+      mockFindLocationByName.mockResolvedValue('location-wp-id');
+      mockCreateProject.mockResolvedValue({ id: 'project-wp-id' });
+
+      const result = await service.syncProposal('proposal-123', mockFdpgUser);
+
+      expect(result.success).toBe(true);
+      const meta: { field: string; value: string }[] = mockCreateProject.mock.calls[0][0].acpt.meta;
+      return meta.filter((entry) => entry.field === 'fdpgx-projectstate').map((entry) => entry.value);
+    };
+
+    it.each([
+      [ProposalStatus.ExpectDataDelivery, 'Daten oder Analysergebnisse werden bereitgestellt'],
+      [ProposalStatus.DataResearch, 'Analyse läuft'],
+      [ProposalStatus.FinishedProject, 'Projekt beendet'],
+      [ProposalStatus.ReadyToArchive, 'Projekt beendet'],
+      [ProposalStatus.Archived, 'Projekt beendet'],
+      [ProposalStatus.Contracting, 'Projekt veröffentlicht '],
+      [undefined, 'Projekt veröffentlicht '],
+    ])('should send the project state of %p as %p', async (originalProposalStatus, expected) => {
+      expect(await projectStateSentFor(originalProposalStatus)).toEqual([expected]);
+    });
+  });
+
   describe('syncAllProposals', () => {
     // NOTE: This test passes individually but fails when run with the full suite due to Jest mock state management.
     // The functionality is proven to work correctly (test passes in isolation).

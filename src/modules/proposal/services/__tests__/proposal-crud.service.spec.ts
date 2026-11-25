@@ -144,6 +144,7 @@ describe('ProposalCrudService', () => {
           provide: StatusChangeService,
           useValue: {
             handleEffects: jest.fn(),
+            updateLinkedRegistration: jest.fn(),
           },
         },
         {
@@ -472,6 +473,48 @@ describe('ProposalCrudService', () => {
         }
       },
     );
+
+    describe('status e-mail and website record', () => {
+      const proposalId = 'proposalId';
+
+      const updateStatus = async (oldStatus: ProposalStatus, newStatus: ProposalStatus) => {
+        const saveResult = { status: newStatus, toObject: jest.fn().mockReturnValue({}) };
+        const toBeUpdated = {
+          _id: proposalId,
+          status: oldStatus,
+          save: jest.fn().mockReturnValue(saveResult),
+        } as any as ProposalDocument;
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(toBeUpdated);
+
+        await proposalCrudService.update(
+          proposalId,
+          { _id: proposalId, status: newStatus } as any as ProposalUpdateDto,
+          request.user,
+        );
+        return saveResult;
+      };
+
+      test.each([
+        [ProposalStatus.DataResearch, ProposalStatus.FinishedProject, true],
+        [ProposalStatus.ExpectDataDelivery, ProposalStatus.FinishedProject, true],
+        [ProposalStatus.FinishedProject, ProposalStatus.DataResearch, true],
+        [ProposalStatus.FinishedProject, ProposalStatus.Contracting, false],
+        [ProposalStatus.FinishedProject, ProposalStatus.ExpectDataDelivery, false],
+      ])('from %s to %s sends the status e-mail: %p', async (oldStatus, newStatus, sendsEmail) => {
+        const saveResult = await updateStatus(oldStatus, newStatus);
+
+        expect(eventEngineService.handleProposalStatusChange).toHaveBeenCalledTimes(sendsEmail ? 1 : 0);
+        expect(statusChangeService.updateLinkedRegistration).toHaveBeenCalledTimes(1);
+        expect(statusChangeService.updateLinkedRegistration).toHaveBeenCalledWith(saveResult);
+      });
+
+      it('does not touch the website record when the status stays the same', async () => {
+        await updateStatus(ProposalStatus.Draft, ProposalStatus.Draft);
+
+        expect(statusChangeService.updateLinkedRegistration).not.toHaveBeenCalled();
+        expect(eventEngineService.handleProposalStatusChange).not.toHaveBeenCalled();
+      });
+    });
 
     describe('isInternalRegistration', () => {
       const proposalId = 'proposalId';

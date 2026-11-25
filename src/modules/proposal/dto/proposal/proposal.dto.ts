@@ -282,6 +282,9 @@ export class ProposalGetDto extends ProposalBaseDto {
   @Expose()
   researcherSignedAt: Date;
 
+  @Expose({ groups: [Role.FdpgMember, Role.DataSourceMember] })
+  statusBeforeFinish?: ProposalStatus;
+
   @ExposeId()
   _id: string;
 

@@ -88,6 +88,10 @@ describe('UacFilterUtil', () => {
             { status: ProposalStatus.ReadyToArchive, signedContracts: 'Location-A' },
             { status: ProposalStatus.Rejected, uacApprovedLocations: 'Location-A' },
             { status: ProposalStatus.Rejected, signedContracts: 'Location-A' },
+            {
+              status: { $in: [ProposalStatus.FinishedProject, ProposalStatus.ReadyToArchive] },
+              uacApprovedLocations: 'Location-A',
+            },
           ],
         });
       });
@@ -247,7 +251,7 @@ describe('UacFilterUtil', () => {
 
         expect(result).toHaveProperty('$or');
         expect(Array.isArray(result.$or)).toBe(true);
-        expect(result.$or).toHaveLength(4);
+        expect(result.$or).toHaveLength(5);
       });
     });
   });

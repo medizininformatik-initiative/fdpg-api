@@ -141,6 +141,11 @@ export class Proposal {
   @Prop({ type: Date })
   statusChangeToLocationContractingAt: Date;
 
+  // The status FINISHED_PROJECT was entered from. "Decline to finish Project" returns there.
+  // Empty for projects finished before this field existed; they return to DATA_RESEARCH.
+  @Prop({ type: String, enum: ProposalStatus })
+  statusBeforeFinish?: ProposalStatus;
+
   @Prop({ type: String, unique: true, sparse: true })
   dataSourceLocaleId: string;
 

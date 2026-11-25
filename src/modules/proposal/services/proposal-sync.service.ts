@@ -11,7 +11,7 @@ import { ProposalType } from '../enums/proposal-type.enum';
 import { SyncStatus } from '../enums/sync-status.enum';
 import { ProposalStatus } from '../enums/proposal-status.enum';
 import { AcptMetaField, AcptProjectDto, AcptResearcherDto, AcptLocationDto } from '../dto/acpt-plugin/acpt-project.dto';
-import { PublishedProposalStatus } from '../enums/published-proposal.enum';
+import { getPublishedProposalStatus } from '../utils/published-proposal-status.util';
 import { SyncResultDto, BulkSyncResultsDto, SyncErrorDto } from '../dto/sync-result.dto';
 import { StorageService } from '../../storage/storage.service';
 import { DirectUpload } from '../enums/upload-type.enum';
@@ -725,13 +725,7 @@ export class ProposalSyncService {
       }
     }
 
-    let projectState = PublishedProposalStatus.PUBLISHED;
-    if (
-      proposal.registerInfo.originalProposalStatus &&
-      proposal.registerInfo.originalProposalStatus in PublishedProposalStatus
-    ) {
-      projectState = PublishedProposalStatus[proposal.registerInfo.originalProposalStatus];
-    }
+    const projectState = getPublishedProposalStatus(proposal.registerInfo?.originalProposalStatus);
     meta.push({
       box: 'project-fields',
       field: 'fdpgx-projectstate',
