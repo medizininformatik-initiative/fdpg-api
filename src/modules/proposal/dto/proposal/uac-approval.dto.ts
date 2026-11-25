@@ -12,6 +12,9 @@ export class UacApprovalGetDto {
   @Expose()
   isContractSigned?: boolean;
 
+  @Expose()
+  projectComponentIds?: string[];
+
   @ExposeId()
   _id: string;
 

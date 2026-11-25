@@ -17,4 +17,6 @@ export enum BadRequestError {
   FeasibilityError = '400-016',
   NotInContractingStatus = '400-017',
   FhirQuestionnairResponseNotFound = '400-018',
+  ProjectComponentsInvalid = '400-019',
+  ProjectComponentSelectionInvalid = '400-020',
 }

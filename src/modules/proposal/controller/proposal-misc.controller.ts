@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Delete,
   Get,
@@ -39,7 +38,8 @@ import { ProposalMiscService } from '../services/proposal-misc.service';
 import { RegistrationFormCopyService } from '../services/registration-form-copy.service';
 import { SetAdditionalLocationInformationDto } from '../dto/set-additional-location-information.dto';
 import { FdpgChecklistUpdateDto } from '../dto/proposal/fdpg-checklist.dto';
-import { DueDateEnum } from '../enums/due-date.enum';
+import { UpdateDeadlinesDto } from '../dto/update-deadlines.dto';
+import { SetProjectComponentsDto } from '../dto/set-project-components.dto';
 import { IChecklistItem } from '../dto/proposal/checklist.types';
 import { ProposalFormDto } from 'src/modules/proposal-form/dto/proposal-form.dto';
 import { SelectedCohortDto } from '../dto/proposal/user-project/selected-cohort.dto';
@@ -179,20 +179,35 @@ export class ProposalMiscController {
 
   @Auth(Role.FdpgMember, Role.DataSourceMember)
   @Put(':id/deadlines')
+  // whitelist drops unknown keys; the web app sends the stored deadlines object back, so they must not fail
+  @UsePipes(new ValidationPipe({ whitelist: true }))
   @ApiNotFoundResponse({ description: 'Item could not be found' })
   @ApiNoContentResponse({ description: 'Deadlines successfully updated.' })
   @HttpCode(204)
+  @ApiBody({ type: UpdateDeadlinesDto })
   @ApiOperation({ summary: 'Updates the deadlines field value.' })
   async setDeadlines(
     @Param() { id }: MongoIdParamDto,
-    @Body() dto: Record<DueDateEnum, Date | null>,
+    @Body() dto: UpdateDeadlinesDto,
     @Request() { user }: FdpgRequest,
   ): Promise<void> {
-    if (!dto || typeof dto !== 'object') {
-      throw new BadRequestException('Invalid deadlines format');
-    }
-
     await this.proposalMiscService.setDeadlines(id, dto, user);
+  }
+
+  @Auth(Role.FdpgMember, Role.DataSourceMember)
+  @Put(':id/project-components')
+  @ProposalValidation()
+  @ApiNotFoundResponse({ description: 'Item could not be found' })
+  @ApiNoContentResponse({ description: 'Project components successfully updated.' })
+  @HttpCode(204)
+  @ApiBody({ type: SetProjectComponentsDto })
+  @ApiOperation({ summary: 'Replaces the project components of a proposal' })
+  async setProjectComponents(
+    @Param() { id }: MongoIdParamDto,
+    @Body() dto: SetProjectComponentsDto,
+    @Request() { user }: FdpgRequest,
+  ): Promise<void> {
+    await this.proposalMiscService.setProjectComponents(id, dto, user);
   }
 
   @Auth(

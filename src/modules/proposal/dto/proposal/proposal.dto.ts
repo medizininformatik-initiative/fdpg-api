@@ -29,6 +29,7 @@ import { DueDateEnum } from '../../enums/due-date.enum';
 import { IProposalGetListSchema } from '../../types/proposal-get-list-schema.interface';
 import { getDataDeliveryForLocation } from '../../utils/data-delivery-for-location.util';
 import { getIsDoneOverview } from '../../utils/is-done-overview.util';
+import { getProjectComponentsForOutput } from '../../utils/project-components.util';
 import { getMostAdvancedState } from '../../utils/validate-access.util';
 import { IsUniqueAbbreviation } from '../../validators/is-unique-abbreviation.validator';
 import { IsDoneOverviewGetDto } from '../is-done-overview';
@@ -56,6 +57,7 @@ import { defaultDueDateValues } from '../../enums/due-date.enum';
 import { ExposeForDataSources } from 'src/shared/decorators/data-source.decorator';
 import { DataDeliveryGetDto } from './data-delivery/data-delivery.dto';
 import { ProjectAssigneeDto } from './project-assignee.dto';
+import { ProjectComponentGetDto } from './project-component.dto';
 import { UiNested, UiWidget } from 'src/shared/decorators/ui-widget.decorator';
 import { getSubstatus } from '../../utils/map-sub-status.util';
 import { ProjectAssignee } from '../../schema/sub-schema/project-assignee.schema';
@@ -201,6 +203,10 @@ export class ProposalGetDto extends ProposalBaseDto {
 
   @ExposeHistory()
   history: HistoryEventGetDto[];
+
+  @Expose()
+  @Transform(({ obj }) => getProjectComponentsForOutput(obj))
+  projectComponents: ProjectComponentGetDto[];
 
   @Expose({ groups: [Role.FdpgMember, Role.DataSourceMember] })
   @Transform((params) => initChecklist(params.obj[params.key]))

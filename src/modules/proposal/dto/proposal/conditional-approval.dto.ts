@@ -24,6 +24,9 @@ export class ConditionalApprovalGetDto {
   @Expose()
   conditionReasoning?: string;
 
+  @Expose()
+  projectComponentIds?: string[];
+
   @ExposeId()
   _id: string;
 

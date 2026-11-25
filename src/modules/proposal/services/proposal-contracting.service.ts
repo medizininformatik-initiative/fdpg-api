@@ -38,6 +38,7 @@ import {
 } from '../utils/proposal-history.util';
 import { addUpload, getBlobName } from '../utils/proposal.utils';
 import { revertLocationVote } from '../utils/revert-location-vote.util';
+import { normaliseDizProjectComponentSelection } from '../utils/project-components.util';
 import { validateContractSign, validateContractSkip } from '../utils/validate-contract-sign.util';
 import { validateStatusChange } from '../utils/validate-status-change.util';
 import {
@@ -111,6 +112,8 @@ export class ProposalContractingService {
     const toBeUpdated = await this.proposalCrudService.findDocument(proposalId, user, undefined, true);
 
     validateDizConditionApproval(toBeUpdated, user);
+    // Before the vote utils run: they remove the location's current answer, which the selection rules need.
+    vote.projectComponentIds = normaliseDizProjectComponentSelection(toBeUpdated, user.miiLocation, vote);
     const hasCondition = vote.value && this.isValidConditionReason(vote.conditionReasoning);
 
     if (hasCondition) {

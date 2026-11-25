@@ -20,6 +20,8 @@ import {
 import { ProposalPdfService } from './proposal-pdf.service';
 import { ProposalScheduleTypes } from 'src/modules/scheduler/types/schedule-event.types';
 import { hasBeenInDataResearch, isReturnFromFinished } from '../utils/return-from-finished.util';
+import { buildInitialProjectComponentNames } from '../utils/project-components.util';
+import { ProjectComponent } from '../schema/sub-schema/project-component.schema';
 
 @Injectable()
 export class StatusChangeService {
@@ -73,6 +75,11 @@ export class StatusChangeService {
         break;
 
       case ProposalStatus.LocationCheck:
+        if (!proposalAfterChanges.projectComponents?.length) {
+          proposalAfterChanges.projectComponents = buildInitialProjectComponentNames(proposalAfterChanges).map(
+            (name) => ({ name, crossedOut: false }) as ProjectComponent,
+          );
+        }
         proposalAfterChanges.signedContracts = [];
         proposalAfterChanges.dizApprovedLocations = [];
         proposalAfterChanges.openDizConditionChecks = [];

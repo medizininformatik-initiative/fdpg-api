@@ -18,7 +18,16 @@ import {
   addHistoryItemForStatus,
   addHistoryItemForParticipantsUpdated,
   addHistoryItemForParticipantRemoved,
+  addHistoryItemForProjectComponentsChange,
 } from '../utils/proposal-history.util';
+import {
+  formatProjectComponentsForCsv,
+  PROJECT_COMPONENT_EDIT_STATUSES,
+  validateProjectComponentsUpdate,
+} from '../utils/project-components.util';
+import { SetProjectComponentsDto } from '../dto/set-project-components.dto';
+import { DeadlinesInput } from '../dto/update-deadlines.dto';
+import { ProjectComponent } from '../schema/sub-schema/project-component.schema';
 import { validateFdpgCheckStatus } from '../utils/validate-fdpg-check-status.util';
 import { validateStatusChange } from '../utils/validate-status-change.util';
 import { isReturnFromFinished } from '../utils/return-from-finished.util';
@@ -358,8 +367,8 @@ export class ProposalMiscService {
     await toBeUpdated.save();
   }
 
-  async setDeadlines(proposalId: string, dto: Record<DueDateEnum, Date | null>, user: IRequestUser): Promise<void> {
-    const proposal = await this.proposalCrudService.findDocument(proposalId, user);
+  async setDeadlines(proposalId: string, dto: DeadlinesInput, user: IRequestUser): Promise<void> {
+    const proposal = await this.proposalCrudService.findDocument(proposalId, user, undefined, true);
 
     if (!proposal) {
       throw new NotFoundException('Proposal not found');
@@ -407,7 +416,7 @@ export class ProposalMiscService {
     }
   }
 
-  private getDeadlinesByDto(dto: Record<DueDateEnum, Date | null>): Record<DueDateEnum, Date | null> {
+  private getDeadlinesByDto(dto: DeadlinesInput): Record<DueDateEnum, Date | null> {
     const deadlines: Record<DueDateEnum, Date | null> = {} as Record<DueDateEnum, Date | null>;
 
     Object.keys(defaultDueDateValues).forEach(
@@ -415,6 +424,37 @@ export class ProposalMiscService {
     );
 
     return deadlines;
+  }
+
+  async setProjectComponents(proposalId: string, dto: SetProjectComponentsDto, user: IRequestUser): Promise<void> {
+    const proposal = await this.proposalCrudService.findDocument(proposalId, user, undefined, true);
+
+    if (!PROJECT_COMPONENT_EDIT_STATUSES.includes(proposal.status)) {
+      throw new ForbiddenException('Project components can only be changed during location check or contracting');
+    }
+
+    validateProjectComponentsUpdate(proposal, dto);
+
+    const updatedComponents = dto.projectComponents.map(
+      ({ _id, name, crossedOut }) => ({ ...(_id ? { _id } : {}), name, crossedOut: !!crossedOut }) as ProjectComponent,
+    );
+
+    const storedComponents = proposal.projectComponents ?? [];
+    const isUnchanged =
+      storedComponents.length === updatedComponents.length &&
+      storedComponents.every(
+        (stored, index) =>
+          String(stored._id) === updatedComponents[index]._id &&
+          stored.name === updatedComponents[index].name &&
+          !!stored.crossedOut === updatedComponents[index].crossedOut,
+      );
+    if (isUnchanged) {
+      return;
+    }
+
+    proposal.projectComponents = updatedComponents;
+    addHistoryItemForProjectComponentsChange(proposal, user);
+    await proposal.save();
   }
 
   async getAllProposalFormVersions(): Promise<ProposalFormDto[]> {
@@ -600,6 +640,7 @@ export class ProposalMiscService {
       'Approval Status',
       'Publication Name',
       'Consent (Legal Basis)',
+      'Project components',
     ];
 
     const rows = await Promise.all(
@@ -637,6 +678,7 @@ export class ProposalMiscService {
           approvalStatus, // Approval Status
           publicationName, // Publication Name
           consent, // Consent (Legal Basis)
+          formatProjectComponentsForCsv(proposal, location), // Project components
         ];
       }),
     );

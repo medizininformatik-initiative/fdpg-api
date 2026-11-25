@@ -22,6 +22,8 @@ import { declineUnansweredContracts } from '../../utils/location-flow.util';
 import { UacApproval } from '../../schema/sub-schema/uac-approval.schema';
 import { initChecklist } from '../../dto/proposal/fdpg-checklist.dto';
 import { ProposalPdfService } from '../proposal-pdf.service';
+import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+import { DIFEProposalTypeOfUse, ProposalTypeOfUse } from '../../enums/proposal-type-of-use.enum';
 
 jest.mock('../../utils/due-date.util', () => ({
   setDueDate: jest.fn(),
@@ -219,6 +221,88 @@ describe('StatusChangeService', () => {
           expect(proposalDocument.statusChangeToLocationCheckAt).toBeDefined();
         },
       );
+
+      it('seeds the project components from the types of use', async () => {
+        const proposalDocument = {
+          ...getProposalDocument(),
+          status: ProposalStatus.LocationCheck,
+          selectedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.DIFE],
+          userProject: {
+            addressees: { desiredLocations: ['UKL'] },
+            typeOfUse: {
+              usage: [ProposalTypeOfUse.Biosample, ProposalTypeOfUse.Distributed],
+              difeUsage: [DIFEProposalTypeOfUse.DATA_SHIELD],
+            },
+          },
+        } as any as ProposalDocument;
+
+        await statusChangeService.handleEffects(proposalDocument, ProposalStatus.FdpgCheck, request.user);
+
+        expect(proposalDocument.projectComponents).toEqual([
+          { name: 'Analyzes are distributed', crossedOut: false },
+          { name: 'Biological samples are analysed', crossedOut: false },
+          { name: 'DataSHIELD', crossedOut: false },
+        ]);
+      });
+
+      it('keeps an existing list', async () => {
+        const existing = [{ _id: 'componentId', name: 'Kept', crossedOut: true }];
+        const proposalDocument = {
+          ...getProposalDocument(),
+          status: ProposalStatus.LocationCheck,
+          projectComponents: existing,
+          userProject: {
+            addressees: { desiredLocations: ['UKL'] },
+            typeOfUse: { usage: [ProposalTypeOfUse.Distributed] },
+          },
+        } as any as ProposalDocument;
+
+        await statusChangeService.handleEffects(proposalDocument, ProposalStatus.FdpgCheck, request.user);
+
+        expect(proposalDocument.projectComponents).toBe(existing);
+      });
+
+      it('stores an empty list when the project has no types of use', async () => {
+        const proposalDocument = {
+          ...getProposalDocument(),
+          status: ProposalStatus.LocationCheck,
+          userProject: { addressees: { desiredLocations: ['UKL'] }, typeOfUse: { usage: [], difeUsage: [] } },
+        } as any as ProposalDocument;
+
+        await statusChangeService.handleEffects(proposalDocument, ProposalStatus.FdpgCheck, request.user);
+
+        expect(proposalDocument.projectComponents).toEqual([]);
+      });
+    });
+
+    describe('project components outside LOCATION_CHECK', () => {
+      test.each([
+        [ProposalStatus.FdpgCheck, ProposalStatus.Draft],
+        [ProposalStatus.Rework, ProposalStatus.FdpgCheck],
+        [ProposalStatus.Contracting, ProposalStatus.LocationCheck],
+        [ProposalStatus.ExpectDataDelivery, ProposalStatus.Contracting],
+        [ProposalStatus.Rejected, ProposalStatus.LocationCheck],
+        [ProposalStatus.FinishedProject, ProposalStatus.DataResearch],
+        [ProposalStatus.Contracting, ProposalStatus.FinishedProject],
+      ])('leaves the field alone when moving to %s from %s', async (newStatus, oldStatus) => {
+        const withList = {
+          ...getProposalDocument(),
+          status: newStatus,
+          projectComponents: [{ _id: 'componentId', name: 'Kept', crossedOut: false }],
+          userProject: { addressees: { desiredLocations: [] }, typeOfUse: { usage: [ProposalTypeOfUse.Distributed] } },
+        } as any as ProposalDocument;
+        const withoutList = {
+          ...getProposalDocument(),
+          status: newStatus,
+          userProject: { addressees: { desiredLocations: [] }, typeOfUse: { usage: [ProposalTypeOfUse.Distributed] } },
+        } as any as ProposalDocument;
+
+        await statusChangeService.handleEffects(withList, oldStatus, request.user);
+        await statusChangeService.handleEffects(withoutList, oldStatus, request.user);
+
+        expect(withList.projectComponents).toEqual([{ _id: 'componentId', name: 'Kept', crossedOut: false }]);
+        expect(withoutList.projectComponents).toBeUndefined();
+      });
     });
 
     describe(ProposalStatus.Contracting, () => {

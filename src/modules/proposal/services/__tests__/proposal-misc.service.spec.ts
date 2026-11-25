@@ -15,9 +15,13 @@ import { ParticipantType } from '../../enums/participant-type.enum';
 import { IGetKeycloakUser } from 'src/modules/user/types/keycloak-user.interface';
 import {
   addHistoryItemForChangedDeadline,
+  addHistoryItemForProjectComponentsChange,
   addHistoryItemForProposalLock,
   addHistoryItemForStatus,
 } from '../../utils/proposal-history.util';
+import { Types } from 'mongoose';
+import { BadRequestError } from 'src/shared/enums/bad-request-error.enum';
+import { SetProjectComponentsDto } from '../../dto/set-project-components.dto';
 import { validateStatusChange } from '../../utils/validate-status-change.util';
 import { setImmediate } from 'timers';
 import { FdpgChecklistSetDto } from '../../dto/proposal/fdpg-checklist.dto';
@@ -64,6 +68,7 @@ jest.mock('../../utils/proposal-history.util', () => {
     addHistoryItemForChangedDeadline: jest.fn(),
     addHistoryItemForParticipantsUpdated: jest.fn(),
     addHistoryItemForParticipantRemoved: jest.fn(),
+    addHistoryItemForProjectComponentsChange: jest.fn(),
     addHistoryItemForCopyAsInternalRegistration: actual.addHistoryItemForCopyAsInternalRegistration,
   };
 });
@@ -865,6 +870,80 @@ describe('ProposalMiscService', () => {
       expect(proposalDocument.save).toHaveBeenCalled();
     });
 
+    it('should load the proposal for modification, so a locked proposal is refused and nothing is saved', async () => {
+      const proposalDocument = { ...getProposalDocument(), isLocked: true } as any as ProposalDocument;
+      proposalCrudService.findDocument.mockImplementationOnce(async (_id, _user, _options, willBeModified) => {
+        if (willBeModified && proposalDocument.isLocked) {
+          throw new ForbiddenException('Proposal is currently locked to modifications');
+        }
+        return proposalDocument;
+      });
+
+      await expect(
+        proposalMiscService.setDeadlines(proposalId, { ...deadlines }, fdpgMemberRequest.user),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(proposalCrudService.findDocument).toHaveBeenCalledWith(
+        proposalId,
+        fdpgMemberRequest.user,
+        undefined,
+        true,
+      );
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+      expect(schedulerService.removeAndCreateEventsByChangeList).not.toHaveBeenCalled();
+      expect(eventEngineService.handleDeadlineChange).not.toHaveBeenCalled();
+    });
+
+    it('should accept the ISO strings of the validated request body', async () => {
+      const proposalDocument = getProposalDocument();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+      await proposalMiscService.setDeadlines(
+        proposalId,
+        {
+          ...deadlines,
+          [DueDateEnum.DUE_DAYS_FDPG_CHECK]: new Date(2027, 5, 2).toISOString(),
+        },
+        fdpgMemberRequest.user,
+      );
+
+      expect(proposalDocument.deadlines[DueDateEnum.DUE_DAYS_FDPG_CHECK]).toEqual(new Date(2027, 5, 2));
+      expect(addHistoryItemForChangedDeadline).toHaveBeenCalledTimes(1);
+    });
+
+    it('should reset deadlines that the request leaves out', async () => {
+      const proposalDocument = getProposalDocument();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+      await proposalMiscService.setDeadlines(
+        proposalId,
+        { [DueDateEnum.DUE_DAYS_FDPG_CHECK]: new Date(2027, 5, 2) } as Record<DueDateEnum, Date | null>,
+        fdpgMemberRequest.user,
+      );
+
+      expect(proposalDocument.deadlines).toEqual({
+        [DueDateEnum.DUE_DAYS_FDPG_CHECK]: new Date(2027, 5, 2),
+        [DueDateEnum.DUE_DAYS_LOCATION_CHECK]: null,
+        [DueDateEnum.DUE_DAYS_LOCATION_CONTRACTING]: null,
+        [DueDateEnum.DUE_DAYS_EXPECT_DATA_DELIVERY]: null,
+        [DueDateEnum.DUE_DAYS_DATA_CORRUPT]: null,
+        [DueDateEnum.DUE_DAYS_FINISHED_PROJECT]: null,
+      });
+      expect(proposalDocument.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('should write no history, schedule change or e-mail when no deadline changed', async () => {
+      const proposalDocument = getProposalDocument();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+      await proposalMiscService.setDeadlines(proposalId, { ...deadlines }, fdpgMemberRequest.user);
+
+      expect(addHistoryItemForChangedDeadline).not.toHaveBeenCalled();
+      expect(schedulerService.removeAndCreateEventsByChangeList).not.toHaveBeenCalled();
+      expect(eventEngineService.handleDeadlineChange).not.toHaveBeenCalled();
+      expect(proposalDocument.save).toHaveBeenCalledTimes(1);
+    });
+
     it('should throw not found when proposal does not exist', async () => {
       proposalCrudService.findDocument.mockResolvedValueOnce(null);
 
@@ -937,6 +1016,151 @@ describe('ProposalMiscService', () => {
       await expect(proposalMiscService.setDeadlines(proposalId, newDeadlines, fdpgMemberRequest.user)).rejects.toThrow(
         'Date for invalid state was changed',
       );
+    });
+  });
+
+  describe('setProjectComponents', () => {
+    const ID_A = '6741f0c2a1b2c3d4e5f60711';
+    const ID_B = '6741f0c2a1b2c3d4e5f60712';
+
+    const getComponentsDocument = (status = ProposalStatus.LocationCheck) =>
+      ({
+        ...getProposalDocument(),
+        status,
+        projectComponents: [
+          { _id: new Types.ObjectId(ID_A), name: 'Alpha', crossedOut: false },
+          { _id: new Types.ObjectId(ID_B), name: 'Beta', crossedOut: false },
+        ],
+        conditionalApprovals: [],
+        uacApprovals: [{ location: 'UKL', projectComponentIds: [ID_A] }],
+      }) as any as ProposalDocument;
+
+    const dto = (...projectComponents: SetProjectComponentsDto['projectComponents']) =>
+      ({ projectComponents }) as SetProjectComponentsDto;
+
+    it.each([ProposalStatus.LocationCheck, ProposalStatus.Contracting])(
+      'replaces the list in %s, keeps existing ids and writes one history entry',
+      async (status) => {
+        const proposalDocument = getComponentsDocument(status);
+        proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+        await proposalMiscService.setProjectComponents(
+          proposalId,
+          dto({ _id: ID_B, name: 'Beta renamed' }, { _id: ID_A, name: 'Alpha', crossedOut: true }, { name: 'New' }),
+          fdpgMemberRequest.user,
+        );
+
+        expect(proposalCrudService.findDocument).toHaveBeenCalledWith(
+          proposalId,
+          fdpgMemberRequest.user,
+          undefined,
+          true,
+        );
+        expect(proposalDocument.projectComponents).toEqual([
+          { _id: ID_B, name: 'Beta renamed', crossedOut: false },
+          { _id: ID_A, name: 'Alpha', crossedOut: true },
+          { name: 'New', crossedOut: false },
+        ]);
+        expect(addHistoryItemForProjectComponentsChange).toHaveBeenCalledTimes(1);
+        expect(addHistoryItemForProjectComponentsChange).toHaveBeenCalledWith(proposalDocument, fdpgMemberRequest.user);
+        expect(proposalDocument.save).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each(
+      Object.values(ProposalStatus).filter(
+        (status) => ![ProposalStatus.LocationCheck, ProposalStatus.Contracting].includes(status),
+      ),
+    )('refuses the change in %s', async (status) => {
+      const proposalDocument = getComponentsDocument(status);
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+      const call = proposalMiscService.setProjectComponents(
+        proposalId,
+        dto({ _id: ID_A, name: 'Alpha' }),
+        fdpgMemberRequest.user,
+      );
+
+      await expect(call).rejects.toThrow(
+        new ForbiddenException('Project components can only be changed during location check or contracting'),
+      );
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+      expect(addHistoryItemForProjectComponentsChange).not.toHaveBeenCalled();
+    });
+
+    it('passes a refused list on and saves nothing', async () => {
+      const proposalDocument = getComponentsDocument();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+      const error = await getError(async () =>
+        proposalMiscService.setProjectComponents(proposalId, dto({ _id: ID_B, name: 'Beta' }), fdpgMemberRequest.user),
+      );
+
+      expect(error).toBeInstanceOf(ValidationException);
+      expect((error as ValidationException).validationErrors[0].code).toBe(BadRequestError.ProjectComponentsInvalid);
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+      expect(addHistoryItemForProjectComponentsChange).not.toHaveBeenCalled();
+    });
+
+    it('passes on the refusal of a locked proposal', async () => {
+      proposalCrudService.findDocument.mockRejectedValueOnce(
+        new ForbiddenException('Proposal is currently locked to modifications'),
+      );
+
+      await expect(
+        proposalMiscService.setProjectComponents(proposalId, dto({ name: 'Alpha' }), fdpgMemberRequest.user),
+      ).rejects.toThrow(ForbiddenException);
+      expect(addHistoryItemForProjectComponentsChange).not.toHaveBeenCalled();
+    });
+
+    it('saves nothing and writes no history when the list is unchanged', async () => {
+      const proposalDocument = getComponentsDocument();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+      await proposalMiscService.setProjectComponents(
+        proposalId,
+        dto({ _id: ID_A, name: 'Alpha', crossedOut: false }, { _id: ID_B, name: 'Beta' }),
+        fdpgMemberRequest.user,
+      );
+
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+      expect(addHistoryItemForProjectComponentsChange).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'the order changed',
+        [
+          { _id: ID_B, name: 'Beta' },
+          { _id: ID_A, name: 'Alpha' },
+        ],
+      ],
+      ['an entry was removed', [{ _id: ID_A, name: 'Alpha' }]],
+      [
+        'a crossedOut value changed',
+        [
+          { _id: ID_A, name: 'Alpha', crossedOut: true },
+          { _id: ID_B, name: 'Beta' },
+        ],
+      ],
+    ])('saves when %s', async (_label, projectComponents) => {
+      const proposalDocument = getComponentsDocument();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+      await proposalMiscService.setProjectComponents(proposalId, dto(...projectComponents), fdpgMemberRequest.user);
+
+      expect(proposalDocument.save).toHaveBeenCalledTimes(1);
+      expect(addHistoryItemForProjectComponentsChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('creates the first list of a project without one', async () => {
+      const proposalDocument = { ...getComponentsDocument(), projectComponents: undefined } as any as ProposalDocument;
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+      await proposalMiscService.setProjectComponents(proposalId, dto({ name: 'First' }), fdpgMemberRequest.user);
+
+      expect(proposalDocument.projectComponents).toEqual([{ name: 'First', crossedOut: false }]);
+      expect(proposalDocument.save).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1211,7 +1435,7 @@ describe('ProposalMiscService', () => {
 
       // Check headers
       expect(lines[0]).toBe(
-        'Rubrum,Location Code,Location Display Name,Conditions,Approval Status,Publication Name,Consent (Legal Basis)',
+        'Rubrum,Location Code,Location Display Name,Conditions,Approval Status,Publication Name,Consent (Legal Basis),Project components',
       );
 
       // Check that we have data rows (excluding header)
@@ -1229,6 +1453,51 @@ describe('ProposalMiscService', () => {
       expect(csvContent).toContain('Denied');
       expect(csvContent).toContain('Charité Publication');
       expect(csvContent).toContain('true');
+
+      expect(lines[1]).toBe(
+        '"rubrum Charité","Charité","Charité - Universitätsmedizin Berlin","Special conditions apply","Approved","Charité Publication","true",""',
+      );
+      expect(lines[2]).toBe('"rubrum Tübingen","UKT","Universitätsklinikum Tübingen","","Denied","","false",""');
+    });
+
+    describe('project components column', () => {
+      const ID_A = '6741f0c2a1b2c3d4e5f60711';
+      const ID_B = '6741f0c2a1b2c3d4e5f60712';
+      const locations = [
+        { _id: 'UKL', display: 'Leipzig', rubrum: 'rubrum Leipzig' },
+        { _id: 'UKT', display: 'Tübingen', rubrum: 'rubrum Tübingen' },
+        { _id: 'UKRUB', display: 'Bochum', rubrum: 'rubrum Bochum' },
+      ] as any as LocationDto[];
+
+      const getCsvLines = async (proposal: any) => {
+        proposalCrudService.findDocument.mockResolvedValueOnce(proposal);
+        locationService.findAll.mockResolvedValueOnce(locations);
+        const result = await proposalMiscService.generateLocationCsv('proposal-id', request.user);
+        return result.toString('utf-8').split('\n');
+      };
+
+      it('writes the ticked entries of each location, a crossed-out one with "(removed)", and an empty cell for an answer from before the release', async () => {
+        const lines = await getCsvLines({
+          _id: 'proposal-id',
+          uacApprovedLocations: ['UKL', 'UKT', 'UKRUB'],
+          projectComponents: [
+            { _id: new Types.ObjectId(ID_A), name: 'Analyzes are distributed', crossedOut: true },
+            { _id: new Types.ObjectId(ID_B), name: 'Sub-analysis, "B"', crossedOut: false },
+          ],
+          conditionalApprovals: [
+            { location: 'UKL', conditionReasoning: 'Condition', projectComponentIds: [ID_B, ID_A] },
+          ],
+          uacApprovals: [{ location: 'UKT', projectComponentIds: [ID_B] }, { location: 'UKRUB' }],
+          additionalLocationInformation: [],
+        });
+
+        expect(lines[0].endsWith(',Project components')).toBe(true);
+        expect(lines[1]).toBe(
+          '"rubrum Leipzig","UKL","Leipzig","Condition","Approved","","false","Analyzes are distributed (removed); Sub-analysis, ""B"""',
+        );
+        expect(lines[2]).toBe('"rubrum Tübingen","UKT","Tübingen","","Approved","","false","Sub-analysis, ""B"""');
+        expect(lines[3]).toBe('"rubrum Bochum","UKRUB","Bochum","","Approved","","false",""');
+      });
     });
 
     it('should handle empty location arrays', async () => {
@@ -1258,7 +1527,7 @@ describe('ProposalMiscService', () => {
       // Should only have header row
       expect(lines.length).toBe(1);
       expect(lines[0]).toBe(
-        'Rubrum,Location Code,Location Display Name,Conditions,Approval Status,Publication Name,Consent (Legal Basis)',
+        'Rubrum,Location Code,Location Display Name,Conditions,Approval Status,Publication Name,Consent (Legal Basis),Project components',
       );
     });
 

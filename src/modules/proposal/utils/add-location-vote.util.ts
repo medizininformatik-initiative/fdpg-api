@@ -105,6 +105,7 @@ export const addDizConditionApproval = (proposal: Proposal, user: IRequestUser, 
       location: user.miiLocation,
       dataAmount: vote.dataAmount,
       isContractSigned: false,
+      projectComponentIds: vote.projectComponentIds,
     };
 
     (uacApproval as UacApproval).createdAt = new Date();
@@ -165,6 +166,7 @@ export const addDizApprovalWithCondition = (
     isContractSigned: false,
     conditionReasoning: conditionReasoning,
     fdpgTaskId,
+    projectComponentIds: vote.projectComponentIds,
   };
 
   (conditionalApproval as ConditionalApproval).createdAt = new Date();

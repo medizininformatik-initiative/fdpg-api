@@ -34,6 +34,7 @@ import { AddresseesSchema } from './sub-schema/user-project/addressees.schema';
 import { DataDelivery, DataDeliverySchema } from './sub-schema/data-delivery/data-delivery.schema';
 import { SubDeliverySchema } from './sub-schema/data-delivery/sub-delivery.schema';
 import { ProjectAssignee, ProjectAssigneeSchema } from './sub-schema/project-assignee.schema';
+import { ProjectComponent, ProjectComponentSchema } from './sub-schema/project-component.schema';
 
 export type ProposalDocument = Proposal & Document;
 @Schema()
@@ -204,6 +205,10 @@ export class Proposal {
 
   @Prop([UacApproval])
   uacApprovals: UacApproval[];
+
+  // Project components (FDPG-48). Absent until the project enters LOCATION_CHECK.
+  @Prop({ type: [ProjectComponentSchema], default: undefined })
+  projectComponents?: ProjectComponent[];
 
   // Reasons for Location to not participate
   @Prop({ type: [DeclineReasonSchema], default: [] })
