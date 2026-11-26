@@ -381,7 +381,9 @@ export class ProposalGetDto extends ProposalBaseDto {
   @Transform(({ obj }) => obj.requestedButExcludedLocations?.length ?? 0)
   requestedButExcludedLocationsCount: number;
 
-  @Expose({ groups: [Role.FdpgMember, Role.DataSourceMember, Role.UacMember, Role.DizMember, Role.UacMember] })
+  @Expose({
+    groups: [Role.FdpgMember, Role.DataSourceMember, Role.DizMember, Role.UacMember, Role.DataManagementOffice],
+  })
   @Transform(({ value, options }) => {
     const { role, location } = getRoleFromTransform(options);
 
