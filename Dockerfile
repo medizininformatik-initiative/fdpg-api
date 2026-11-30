@@ -15,8 +15,6 @@ RUN yarn install --production=true
 FROM node:22-alpine as release
 ARG NODE_ENV=production
 ENV NODE_ENV=$NODE_ENV
-ARG SOFTWARE_VERSION=FILLED_BY_PIPELINE
-ENV SOFTWARE_VERSION=$SOFTWARE_VERSION
 
 WORKDIR /usr/src/app
 EXPOSE 3000
