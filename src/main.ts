@@ -1,4 +1,5 @@
 import { configureTelemetry } from './telemetry';
+import { getBuildInfo } from './shared/utils/build-info.util';
 import * as dotenv from 'dotenv';
 import { Logger } from 'nestjs-pino';
 
@@ -9,7 +10,7 @@ configureTelemetry({
   env: process.env.ENV,
   connectionString: process.env.OTEL_EXPORTER_CONNECTION_STRING,
   enableTelemetry: (process.env.ENABLE_TELEMETRY ?? '').toLowerCase() === 'true',
-  softwareVersion: process.env.SOFTWARE_VERSION,
+  softwareVersion: getBuildInfo().softwareVersion,
 });
 
 import { ConfigService } from '@nestjs/config';
@@ -30,7 +31,7 @@ import * as promMid from 'nestjs-prometheus-middleware';
 function configureSwagger(app: INestApplication) {
   if (process.env.ENV !== 'production') {
     const configService = app.get(ConfigService);
-    const softwareVersion = configService.get('SOFTWARE_VERSION');
+    const { softwareVersion, releaseDate } = getBuildInfo();
     const keycloakHost = configService.get('KEYCLOAK_HOST');
     const keycloakRealm = configService.get('KEYCLOAK_REALM');
     const oauth2Endpoint = `${keycloakHost}/auth/realms/${keycloakRealm}/protocol/openid-connect`;
@@ -62,8 +63,7 @@ function configureSwagger(app: INestApplication) {
     };
 
     const buildInfo = [
-      `Release Date: ${configService.get('RELEASE_DATE')}`,
-      `Release Time: ${configService.get('RELEASE_TIME')}`,
+      `Release Date: ${releaseDate}`,
       `Release Number of Date: ${configService.get('RELEASE_NO_OF_DATE')}`,
       `Environment: ${configService.get('ENV')}`,
     ];

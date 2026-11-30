@@ -21,6 +21,9 @@ ENV SOFTWARE_VERSION=$SOFTWARE_VERSION
 WORKDIR /usr/src/app
 EXPOSE 3000
 
+# The service reads its version and release date from package.json.
+COPY package.json ./
+
 COPY static-content ./static-content
 COPY --from=build /usr/src/app/dist ./dist
 COPY --from=productionModules /usr/src/app/node_modules ./node_modules
