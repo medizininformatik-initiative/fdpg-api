@@ -302,5 +302,46 @@ describeWithMongo(
       expect(reloaded.fhirTaskId).toBe('fhir-task-second');
       expect(reloaded.createdAt).toEqual(storedSecondDelivery.createdAt);
     });
+
+    describe('createDataDelivery', () => {
+      const insertFinishedProposal = async (statusBeforeFinish?: ProposalStatus): Promise<string> => {
+        const created = await proposalModel.create({
+          projectAbbreviation: `DELIVERY-CREATE-${statusBeforeFinish ?? 'NONE'}`,
+          status: ProposalStatus.FinishedProject,
+          statusBeforeFinish,
+          selectedDataSources: [PlatformIdentifier.Mii],
+          ownerId: 'owner-1',
+          ownerName: 'Owner',
+        });
+
+        return created._id.toString();
+      };
+
+      it('should refuse a project finished from CONTRACTING and store nothing', async () => {
+        const proposalId = await insertFinishedProposal(ProposalStatus.Contracting);
+
+        await expect(
+          dataDeliveryCrudService.createDataDelivery(proposalId, 'DMS-1', DeliveryAcceptance.PENDING, fdpgUser),
+        ).rejects.toThrow('A project finished before data delivery cannot get a data delivery.');
+
+        const reloaded = await proposalModel.findById(proposalId).lean();
+        // The schema stores null for a proposal without a data delivery.
+        expect(reloaded.dataDelivery).toBeNull();
+      });
+
+      it.each([ProposalStatus.ExpectDataDelivery, undefined])(
+        'should create the data delivery for a project finished from %p',
+        async (statusBeforeFinish) => {
+          const proposalId = await insertFinishedProposal(statusBeforeFinish);
+
+          await dataDeliveryCrudService.createDataDelivery(proposalId, 'DMS-1', DeliveryAcceptance.PENDING, fdpgUser);
+
+          const reloaded = await proposalModel.findById(proposalId).lean();
+          expect(reloaded.dataDelivery.dataManagementSite).toBe('DMS-1');
+          expect(reloaded.dataDelivery.acceptance).toBe(DeliveryAcceptance.PENDING);
+          expect(reloaded.statusBeforeFinish).toBe(statusBeforeFinish);
+        },
+      );
+    });
   },
 );

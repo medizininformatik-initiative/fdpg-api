@@ -10,6 +10,7 @@ import { DataDeliveryUpdateDto } from '../../dto/proposal/data-delivery/data-del
 import { ProposalDataDeliveryMappingService } from './proposal-data-delivery-mapping.service';
 import { DeliveryInfo } from '../../schema/sub-schema/data-delivery/delivery-info.schema';
 import { DeliveryInfoStatus } from '../../enums/delivery-info-status.enum';
+import { ProposalStatus } from '../../enums/proposal-status.enum';
 
 @Injectable()
 export class ProposalDataDeliveryCrudService {
@@ -41,9 +42,15 @@ export class ProposalDataDeliveryCrudService {
     const proposal = await this.proposalCrudService.findDocument(
       proposalId,
       user,
-      { dataDelivery: 1, history: 1 },
+      { dataDelivery: 1, history: 1, statusBeforeFinish: 1 },
       /* willBeModified */ true,
     );
+
+    // A project finished from CONTRACTING never reached EXPECT_DATA_DELIVERY. Every other delivery action needs the
+    // data delivery created here, so refusing it keeps such a project free of deliveries.
+    if (proposal.statusBeforeFinish === ProposalStatus.Contracting) {
+      throw new BadRequestException('A project finished before data delivery cannot get a data delivery.');
+    }
 
     if (proposal.dataDelivery) {
       throw new BadRequestException('Data delivery already exists. Use update instead.');
