@@ -332,6 +332,17 @@ describeWithMongo(
         expect(reloaded.dataDelivery).toBeNull();
       });
 
+      it('should refuse a project in CONTRACTING and store nothing', async () => {
+        const proposalId = await insertFinishedProposal(undefined, ProposalStatus.Contracting);
+
+        await expect(
+          dataDeliveryCrudService.createDataDelivery(proposalId, 'DMS-1', DeliveryAcceptance.PENDING, fdpgUser),
+        ).rejects.toThrow('A project in status CONTRACTING cannot get a data delivery.');
+
+        const reloaded = await proposalModel.findById(proposalId).lean();
+        expect(reloaded.dataDelivery).toBeNull();
+      });
+
       it.each([ProposalStatus.ExpectDataDelivery, undefined])(
         'should create the data delivery for a project finished from %p',
         async (statusBeforeFinish) => {

@@ -92,7 +92,7 @@ describe('ProposalDataDeliveryCrudService', () => {
 
   describe('createDataDelivery', () => {
     it('should throw BadRequestException if already exists', async () => {
-      const mockDoc = createMockProposalDoc({ dataDelivery: {} });
+      const mockDoc = createMockProposalDoc({ status: ProposalStatus.ExpectDataDelivery, dataDelivery: {} });
       (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
 
       await expect(
@@ -101,7 +101,7 @@ describe('ProposalDataDeliveryCrudService', () => {
     });
 
     it('should create new dataDelivery and save', async () => {
-      const mockDoc = createMockProposalDoc({ dataDelivery: undefined });
+      const mockDoc = createMockProposalDoc({ status: ProposalStatus.ExpectDataDelivery, dataDelivery: undefined });
       (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
 
       await service.createDataDelivery(mockProposalId, 'dms-1', DeliveryAcceptance.ACCEPTED, mockUser);
@@ -117,6 +117,20 @@ describe('ProposalDataDeliveryCrudService', () => {
         true,
       );
     });
+
+    it.each([ProposalStatus.Draft, ProposalStatus.LocationCheck, ProposalStatus.Contracting])(
+      'should refuse a project in %s, which has not reached data delivery',
+      async (status) => {
+        const mockDoc = createMockProposalDoc({ status, dataDelivery: undefined });
+        (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
+
+        await expect(
+          service.createDataDelivery(mockProposalId, 'dms-1', DeliveryAcceptance.PENDING, mockUser),
+        ).rejects.toThrow(new BadRequestException(`A project in status ${status} cannot get a data delivery.`));
+        expect(mockDoc.dataDelivery).toBeUndefined();
+        expect(mockDoc.save).not.toHaveBeenCalled();
+      },
+    );
 
     it.each([ProposalStatus.FinishedProject, ProposalStatus.ReadyToArchive, ProposalStatus.Archived])(
       'should refuse a project in %s that was finished from CONTRACTING',

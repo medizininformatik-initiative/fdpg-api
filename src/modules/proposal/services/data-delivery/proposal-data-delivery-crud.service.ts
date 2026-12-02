@@ -10,13 +10,7 @@ import { DataDeliveryUpdateDto } from '../../dto/proposal/data-delivery/data-del
 import { ProposalDataDeliveryMappingService } from './proposal-data-delivery-mapping.service';
 import { DeliveryInfo } from '../../schema/sub-schema/data-delivery/delivery-info.schema';
 import { DeliveryInfoStatus } from '../../enums/delivery-info-status.enum';
-import { ProposalStatus } from '../../enums/proposal-status.enum';
-
-const FINISHED_STATUSES: ProposalStatus[] = [
-  ProposalStatus.FinishedProject,
-  ProposalStatus.ReadyToArchive,
-  ProposalStatus.Archived,
-];
+import { validateDataDeliveryAllowed } from '../../utils/validate-data-delivery-allowed.util';
 
 @Injectable()
 export class ProposalDataDeliveryCrudService {
@@ -52,12 +46,7 @@ export class ProposalDataDeliveryCrudService {
       /* willBeModified */ true,
     );
 
-    // A project finished from CONTRACTING never reached EXPECT_DATA_DELIVERY. Every other delivery action needs the
-    // data delivery created here, so refusing it keeps such a project free of deliveries. statusBeforeFinish is only
-    // read in the finished statuses: an API version without the field can leave a stale value in any other status.
-    if (FINISHED_STATUSES.includes(proposal.status) && proposal.statusBeforeFinish === ProposalStatus.Contracting) {
-      throw new BadRequestException('A project finished before data delivery cannot get a data delivery.');
-    }
+    validateDataDeliveryAllowed(proposal);
 
     if (proposal.dataDelivery) {
       throw new BadRequestException('Data delivery already exists. Use update instead.');
