@@ -304,10 +304,13 @@ describeWithMongo(
     });
 
     describe('createDataDelivery', () => {
-      const insertFinishedProposal = async (statusBeforeFinish?: ProposalStatus): Promise<string> => {
+      const insertFinishedProposal = async (
+        statusBeforeFinish?: ProposalStatus,
+        status: ProposalStatus = ProposalStatus.FinishedProject,
+      ): Promise<string> => {
         const created = await proposalModel.create({
-          projectAbbreviation: `DELIVERY-CREATE-${statusBeforeFinish ?? 'NONE'}`,
-          status: ProposalStatus.FinishedProject,
+          projectAbbreviation: `DELIVERY-CREATE-${status}-${statusBeforeFinish ?? 'NONE'}`,
+          status,
           statusBeforeFinish,
           selectedDataSources: [PlatformIdentifier.Mii],
           ownerId: 'owner-1',
@@ -342,6 +345,16 @@ describeWithMongo(
           expect(reloaded.statusBeforeFinish).toBe(statusBeforeFinish);
         },
       );
+
+      // An API version without statusBeforeFinish returns a finished project to DATA_RESEARCH and keeps the value.
+      it('should create the data delivery in DATA_RESEARCH although a stale value says finished from CONTRACTING', async () => {
+        const proposalId = await insertFinishedProposal(ProposalStatus.Contracting, ProposalStatus.DataResearch);
+
+        await dataDeliveryCrudService.createDataDelivery(proposalId, 'DMS-1', DeliveryAcceptance.PENDING, fdpgUser);
+
+        const reloaded = await proposalModel.findById(proposalId).lean();
+        expect(reloaded.dataDelivery.dataManagementSite).toBe('DMS-1');
+      });
     });
   },
 );

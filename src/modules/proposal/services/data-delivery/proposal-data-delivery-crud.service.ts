@@ -12,6 +12,12 @@ import { DeliveryInfo } from '../../schema/sub-schema/data-delivery/delivery-inf
 import { DeliveryInfoStatus } from '../../enums/delivery-info-status.enum';
 import { ProposalStatus } from '../../enums/proposal-status.enum';
 
+const FINISHED_STATUSES: ProposalStatus[] = [
+  ProposalStatus.FinishedProject,
+  ProposalStatus.ReadyToArchive,
+  ProposalStatus.Archived,
+];
+
 @Injectable()
 export class ProposalDataDeliveryCrudService {
   constructor(
@@ -42,13 +48,14 @@ export class ProposalDataDeliveryCrudService {
     const proposal = await this.proposalCrudService.findDocument(
       proposalId,
       user,
-      { dataDelivery: 1, history: 1, statusBeforeFinish: 1 },
+      { dataDelivery: 1, history: 1, status: 1, statusBeforeFinish: 1 },
       /* willBeModified */ true,
     );
 
     // A project finished from CONTRACTING never reached EXPECT_DATA_DELIVERY. Every other delivery action needs the
-    // data delivery created here, so refusing it keeps such a project free of deliveries.
-    if (proposal.statusBeforeFinish === ProposalStatus.Contracting) {
+    // data delivery created here, so refusing it keeps such a project free of deliveries. statusBeforeFinish is only
+    // read in the finished statuses: an API version without the field can leave a stale value in any other status.
+    if (FINISHED_STATUSES.includes(proposal.status) && proposal.statusBeforeFinish === ProposalStatus.Contracting) {
       throw new BadRequestException('A project finished before data delivery cannot get a data delivery.');
     }
 

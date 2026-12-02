@@ -113,7 +113,7 @@ describe('ProposalDataDeliveryCrudService', () => {
       expect(proposalCrudService.findDocument).toHaveBeenCalledWith(
         mockProposalId,
         mockUser,
-        { dataDelivery: 1, history: 1, statusBeforeFinish: 1 },
+        { dataDelivery: 1, history: 1, status: 1, statusBeforeFinish: 1 },
         true,
       );
     });
@@ -144,6 +144,24 @@ describe('ProposalDataDeliveryCrudService', () => {
         const mockDoc = createMockProposalDoc({
           status: ProposalStatus.FinishedProject,
           statusBeforeFinish,
+          dataDelivery: undefined,
+        });
+        (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
+
+        await service.createDataDelivery(mockProposalId, 'dms-1', DeliveryAcceptance.PENDING, mockUser);
+
+        expect(mockDoc.dataDelivery.dataManagementSite).toBe('dms-1');
+        expect(mockDoc.save).toHaveBeenCalled();
+      },
+    );
+
+    // An API version without statusBeforeFinish can return a project to DATA_RESEARCH and leave the value behind.
+    it.each([ProposalStatus.ExpectDataDelivery, ProposalStatus.DataResearch, ProposalStatus.DataCorrupt])(
+      'should create the data delivery in %s although a stale value says finished from CONTRACTING',
+      async (status) => {
+        const mockDoc = createMockProposalDoc({
+          status,
+          statusBeforeFinish: ProposalStatus.Contracting,
           dataDelivery: undefined,
         });
         (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
