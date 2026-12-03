@@ -35,9 +35,12 @@ export class ProposalDataDeliveryMappingService {
     }));
   };
 
-  // The request decides which deliveries exist and their editable fields. For a delivery that
-  // is already stored, the server-owned fields and the sub-deliveries' createdAt come from the
-  // stored entry. Stored ids are ObjectIds and request ids are strings, so ids are compared as strings.
+  // The request sets the editable fields of the deliveries it names. For a delivery that is already
+  // stored, the server-owned fields and the sub-deliveries' createdAt come from the stored entry.
+  // Stored deliveries that the request leaves out are kept unchanged after the request's entries:
+  // no screen removes a delivery, and a request built from a page loaded earlier must not delete a
+  // delivery that was entered since. Stored ids are ObjectIds and request ids are strings, so ids are
+  // compared as strings.
   mergeDeliveryInfos = (
     stored: DeliveryInfo[] | null | undefined,
     dtos: DeliveryInfoUpdateDto[] | null | undefined,
@@ -45,11 +48,13 @@ export class ProposalDataDeliveryMappingService {
     if (dtos === undefined || dtos === null) return stored ?? [];
 
     const storedById = this.mapById(stored);
+    const requestedIds = new Set<string>();
 
-    return this.mapToDeliveryInfoModel(dtos).map((deliveryInfo) => {
+    const merged = this.mapToDeliveryInfoModel(dtos).map((deliveryInfo) => {
       const storedDeliveryInfo = this.findStored(storedById, deliveryInfo._id);
       if (!storedDeliveryInfo) return deliveryInfo;
 
+      requestedIds.add(String(deliveryInfo._id));
       SERVER_OWNED_DELIVERY_INFO_FIELDS.forEach((field) =>
         this.keepStoredValue(deliveryInfo, storedDeliveryInfo, field),
       );
@@ -57,6 +62,13 @@ export class ProposalDataDeliveryMappingService {
 
       return deliveryInfo;
     });
+
+    const leftOut = (stored ?? []).filter(
+      (storedDeliveryInfo) =>
+        !!storedDeliveryInfo && !(storedDeliveryInfo._id && requestedIds.has(String(storedDeliveryInfo._id))),
+    );
+
+    return [...merged, ...leftOut];
   };
 
   private mergeSubDeliveries = (stored: SubDelivery[] | null | undefined, subDeliveries: SubDelivery[]): void => {

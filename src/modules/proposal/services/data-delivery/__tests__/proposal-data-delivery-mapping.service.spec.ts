@@ -179,31 +179,42 @@ describe('ProposalDataDeliveryMappingService', () => {
       expect(result.subDeliveries[1].createdAt).toBeUndefined();
     });
 
-    it('should map a delivery with an unknown id as today', () => {
+    it('should map a delivery with an unknown id as today and keep the stored delivery after it', () => {
       const request = buildRequestDeliveryInfo({ _id: new Types.ObjectId().toString() });
+      const stored = buildStoredDeliveryInfo();
 
-      const result = service.mergeDeliveryInfos([buildStoredDeliveryInfo()], [request]);
+      const result = service.mergeDeliveryInfos([stored], [request]);
 
-      expect(result).toEqual(service.mapToDeliveryInfoModel([request]));
+      expect(result).toHaveLength(2);
+      expect(result[0]).toEqual(service.mapToDeliveryInfoModel([request])[0]);
       expect(result[0].fhirTaskId).toBeUndefined();
       expect(result[0].resultUrl).toBeUndefined();
+      expect(result[1]).toBe(stored);
     });
 
-    it('should map a delivery without an id as today', () => {
+    it('should map a delivery without an id as today and keep the stored delivery after it', () => {
       const request = buildRequestDeliveryInfo({ _id: undefined });
+      const stored = buildStoredDeliveryInfo();
 
-      const result = service.mergeDeliveryInfos([buildStoredDeliveryInfo()], [request]);
+      const result = service.mergeDeliveryInfos([stored], [request]);
 
-      expect(result).toEqual(service.mapToDeliveryInfoModel([request]));
+      expect(result).toHaveLength(2);
+      expect(result[0]).toEqual(service.mapToDeliveryInfoModel([request])[0]);
       expect(result[0].createdAt).toBeUndefined();
+      expect(result[1]).toBe(stored);
     });
 
-    it('should keep the order and membership of the request and drop stored deliveries it leaves out', () => {
+    it('should keep the order of the request and keep stored deliveries it leaves out, unchanged, after it', () => {
       const secondId = new Types.ObjectId();
-      const droppedId = new Types.ObjectId();
+      const leftOutId = new Types.ObjectId();
+      const leftOut = buildStoredDeliveryInfo({
+        _id: leftOutId as unknown as string,
+        name: 'Left out',
+        fhirTaskId: 'fhir-task-left-out',
+      });
       const stored = [
         buildStoredDeliveryInfo(),
-        buildStoredDeliveryInfo({ _id: droppedId as unknown as string, fhirTaskId: 'fhir-task-dropped' }),
+        leftOut,
         buildStoredDeliveryInfo({ _id: secondId as unknown as string, fhirTaskId: 'fhir-task-2' }),
       ];
 
@@ -212,9 +223,33 @@ describe('ProposalDataDeliveryMappingService', () => {
         buildRequestDeliveryInfo({ name: 'First' }),
       ]);
 
-      expect(result.map(({ name }) => name)).toEqual(['Second', 'First']);
-      expect(result.map(({ fhirTaskId }) => fhirTaskId)).toEqual(['fhir-task-2', 'fhir-task-1']);
-      expect(result.map(({ _id }) => _id)).not.toContain(droppedId.toString());
+      expect(result.map(({ name }) => name)).toEqual(['Second', 'First', 'Left out']);
+      expect(result.map(({ fhirTaskId }) => fhirTaskId)).toEqual(['fhir-task-2', 'fhir-task-1', 'fhir-task-left-out']);
+      expect(result[2]).toBe(leftOut);
+    });
+
+    it('should keep a delivery entered after the page was loaded (stale "Request new DMS")', () => {
+      const enteredLaterId = new Types.ObjectId();
+      const enteredLater = buildStoredDeliveryInfo({
+        _id: enteredLaterId as unknown as string,
+        name: 'Entered later',
+        manualEntry: true,
+      });
+
+      const result = service.mergeDeliveryInfos(
+        [buildStoredDeliveryInfo(), enteredLater],
+        [buildRequestDeliveryInfo()],
+      );
+
+      expect(result).toHaveLength(2);
+      expect(String(result[0]._id)).toBe(deliveryId.toString());
+      expect(result[1]).toBe(enteredLater);
+    });
+
+    it('should not repeat a stored delivery that the request names', () => {
+      const result = service.mergeDeliveryInfos([buildStoredDeliveryInfo()], [buildRequestDeliveryInfo()]);
+
+      expect(result).toHaveLength(1);
     });
 
     it('should return the stored list when the request has no list', () => {

@@ -261,7 +261,7 @@ describeWithMongo(
       await expectServerOwnedFieldsUnchanged(proposalId);
     });
 
-    it('should take the editable fields from the request and drop deliveries it leaves out', async () => {
+    it('should take the editable fields from the request and keep the deliveries it leaves out', async () => {
       const proposalId = await insertProposal();
 
       await dataDeliveryCrudService.updateDataDelivery(
@@ -291,16 +291,76 @@ describeWithMongo(
       );
 
       const dataDelivery = await loadDeliveries(proposalId);
-      expect(dataDelivery.deliveryInfos).toHaveLength(1);
+      expect(dataDelivery.deliveryInfos.map(({ _id }) => _id.toString())).toEqual([
+        secondDeliveryId.toString(),
+        firstDeliveryId.toString(),
+      ]);
 
-      const [reloaded] = dataDelivery.deliveryInfos;
-      expect(reloaded._id.toString()).toBe(secondDeliveryId.toString());
+      const [reloaded, keptFirst] = dataDelivery.deliveryInfos;
       expect(reloaded.name).toBe('Renamed');
       expect(reloaded.status).toBe(DeliveryInfoStatus.CANCELED);
       expect(reloaded.subDeliveries[0].status).toBe(SubDeliveryStatus.CANCELED);
       expect(reloaded.subDeliveries[0].createdAt).toEqual(storedSecondDelivery.subDeliveries[0].createdAt);
       expect(reloaded.fhirTaskId).toBe('fhir-task-second');
       expect(reloaded.createdAt).toEqual(storedSecondDelivery.createdAt);
+
+      // The delivery the request left out is stored exactly as before.
+      expect(keptFirst.name).toBe(storedFirstDelivery.name);
+      expect(keptFirst.status).toBe(storedFirstDelivery.status);
+      expect(keptFirst.resultUrl).toBe(storedFirstDelivery.resultUrl);
+      expect(keptFirst.fhirTaskId).toBe(storedFirstDelivery.fhirTaskId);
+      expect(keptFirst.createdAt).toEqual(storedFirstDelivery.createdAt);
+      expect(keptFirst.subDeliveries.map(({ _id, status }) => [_id.toString(), status])).toEqual(
+        storedFirstDelivery.subDeliveries.map(({ _id, status }) => [_id.toString(), status]),
+      );
+    });
+
+    it('should keep a delivery entered after the page was loaded when FDPG requests a new data management site', async () => {
+      const proposalId = await insertProposal();
+      const enteredLaterId = new Types.ObjectId();
+      await proposalModel.updateOne(
+        { _id: proposalId },
+        {
+          $push: {
+            'dataDelivery.deliveryInfos': {
+              _id: enteredLaterId,
+              name: 'Entered by the data management site',
+              deliveryDate: new Date('2026-09-01T00:00:00.000Z'),
+              status: DeliveryInfoStatus.FETCHED_BY_RESEARCHER,
+              dms: 'DMS-1',
+              manualEntry: true,
+              createdAt: new Date('2026-09-01T08:00:00.000Z'),
+              subDeliveries: [{ location: 'LOC-A', status: SubDeliveryStatus.ACCEPTED }],
+            },
+          },
+        },
+      );
+
+      // The page was loaded before that entry: the request carries only the two earlier deliveries.
+      await dataDeliveryCrudService.updateDataDelivery(
+        proposalId,
+        {
+          dataManagementSite: 'DMS-2',
+          acceptance: DeliveryAcceptance.PENDING,
+          deliveryInfos: storedDeliveries.map((delivery) => ({
+            ...delivery,
+            _id: delivery._id.toString(),
+            subDeliveries: delivery.subDeliveries.map((sub) => ({ ...sub, _id: sub._id.toString() })),
+          })) as unknown as DataDeliveryUpdateDto['deliveryInfos'],
+        },
+        fdpgUser,
+      );
+
+      const dataDelivery = await loadDeliveries(proposalId);
+      expect(dataDelivery.dataManagementSite).toBe('DMS-2');
+      expect(dataDelivery.acceptance).toBe(DeliveryAcceptance.PENDING);
+      expect(dataDelivery.deliveryInfos.map(({ _id }) => _id.toString())).toEqual([
+        firstDeliveryId.toString(),
+        secondDeliveryId.toString(),
+        enteredLaterId.toString(),
+      ]);
+      expect(dataDelivery.deliveryInfos[2].name).toBe('Entered by the data management site');
+      expect(dataDelivery.deliveryInfos[2].subDeliveries).toHaveLength(1);
     });
 
     describe('createDataDelivery', () => {

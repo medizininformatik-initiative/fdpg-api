@@ -243,7 +243,28 @@ describe('ProposalCrudService', () => {
 
       const result = await proposalCrudService.create(createDto, request.user);
 
-      expect(result.registerInfo).toEqual({ ...registerInfo, isInternalRegistration: false });
+      expect(result.registerInfo).toEqual({ projectUrl: 'url', isInternalRegistration: false });
+    });
+
+    it('should not link a new proposal to an original project, also for a duplicated copy', async () => {
+      const createDto = {
+        projectAbbreviation: 'test-Copy(1)',
+        status: ProposalStatus.Draft,
+        type: ProposalType.RegisteringForm,
+        registerInfo: {
+          isInternalRegistration: true,
+          originalProposalId: 'originalId',
+          originalProposalStatus: ProposalStatus.FinishedProject,
+          projectUrl: 'url',
+        },
+      } as any as ProposalCreateDto;
+
+      const result = await proposalCrudService.create(createDto, request.user);
+
+      expect(result.registerInfo.isInternalRegistration).toBe(false);
+      expect(result.registerInfo.originalProposalId).toBeUndefined();
+      expect(result.registerInfo.originalProposalStatus).toBeUndefined();
+      expect(result.registerInfo.projectUrl).toBe('url');
     });
 
     it('should not create registerInfo for a proposal without it', async () => {

@@ -87,9 +87,11 @@ export const validateStatusChange = (
       [ProposalStatus.DataResearch]: () => isFdpg(user),
     },
     // "Decline to finish Project" returns only to the status the project was finished from.
+    // The return to CONTRACTING goes through the status route only: initContracting passes forceThrow
+    // for every status but LOCATION_CHECK, and must not become a second way back from FINISHED_PROJECT.
     [ProposalStatus.FinishedProject]: {
       [ProposalStatus.Contracting]: () =>
-        isFdpg(user) && getStatusBeforeFinish(toBeUpdated) === ProposalStatus.Contracting,
+        !forceThrow && isFdpg(user) && getStatusBeforeFinish(toBeUpdated) === ProposalStatus.Contracting,
       [ProposalStatus.ExpectDataDelivery]: () =>
         isFdpg(user) && getStatusBeforeFinish(toBeUpdated) === ProposalStatus.ExpectDataDelivery,
       [ProposalStatus.DataResearch]: () =>

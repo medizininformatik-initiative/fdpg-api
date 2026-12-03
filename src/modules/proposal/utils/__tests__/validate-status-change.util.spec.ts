@@ -705,5 +705,20 @@ describe('validateStatusChange full transition matrix', () => {
         }
       },
     );
+
+    // initContracting passes forceThrow for every status but LOCATION_CHECK; it is not a way back.
+    test.each(origins.flatMap((origin) => FDPG.map((caller) => ({ origin, caller }))))(
+      'finished from $origin -> Contracting by $caller with forceThrow: refused',
+      ({ origin, caller }) => {
+        expect(() =>
+          validateStatusChange(
+            proposalIn(ProposalStatus.FinishedProject, origin),
+            ProposalStatus.Contracting,
+            callers[caller],
+            true,
+          ),
+        ).toThrow(ValidationException);
+      },
+    );
   });
 });

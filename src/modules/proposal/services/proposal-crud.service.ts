@@ -58,6 +58,12 @@ export class ProposalCrudService {
   async create(createProposalDto: ProposalCreateDto, user: IRequestUser): Promise<ProposalGetDto> {
     const createdProposal = new this.proposalModel(createProposalDto) as ProposalDocument;
     this.keepServerOwnedRegisterInfo(createdProposal.registerInfo, false);
+    // Only "Register Project" makes a copy, and it does not use create. A proposal made here (also a
+    // duplicate of a copied registration) is never linked to an original project.
+    if (createdProposal.registerInfo) {
+      createdProposal.registerInfo.originalProposalId = undefined;
+      createdProposal.registerInfo.originalProposalStatus = undefined;
+    }
     createdProposal.version = { mayor: 0, minor: 0 };
     createdProposal.ownerId = user.userId;
     createdProposal.ownerName = user.fullName;
