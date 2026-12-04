@@ -870,7 +870,7 @@ describe('ProposalMiscService', () => {
       expect(proposalDocument.save).toHaveBeenCalled();
     });
 
-    it('should load the proposal for modification, so a locked proposal is refused and nothing is saved', async () => {
+    it('should change the deadlines of a locked proposal, as before 1.0.0', async () => {
       const proposalDocument = { ...getProposalDocument(), isLocked: true } as any as ProposalDocument;
       proposalCrudService.findDocument.mockImplementationOnce(async (_id, _user, _options, willBeModified) => {
         if (willBeModified && proposalDocument.isLocked) {
@@ -879,19 +879,17 @@ describe('ProposalMiscService', () => {
         return proposalDocument;
       });
 
-      await expect(
-        proposalMiscService.setDeadlines(proposalId, { ...deadlines }, fdpgMemberRequest.user),
-      ).rejects.toThrow(ForbiddenException);
-
-      expect(proposalCrudService.findDocument).toHaveBeenCalledWith(
+      await proposalMiscService.setDeadlines(
         proposalId,
+        { ...deadlines, [DueDateEnum.DUE_DAYS_FDPG_CHECK]: new Date(2027, 5, 2) },
         fdpgMemberRequest.user,
-        undefined,
-        true,
       );
-      expect(proposalDocument.save).not.toHaveBeenCalled();
-      expect(schedulerService.removeAndCreateEventsByChangeList).not.toHaveBeenCalled();
-      expect(eventEngineService.handleDeadlineChange).not.toHaveBeenCalled();
+
+      expect(proposalCrudService.findDocument).toHaveBeenCalledWith(proposalId, fdpgMemberRequest.user);
+      expect(proposalDocument.deadlines[DueDateEnum.DUE_DAYS_FDPG_CHECK]).toEqual(new Date(2027, 5, 2));
+      expect(proposalDocument.save).toHaveBeenCalledTimes(1);
+      expect(schedulerService.removeAndCreateEventsByChangeList).toHaveBeenCalledTimes(1);
+      expect(eventEngineService.handleDeadlineChange).toHaveBeenCalledTimes(1);
     });
 
     it('should accept the ISO strings of the validated request body', async () => {

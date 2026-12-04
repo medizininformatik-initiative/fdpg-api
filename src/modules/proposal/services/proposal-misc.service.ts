@@ -368,7 +368,7 @@ export class ProposalMiscService {
   }
 
   async setDeadlines(proposalId: string, dto: DeadlinesInput, user: IRequestUser): Promise<void> {
-    const proposal = await this.proposalCrudService.findDocument(proposalId, user, undefined, true);
+    const proposal = await this.proposalCrudService.findDocument(proposalId, user);
 
     if (!proposal) {
       throw new NotFoundException('Proposal not found');
