@@ -1,3 +1,4 @@
+import { APPLICATION_ROLES } from 'src/shared/constants/role.constants';
 import {
   Body,
   Delete,
@@ -41,7 +42,7 @@ export class ProposalCrudController {
     return await this.proposalCrudService.create(createProposalDto, user);
   }
 
-  @Auth(...Object.values(Role))
+  @Auth(...APPLICATION_ROLES)
   @Get('statistics')
   @ApiOperation({ summary: 'Gets proposal counts grouped by status for the current user' })
   async getStatistics(@Request() { user }: FdpgRequest): Promise<ProposalStatisticsDto> {

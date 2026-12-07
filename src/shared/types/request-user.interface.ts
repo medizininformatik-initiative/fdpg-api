@@ -26,6 +26,13 @@ export interface IRequestUser {
   isInactiveLocation: boolean;
 
   assignedDataSources: PlatformIdentifier[];
+
+  /**
+   * Every key in the token's `assignedDataSources`, trimmed and upper case, including keys that are not a
+   * `PlatformIdentifier` (for example GEMTEX). Set by the JWT strategy on every request. Used by the access
+   * rule for configured data sources; `assignedDataSources` keeps its MII and DIFE meaning.
+   */
+  dataSourceKeys?: string[];
 }
 
 export type FdpgRequest = Request & { user: IRequestUser };

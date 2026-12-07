@@ -30,6 +30,13 @@ export class RoleGuard implements CanActivate {
 
     const { user } = context.switchToHttp().getRequest();
 
+    // A request made as DataSourceAdmin reaches only the routes that name DataSourceAdmin, even when the
+    // account holds another role such a route allows. The role configures data sources and never reads
+    // applications (FA-36).
+    if (user.singleKnownRole === Role.DataSourceAdmin && !requiredRoles.includes(Role.DataSourceAdmin)) {
+      return false;
+    }
+
     return requiredRoles.some((role) => user.roles?.includes(role));
   }
 }

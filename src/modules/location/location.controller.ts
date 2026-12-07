@@ -1,3 +1,4 @@
+import { APPLICATION_ROLES } from 'src/shared/constants/role.constants';
 import { Body, Get, Param, Patch, Put, Request } from '@nestjs/common';
 import { ApiController } from 'src/shared/decorators/api-controller.decorator';
 import { LocationSyncService } from './service/location-sync.service';
@@ -25,7 +26,7 @@ export class LocationController {
   }
 
   @Get()
-  @Auth(...Object.values(Role))
+  @Auth(...APPLICATION_ROLES)
   async getAll(): Promise<LocationDto[]> {
     return await this.locationService.findAll();
   }

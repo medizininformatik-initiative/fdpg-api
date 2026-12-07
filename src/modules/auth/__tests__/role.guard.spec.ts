@@ -71,6 +71,48 @@ describe('RoleGuard', () => {
       expect(result).toEqual(false);
     });
 
+    it('should refuse a request made as DataSourceAdmin on a route that does not name the role', () => {
+      jest.spyOn(reflector, 'getAllAndOverride').mockReturnValueOnce([Role.FdpgMember]);
+
+      const user = {
+        roles: [Role.DataSourceAdmin, Role.FdpgMember],
+        singleKnownRole: Role.DataSourceAdmin,
+      } as Pick<IRequestUser, 'roles' | 'singleKnownRole'>;
+
+      jest
+        .spyOn(context, 'switchToHttp')
+        .mockImplementationOnce(() => ({ getRequest: jest.fn().mockReturnValue({ user }) }) as any);
+      expect(guard.canActivate(context)).toEqual(false);
+    });
+
+    it('should accept a request made as DataSourceAdmin on a route that names the role', () => {
+      jest.spyOn(reflector, 'getAllAndOverride').mockReturnValueOnce([Role.DataSourceAdmin]);
+
+      const user = {
+        roles: [Role.DataSourceAdmin],
+        singleKnownRole: Role.DataSourceAdmin,
+      } as Pick<IRequestUser, 'roles' | 'singleKnownRole'>;
+
+      jest
+        .spyOn(context, 'switchToHttp')
+        .mockImplementationOnce(() => ({ getRequest: jest.fn().mockReturnValue({ user }) }) as any);
+      expect(guard.canActivate(context)).toEqual(true);
+    });
+
+    it('should keep the any-role rule for requests made with another role', () => {
+      jest.spyOn(reflector, 'getAllAndOverride').mockReturnValueOnce([Role.FdpgMember]);
+
+      const user = {
+        roles: [Role.DataSourceAdmin, Role.FdpgMember],
+        singleKnownRole: Role.FdpgMember,
+      } as Pick<IRequestUser, 'roles' | 'singleKnownRole'>;
+
+      jest
+        .spyOn(context, 'switchToHttp')
+        .mockImplementationOnce(() => ({ getRequest: jest.fn().mockReturnValue({ user }) }) as any);
+      expect(guard.canActivate(context)).toEqual(true);
+    });
+
     it('should return true if the user does satisfy the roles', () => {
       jest.spyOn(reflector, 'getAllAndOverride').mockReturnValueOnce([Role.Admin]);
 

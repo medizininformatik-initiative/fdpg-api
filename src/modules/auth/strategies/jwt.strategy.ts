@@ -52,6 +52,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const isKnownLocation = locationSet.has(payload.MII_LOCATION);
     const isInactiveLocation = deprecatedLocations.has(payload.MII_LOCATION);
 
+    const dataSourceKeys: string[] = [
+      ...new Set(
+        (payload.assignedDataSources?.split(';') ?? [])
+          .map((raw) => raw.trim())
+          .filter(Boolean)
+          .map((token) => token.toUpperCase()),
+      ),
+    ];
+
     const assignedDataSources: PlatformIdentifier[] = (payload.assignedDataSources?.split(';') ?? [])
       .map((raw) => raw.trim()) // strip whitespace
       .filter(Boolean) // drop empty tokens
@@ -84,6 +93,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       isKnownLocation,
       isInactiveLocation,
       assignedDataSources,
+      dataSourceKeys,
     };
   }
 }

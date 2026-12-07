@@ -1,3 +1,4 @@
+import { APPLICATION_ROLES } from 'src/shared/constants/role.constants';
 import { BadRequestException, Body, Get, HttpCode, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { ApiController } from 'src/shared/decorators/api-controller.decorator';
@@ -24,7 +25,7 @@ export class DataSourceController {
    * Searches in NFDI4Health identifier and titles (all languages).
    */
   @Get('search')
-  @Auth(...Object.values(Role))
+  @Auth(...APPLICATION_ROLES)
   @ApiOperation({
     summary: 'Search active data sources with pagination',
     description: 'Searches active data sources by NFDI4Health identifier or title. Supports pagination and sorting.',
@@ -122,7 +123,7 @@ export class DataSourceController {
    * Get a single data source by ID.
    */
   @Get(':id')
-  @Auth(...Object.values(Role))
+  @Auth(...APPLICATION_ROLES)
   @ApiOperation({
     summary: 'Get data source by ID',
     description: 'Returns a single data source by MongoDB ID.',
@@ -143,7 +144,7 @@ export class DataSourceController {
    * Get a single data source by external identifier.
    */
   @Get('external/:externalIdentifier')
-  @Auth(...Object.values(Role))
+  @Auth(...APPLICATION_ROLES)
   @ApiOperation({
     summary: 'Get data source by external identifier',
     description: 'Returns a single data source by its external identifier (e.g., NCT number, DRKS ID).',

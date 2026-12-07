@@ -1,3 +1,4 @@
+import { APPLICATION_ROLES } from 'src/shared/constants/role.constants';
 import {
   Body,
   Delete,
@@ -77,7 +78,7 @@ export class AdminConfigController {
     return this.adminConfigService.getDataSources();
   }
 
-  @Auth(...Object.values(Role))
+  @Auth(...APPLICATION_ROLES)
   @Get('alert')
   @AdminValidation()
   @ApiOperation({ summary: 'Returns the configuration for the Alert banner' })

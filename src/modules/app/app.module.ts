@@ -24,6 +24,7 @@ import { Location, LocationSchema } from '../location/schema/location.schema';
 import { FhirModule } from '../fhir/fhir.module';
 import { LoggerModule } from 'nestjs-pino';
 import { DataSourcesModule } from '../data-source/data-source.module';
+import { DataSourceConfigModule } from '../data-source-config/data-source-config.module';
 
 @Module({
   imports: [
@@ -93,6 +94,7 @@ import { DataSourcesModule } from '../data-source/data-source.module';
     /** Modules */
     LocationModule,
     DataSourcesModule,
+    DataSourceConfigModule,
     AuthModule,
     AdminModule,
     ProposalModule,
