@@ -1,6 +1,16 @@
 import { Exclude, Expose, Transform } from 'class-transformer';
-import { IsBoolean, IsNumber, MaxLength, ValidateIf } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsMongoId,
+  IsNumber,
+  IsOptional,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 import { IsNotEmptyString } from 'src/shared/validators/is-not-empty-string.validator';
+import { PROJECT_COMPONENTS_MAX_COUNT } from '../utils/project-components.util';
 
 // For some reason the values are all strings so they need to be transformed to the desired type
 @Exclude()
@@ -35,4 +45,12 @@ export class SetDizConditionApprovalDto {
   @IsNotEmptyString()
   @MaxLength(10_000)
   declineReason?: string;
+
+  @Expose()
+  @ValidateIf((obj: SetDizConditionApprovalDto) => obj.value === true)
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(PROJECT_COMPONENTS_MAX_COUNT)
+  @IsMongoId({ each: true })
+  projectComponentIds?: string[];
 }

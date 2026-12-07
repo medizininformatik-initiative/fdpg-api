@@ -10,6 +10,7 @@ import { DataDeliveryUpdateDto } from '../../dto/proposal/data-delivery/data-del
 import { ProposalDataDeliveryMappingService } from './proposal-data-delivery-mapping.service';
 import { DeliveryInfo } from '../../schema/sub-schema/data-delivery/delivery-info.schema';
 import { DeliveryInfoStatus } from '../../enums/delivery-info-status.enum';
+import { validateDataDeliveryAllowed } from '../../utils/validate-data-delivery-allowed.util';
 
 @Injectable()
 export class ProposalDataDeliveryCrudService {
@@ -41,9 +42,11 @@ export class ProposalDataDeliveryCrudService {
     const proposal = await this.proposalCrudService.findDocument(
       proposalId,
       user,
-      { dataDelivery: 1, history: 1 },
+      { dataDelivery: 1, history: 1, status: 1, statusBeforeFinish: 1 },
       /* willBeModified */ true,
     );
+
+    validateDataDeliveryAllowed(proposal);
 
     if (proposal.dataDelivery) {
       throw new BadRequestException('Data delivery already exists. Use update instead.');
@@ -83,10 +86,15 @@ export class ProposalDataDeliveryCrudService {
 
     const now = new Date();
 
+    const deliveryInfos = this.proposalDataDeliveryMappingService.mergeDeliveryInfos(
+      existing.deliveryInfos,
+      dto.deliveryInfos,
+    );
+
     proposal.dataDelivery = {
       dataManagementSite: dto.dataManagementSite,
       acceptance: dto.acceptance,
-      deliveryInfos: this.proposalDataDeliveryMappingService.mapToDeliveryInfoModel(dto.deliveryInfos),
+      deliveryInfos,
       createdAt: existing.createdAt ?? now,
       updatedAt: now,
     };

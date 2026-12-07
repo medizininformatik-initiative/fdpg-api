@@ -102,6 +102,10 @@ describe('DizFilterUtil', () => {
             { status: ProposalStatus.ReadyToArchive, signedContracts: 'Location-A' },
             { status: ProposalStatus.Rejected, uacApprovedLocations: 'Location-A' },
             { status: ProposalStatus.Rejected, signedContracts: 'Location-A' },
+            {
+              status: { $in: [ProposalStatus.FinishedProject, ProposalStatus.ReadyToArchive] },
+              uacApprovedLocations: 'Location-A',
+            },
           ],
         });
       });

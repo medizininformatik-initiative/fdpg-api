@@ -12,11 +12,17 @@ import { SignContractDto } from '../../dto/sign-contract.dto';
 import { ProposalStatus } from '../../enums/proposal-status.enum';
 import { ProposalDocument } from '../../schema/proposal.schema';
 import { addContractSign } from '../../utils/add-contract-sign.util';
-import { addDizApproval, addUacApprovalWithCondition } from '../../utils/add-location-vote.util';
+import {
+  addDizApproval,
+  addDizApprovalWithCondition,
+  addDizConditionApproval,
+  addUacApprovalWithCondition,
+} from '../../utils/add-location-vote.util';
 import {
   addHistoryItemForContractSign,
   addHistoryItemForContractUpdate,
   addHistoryItemForDizApproval,
+  addHistoryItemForDizConditionReviewApproval,
   addHistoryItemForRevertLocationVote,
   addHistoryItemForStatus,
   addHistoryItemForUacApproval,
@@ -25,7 +31,13 @@ import { addUpload } from '../../utils/proposal.utils';
 import { revertLocationVote } from '../../utils/revert-location-vote.util';
 import { validateContractSign, validateContractSkip } from '../../utils/validate-contract-sign.util';
 import { validateStatusChange } from '../../utils/validate-status-change.util';
-import { validateDizApproval, validateRevertLocationVote, validateUacApproval } from '../../utils/validate-vote.util';
+import {
+  validateDizApproval,
+  validateDizConditionApproval,
+  validateRevertLocationVote,
+  validateUacApproval,
+} from '../../utils/validate-vote.util';
+import { SetDizConditionApprovalDto } from '../../dto/set-diz-condition-approval.dto';
 import { ProposalContractingService } from '../proposal-contracting.service';
 import { ProposalCrudService } from '../proposal-crud.service';
 import { ProposalUploadService } from '../proposal-upload.service';
@@ -49,6 +61,7 @@ jest.mock('class-transformer', () => {
 
 jest.mock('../../utils/validate-vote.util', () => ({
   validateDizApproval: jest.fn(),
+  validateDizConditionApproval: jest.fn(),
   validateUacApproval: jest.fn(),
   validateRevertLocationVote: jest.fn(),
 }));
@@ -58,6 +71,8 @@ jest.mock('../../utils/add-location-vote.util', () => ({
   addUacApproval: jest.fn(),
   addUacApprovalWithCondition: jest.fn(),
   addDizConditionReview: jest.fn(),
+  addDizConditionApproval: jest.fn(),
+  addDizApprovalWithCondition: jest.fn(),
 }));
 jest.mock('../../utils/revert-location-vote.util', () => ({
   revertLocationVote: jest.fn(),
@@ -66,6 +81,7 @@ jest.mock('../../utils/revert-location-vote.util', () => ({
 jest.mock('../../utils/proposal-history.util', () => ({
   addHistoryItemForContractSign: jest.fn(),
   addHistoryItemForDizApproval: jest.fn(),
+  addHistoryItemForDizConditionReviewApproval: jest.fn(),
   addHistoryItemForStatus: jest.fn(),
   addHistoryItemForUacApproval: jest.fn(),
   addHistoryItemForUacCondition: jest.fn(),
@@ -165,6 +181,7 @@ describe('ProposalContractingService', () => {
           provide: EventEngineService,
           useValue: {
             handleProposalDizApproval: jest.fn(),
+            handleProposalSecondDizApproval: jest.fn(),
             handleProposalUacApproval: jest.fn(),
             handleProposalStatusChange: jest.fn(),
             handleProposalContractSign: jest.fn(),
@@ -234,6 +251,185 @@ describe('ProposalContractingService', () => {
         vote.value,
         request.user.miiLocation,
       );
+    });
+  });
+
+  describe('dizConditionApproval', () => {
+    const dizUser = { ...request.user, singleKnownRole: Role.DizMember, roles: [Role.DizMember] };
+
+    it('loads the proposal for modification and validates the answer', async () => {
+      const proposalDocument = getProposalDocument();
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+      const vote = { value: true, dataAmount: 10, conditionReasoning: '' } as SetDizConditionApprovalDto;
+
+      await proposalContractingService.dizConditionApproval(proposalId, vote, dizUser);
+
+      expect(proposalCrudService.findDocument).toHaveBeenCalledWith(proposalId, dizUser, undefined, true);
+      expect(validateDizConditionApproval).toHaveBeenCalledWith(proposalDocument, dizUser);
+    });
+
+    it('stores an approval with condition text as a conditional approval', async () => {
+      const proposalDocument = getProposalDocument();
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+      const vote = { value: true, dataAmount: 10, conditionReasoning: 'Anonymised only' } as SetDizConditionApprovalDto;
+
+      await proposalContractingService.dizConditionApproval(proposalId, vote, dizUser);
+
+      expect(addDizApprovalWithCondition).toHaveBeenCalledWith(
+        proposalDocument,
+        dizUser.miiLocation,
+        vote,
+        vote.conditionReasoning,
+      );
+      expect(addDizConditionApproval).not.toHaveBeenCalled();
+      expect(addHistoryItemForDizConditionReviewApproval).toHaveBeenCalledWith(proposalDocument, dizUser, true, true);
+    });
+
+    it.each(['', '   ', undefined])(
+      'stores an approval with condition text %p as an approval without condition',
+      async (conditionReasoning) => {
+        const proposalDocument = getProposalDocument();
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+        const vote = { value: true, dataAmount: 10, conditionReasoning } as SetDizConditionApprovalDto;
+
+        await proposalContractingService.dizConditionApproval(proposalId, vote, dizUser);
+
+        expect(addDizConditionApproval).toHaveBeenCalledWith(proposalDocument, dizUser, vote);
+        expect(addDizApprovalWithCondition).not.toHaveBeenCalled();
+        expect(addHistoryItemForDizConditionReviewApproval).toHaveBeenCalledWith(
+          proposalDocument,
+          dizUser,
+          true,
+          false,
+        );
+      },
+    );
+
+    it('stores a decline as an answer without condition', async () => {
+      const proposalDocument = getProposalDocument();
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+      const vote = { value: false, declineReason: 'No capacity' } as SetDizConditionApprovalDto;
+
+      await proposalContractingService.dizConditionApproval(proposalId, vote, dizUser);
+
+      expect(addDizConditionApproval).toHaveBeenCalledWith(proposalDocument, dizUser, vote);
+      expect(addDizApprovalWithCondition).not.toHaveBeenCalled();
+      expect(addHistoryItemForDizConditionReviewApproval).toHaveBeenCalledWith(proposalDocument, dizUser, false, false);
+    });
+
+    it('saves the proposal and sends the second DIZ approval event', async () => {
+      const proposalDocument = getProposalDocument();
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+      const vote = { value: true, dataAmount: 10, conditionReasoning: '' } as SetDizConditionApprovalDto;
+
+      await proposalContractingService.dizConditionApproval(proposalId, vote, dizUser);
+
+      expect(proposalDocument.save).toHaveBeenCalledTimes(1);
+      expect(eventEngineService.handleProposalSecondDizApproval).toHaveBeenCalledWith(
+        proposalDocument,
+        true,
+        dizUser.miiLocation,
+      );
+    });
+
+    describe('project components', () => {
+      const ID_A = '6741f0c2a1b2c3d4e5f60711';
+      const ID_B = '6741f0c2a1b2c3d4e5f60712';
+      const getDocumentWithComponents = () =>
+        ({
+          ...getProposalDocument(),
+          projectComponents: [
+            { _id: ID_A, name: 'Alpha', crossedOut: false },
+            { _id: ID_B, name: 'Beta', crossedOut: false },
+          ],
+          conditionalApprovals: [],
+          uacApprovals: [],
+        }) as any as ProposalDocument;
+
+      it('normalises the selection before the vote utils run', async () => {
+        const proposalDocument = getDocumentWithComponents();
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+        const vote = {
+          value: true,
+          dataAmount: 10,
+          projectComponentIds: [ID_B, ID_A, ID_B],
+        } as SetDizConditionApprovalDto;
+        (addDizConditionApproval as jest.Mock).mockImplementationOnce((_proposal, _user, receivedVote) => {
+          expect(receivedVote.projectComponentIds).toEqual([ID_A, ID_B]);
+        });
+
+        await proposalContractingService.dizConditionApproval(proposalId, vote, dizUser);
+
+        expect(addDizConditionApproval).toHaveBeenCalledTimes(1);
+        expect(proposalDocument.save).toHaveBeenCalledTimes(1);
+      });
+
+      it('passes the selection to a conditional approval', async () => {
+        const proposalDocument = getDocumentWithComponents();
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+        const vote = {
+          value: true,
+          dataAmount: 10,
+          conditionReasoning: 'Anonymised only',
+          projectComponentIds: [ID_B],
+        } as SetDizConditionApprovalDto;
+
+        await proposalContractingService.dizConditionApproval(proposalId, vote, dizUser);
+
+        expect(addDizApprovalWithCondition).toHaveBeenCalledWith(
+          proposalDocument,
+          dizUser.miiLocation,
+          expect.objectContaining({ projectComponentIds: [ID_B] }),
+          'Anonymised only',
+        );
+      });
+
+      it('drops the ids of a decline', async () => {
+        const proposalDocument = getDocumentWithComponents();
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+        const vote = { value: false, declineReason: 'No', projectComponentIds: [ID_A] } as SetDizConditionApprovalDto;
+
+        await proposalContractingService.dizConditionApproval(proposalId, vote, dizUser);
+
+        expect(vote.projectComponentIds).toBeUndefined();
+        expect(addDizConditionApproval).toHaveBeenCalledWith(proposalDocument, dizUser, vote);
+      });
+
+      it('saves nothing and sends no event when the selection is refused', async () => {
+        const proposalDocument = getDocumentWithComponents();
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+        const vote = { value: true, dataAmount: 10, projectComponentIds: [] } as SetDizConditionApprovalDto;
+
+        const error = await getError(async () =>
+          proposalContractingService.dizConditionApproval(proposalId, vote, dizUser),
+        );
+
+        expect(error).toBeInstanceOf(ValidationException);
+        expect((error as ValidationException).validationErrors[0].code).toBe(
+          BadRequestError.ProjectComponentSelectionInvalid,
+        );
+        expect(addDizConditionApproval).not.toHaveBeenCalled();
+        expect(addDizApprovalWithCondition).not.toHaveBeenCalled();
+        expect(addHistoryItemForDizConditionReviewApproval).not.toHaveBeenCalled();
+        expect(proposalDocument.save).not.toHaveBeenCalled();
+        expect(eventEngineService.handleProposalSecondDizApproval).not.toHaveBeenCalled();
+      });
+    });
+
+    it('saves nothing when the vote validation refuses the answer', async () => {
+      const proposalDocument = getProposalDocument();
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+      (validateDizConditionApproval as jest.Mock).mockImplementationOnce(() => {
+        throw new ForbiddenException();
+      });
+      const vote = { value: true, dataAmount: 10 } as SetDizConditionApprovalDto;
+
+      await expect(proposalContractingService.dizConditionApproval(proposalId, vote, dizUser)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(addDizConditionApproval).not.toHaveBeenCalled();
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+      expect(eventEngineService.handleProposalSecondDizApproval).not.toHaveBeenCalled();
     });
   });
 

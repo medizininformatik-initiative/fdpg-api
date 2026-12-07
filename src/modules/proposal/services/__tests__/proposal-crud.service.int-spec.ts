@@ -33,6 +33,7 @@ const mockStorageService = {
 
 const mockStatusChangeService = {
   handleEffects: jest.fn().mockResolvedValue(undefined),
+  updateLinkedRegistration: jest.fn().mockResolvedValue(undefined),
 };
 
 const mockProposalFormService = {

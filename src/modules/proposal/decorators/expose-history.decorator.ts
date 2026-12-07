@@ -61,6 +61,7 @@ export const ExposeHistory = () => (target: object, propertyKey: string) => {
         HistoryEventType.ParticipantUpdated,
       ].includes(event.type);
       const isProjectAssigneeChangeEvent = event.type === HistoryEventType.ProjectAssigneChange;
+      const isProjectComponentsChangeEvent = event.type === HistoryEventType.ProjectComponentsChange;
 
       const dataDeliveryEvent = dataDeliveryHistoryVisibility.find(
         (dataDeliveryEventVisibility) => dataDeliveryEventVisibility.event === event.type,
@@ -82,7 +83,7 @@ export const ExposeHistory = () => (target: object, propertyKey: string) => {
         return true;
       }
 
-      if (isProjectAssigneeChangeEvent) {
+      if (isProjectAssigneeChangeEvent || isProjectComponentsChangeEvent) {
         return [Role.FdpgMember, Role.DataSourceMember].includes(user.singleKnownRole);
       }
 

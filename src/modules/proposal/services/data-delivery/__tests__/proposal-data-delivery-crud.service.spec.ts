@@ -7,6 +7,7 @@ import { ProposalDataDeliveryMappingService } from '../proposal-data-delivery-ma
 import { BadRequestException, ForbiddenException, NotFoundException, Logger } from '@nestjs/common';
 import { DeliveryAcceptance } from '../../../enums/data-delivery.enum';
 import { DeliveryInfoStatus } from '../../../enums/delivery-info-status.enum';
+import { ProposalStatus } from '../../../enums/proposal-status.enum';
 
 describe('ProposalDataDeliveryCrudService', () => {
   let service: ProposalDataDeliveryCrudService;
@@ -42,7 +43,7 @@ describe('ProposalDataDeliveryCrudService', () => {
         {
           provide: ProposalDataDeliveryMappingService,
           useValue: {
-            mapToDeliveryInfoModel: jest.fn(),
+            mergeDeliveryInfos: jest.fn(),
           },
         },
         {
@@ -91,7 +92,7 @@ describe('ProposalDataDeliveryCrudService', () => {
 
   describe('createDataDelivery', () => {
     it('should throw BadRequestException if already exists', async () => {
-      const mockDoc = createMockProposalDoc({ dataDelivery: {} });
+      const mockDoc = createMockProposalDoc({ status: ProposalStatus.ExpectDataDelivery, dataDelivery: {} });
       (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
 
       await expect(
@@ -100,7 +101,7 @@ describe('ProposalDataDeliveryCrudService', () => {
     });
 
     it('should create new dataDelivery and save', async () => {
-      const mockDoc = createMockProposalDoc({ dataDelivery: undefined });
+      const mockDoc = createMockProposalDoc({ status: ProposalStatus.ExpectDataDelivery, dataDelivery: undefined });
       (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
 
       await service.createDataDelivery(mockProposalId, 'dms-1', DeliveryAcceptance.ACCEPTED, mockUser);
@@ -109,7 +110,82 @@ describe('ProposalDataDeliveryCrudService', () => {
       expect(mockDoc.dataDelivery.dataManagementSite).toBe('dms-1');
       expect(mockDoc.dataDelivery.deliveryInfos).toEqual([]);
       expect(mockDoc.save).toHaveBeenCalled();
+      expect(proposalCrudService.findDocument).toHaveBeenCalledWith(
+        mockProposalId,
+        mockUser,
+        { dataDelivery: 1, history: 1, status: 1, statusBeforeFinish: 1 },
+        true,
+      );
     });
+
+    it.each([ProposalStatus.Draft, ProposalStatus.LocationCheck, ProposalStatus.Contracting])(
+      'should refuse a project in %s, which has not reached data delivery',
+      async (status) => {
+        const mockDoc = createMockProposalDoc({ status, dataDelivery: undefined });
+        (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
+
+        await expect(
+          service.createDataDelivery(mockProposalId, 'dms-1', DeliveryAcceptance.PENDING, mockUser),
+        ).rejects.toThrow(new BadRequestException(`A project in status ${status} cannot get a data delivery.`));
+        expect(mockDoc.dataDelivery).toBeUndefined();
+        expect(mockDoc.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([ProposalStatus.FinishedProject, ProposalStatus.ReadyToArchive, ProposalStatus.Archived])(
+      'should refuse a project in %s that was finished from CONTRACTING',
+      async (status) => {
+        const mockDoc = createMockProposalDoc({
+          status,
+          statusBeforeFinish: ProposalStatus.Contracting,
+          dataDelivery: undefined,
+        });
+        (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
+
+        await expect(
+          service.createDataDelivery(mockProposalId, 'dms-1', DeliveryAcceptance.PENDING, mockUser),
+        ).rejects.toThrow(
+          new BadRequestException('A project finished before data delivery cannot get a data delivery.'),
+        );
+        expect(mockDoc.dataDelivery).toBeUndefined();
+        expect(mockDoc.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([ProposalStatus.ExpectDataDelivery, ProposalStatus.DataResearch, undefined])(
+      'should create the data delivery for a project finished from %p',
+      async (statusBeforeFinish) => {
+        const mockDoc = createMockProposalDoc({
+          status: ProposalStatus.FinishedProject,
+          statusBeforeFinish,
+          dataDelivery: undefined,
+        });
+        (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
+
+        await service.createDataDelivery(mockProposalId, 'dms-1', DeliveryAcceptance.PENDING, mockUser);
+
+        expect(mockDoc.dataDelivery.dataManagementSite).toBe('dms-1');
+        expect(mockDoc.save).toHaveBeenCalled();
+      },
+    );
+
+    // An API version without statusBeforeFinish can return a project to DATA_RESEARCH and leave the value behind.
+    it.each([ProposalStatus.ExpectDataDelivery, ProposalStatus.DataResearch, ProposalStatus.DataCorrupt])(
+      'should create the data delivery in %s although a stale value says finished from CONTRACTING',
+      async (status) => {
+        const mockDoc = createMockProposalDoc({
+          status,
+          statusBeforeFinish: ProposalStatus.Contracting,
+          dataDelivery: undefined,
+        });
+        (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
+
+        await service.createDataDelivery(mockProposalId, 'dms-1', DeliveryAcceptance.PENDING, mockUser);
+
+        expect(mockDoc.dataDelivery.dataManagementSite).toBe('dms-1');
+        expect(mockDoc.save).toHaveBeenCalled();
+      },
+    );
   });
 
   describe('updateDataDelivery', () => {
@@ -127,15 +203,16 @@ describe('ProposalDataDeliveryCrudService', () => {
     });
 
     it('should update fields and save', async () => {
-      const existingDelivery = { createdAt: new Date('2023-01-01') };
+      const storedDeliveryInfos = [{ _id: 'd1', fhirTaskId: 'task-1' }];
+      const existingDelivery = { createdAt: new Date('2023-01-01'), deliveryInfos: storedDeliveryInfos };
       const mockDoc = createMockProposalDoc({ dataDelivery: existingDelivery });
 
       (proposalCrudService.findDocument as jest.Mock).mockResolvedValue(mockDoc);
-      (mappingService.mapToDeliveryInfoModel as jest.Mock).mockReturnValue(['mapped-info']);
+      (mappingService.mergeDeliveryInfos as jest.Mock).mockReturnValue(['mapped-info']);
 
       await service.updateDataDelivery(mockProposalId, updateDto, mockUser);
 
-      expect(mappingService.mapToDeliveryInfoModel).toHaveBeenCalledWith(updateDto.deliveryInfos);
+      expect(mappingService.mergeDeliveryInfos).toHaveBeenCalledWith(storedDeliveryInfos, updateDto.deliveryInfos);
       expect(mockDoc.dataDelivery.dataManagementSite).toBe('dms-new');
       expect(mockDoc.dataDelivery.deliveryInfos).toEqual(['mapped-info']);
       // Should preserve existing createdAt

@@ -27,6 +27,10 @@ export class ConditionalApproval {
   @Prop()
   fdpgTaskId?: string;
 
+  // Ids of the project components the location ticked. Absent for answers given before FDPG-48.
+  @Prop({ type: [String], default: undefined })
+  projectComponentIds?: string[];
+
   _id: string;
 
   @Prop({ type: Date, default: Date.now, immutable: true })

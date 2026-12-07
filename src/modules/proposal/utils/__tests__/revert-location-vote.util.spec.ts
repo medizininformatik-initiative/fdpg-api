@@ -289,6 +289,25 @@ describe('revertLocationVoteUtil', () => {
       expect(proposal.openDizChecks).toEqual([condition.location]);
     });
 
+    it('should remove the ticked project components together with the answers of the location', async () => {
+      const ticked = ['6741f0c2a1b2c3d4e5f60711'];
+      const otherTicked = ['6741f0c2a1b2c3d4e5f60712'];
+      const proposal = getProposalDocument();
+      proposal.conditionalApprovals = [
+        { location: 'UKRUB', projectComponentIds: ticked } as ConditionalApproval,
+        { location: 'UKT', projectComponentIds: otherTicked } as ConditionalApproval,
+      ];
+      proposal.uacApprovals = [{ location: 'UKRUB', projectComponentIds: ticked } as UacApproval];
+      proposal.openDizChecks = [];
+
+      getLocationStateMock.mockReturnValueOnce({ ...locationStateDefault, isConditionalApproval: true });
+
+      await revertLocationVote(proposal, 'UKRUB', getRequest().user, proposalUploadServiceMock);
+
+      expect(proposal.conditionalApprovals).toEqual([{ location: 'UKT', projectComponentIds: otherTicked }]);
+      expect(proposal.uacApprovals).toEqual([]);
+    });
+
     it('should delete the upload blob', async () => {
       const condition = new ConditionalApproval();
       condition.location = 'UKRUB';

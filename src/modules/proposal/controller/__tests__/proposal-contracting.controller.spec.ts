@@ -6,6 +6,7 @@ import { SetDizApprovalDto } from '../../dto/set-diz-approval.dto';
 import { SetUacApprovalDto } from '../../dto/set-uac-approval.dto';
 import { RevertLocationVoteDto } from '../../dto/revert-location-vote.dto';
 import { SignContractDto } from '../../dto/sign-contract.dto';
+import { SetDizConditionApprovalDto } from '../../dto/set-diz-condition-approval.dto';
 import { ProposalContractingController } from '../proposal-contracting.controller';
 import { ProposalContractingService } from '../../services/proposal-contracting.service';
 
@@ -58,6 +59,19 @@ describe('ProposalContractingController', () => {
 
       await proposalContractingController.setDizVote(params, input, request);
       expect(proposalContractingService.setDizApproval).toHaveBeenCalledWith(params.id, input, request.user);
+    });
+  });
+
+  describe('dizConditionApproval', () => {
+    it('should pass the id, the answer and the user to the service', async () => {
+      const params = {
+        id: 'mongoId',
+      };
+      const input = new SetDizConditionApprovalDto();
+      jest.spyOn(proposalContractingService, 'dizConditionApproval');
+
+      await proposalContractingController.dizConditionApproval(params, input, request);
+      expect(proposalContractingService.dizConditionApproval).toHaveBeenCalledWith(params.id, input, request.user);
     });
   });
 

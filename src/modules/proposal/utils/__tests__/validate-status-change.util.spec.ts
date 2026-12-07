@@ -6,6 +6,7 @@ import { Role } from 'src/shared/enums/role.enum';
 import { validateStatusChange } from '../validate-status-change.util';
 import { ValidationException } from 'src/exceptions/validation/validation.exception';
 import { SyncStatus } from '../../enums/sync-status.enum';
+import { ParticipantRoleType } from '../../enums/participant-role-type.enum';
 
 describe('validateStatusChange', () => {
   let baseProposal: Proposal;
@@ -558,5 +559,166 @@ describe('validateStatusChange', () => {
         );
       });
     });
+  });
+});
+
+describe('validateStatusChange full transition matrix', () => {
+  const OWNER_ID = 'owner-123';
+  const EDITOR_EMAIL = 'editor@example.org';
+
+  const callers: Record<string, IRequestUser> = {
+    owner: {
+      singleKnownRole: Role.Researcher,
+      userId: OWNER_ID,
+      email: 'owner@example.org',
+      roles: [Role.Researcher],
+    } as IRequestUser,
+    editor: {
+      singleKnownRole: Role.Researcher,
+      userId: 'editor-1',
+      email: EDITOR_EMAIL,
+      roles: [Role.Researcher],
+    } as IRequestUser,
+    otherResearcher: {
+      singleKnownRole: Role.Researcher,
+      userId: 'other-1',
+      email: 'other@example.org',
+      roles: [Role.Researcher],
+    } as IRequestUser,
+    fdpgMember: {
+      singleKnownRole: Role.FdpgMember,
+      userId: 'fdpg-1',
+      email: 'fdpg@example.org',
+      roles: [Role.FdpgMember],
+    } as IRequestUser,
+    dataSourceMember: {
+      singleKnownRole: Role.DataSourceMember,
+      userId: 'ds-1',
+      email: 'ds@example.org',
+      roles: [Role.DataSourceMember],
+    } as IRequestUser,
+    dizMember: {
+      singleKnownRole: Role.DizMember,
+      userId: 'diz-1',
+      email: 'diz@example.org',
+      roles: [Role.DizMember],
+    } as IRequestUser,
+    uacMember: {
+      singleKnownRole: Role.UacMember,
+      userId: 'uac-1',
+      email: 'uac@example.org',
+      roles: [Role.UacMember],
+    } as IRequestUser,
+  };
+
+  const ALL = Object.keys(callers);
+  const RESEARCHERS = ['owner', 'editor'];
+  const FDPG = ['fdpgMember', 'dataSourceMember'];
+  const RESEARCHERS_OR_FDPG = [...RESEARCHERS, ...FDPG];
+
+  // Allowed moves of an application form: allowedMoves[from][to] lists the callers that may make it.
+  const allowedMoves: Partial<Record<ProposalStatus, Partial<Record<ProposalStatus, string[]>>>> = {
+    [ProposalStatus.Draft]: { [ProposalStatus.FdpgCheck]: RESEARCHERS },
+    [ProposalStatus.Rejected]: { [ProposalStatus.Archived]: RESEARCHERS_OR_FDPG },
+    [ProposalStatus.Rework]: { [ProposalStatus.FdpgCheck]: RESEARCHERS, [ProposalStatus.Rejected]: FDPG },
+    [ProposalStatus.FdpgCheck]: {
+      [ProposalStatus.Rework]: FDPG,
+      [ProposalStatus.Rejected]: FDPG,
+      [ProposalStatus.LocationCheck]: FDPG,
+    },
+    [ProposalStatus.LocationCheck]: { [ProposalStatus.Contracting]: ALL, [ProposalStatus.Rejected]: FDPG },
+    [ProposalStatus.Contracting]: {
+      [ProposalStatus.ExpectDataDelivery]: FDPG,
+      [ProposalStatus.Rejected]: RESEARCHERS,
+      [ProposalStatus.FinishedProject]: FDPG,
+    },
+    [ProposalStatus.ExpectDataDelivery]: {
+      [ProposalStatus.DataResearch]: FDPG,
+      [ProposalStatus.FinishedProject]: FDPG,
+    },
+    [ProposalStatus.DataResearch]: {
+      [ProposalStatus.ExpectDataDelivery]: RESEARCHERS_OR_FDPG,
+      [ProposalStatus.FinishedProject]: RESEARCHERS_OR_FDPG,
+    },
+    [ProposalStatus.DataCorrupt]: { [ProposalStatus.ExpectDataDelivery]: FDPG, [ProposalStatus.DataResearch]: FDPG },
+    // A project finished before the origin was stored: the way back is DATA_RESEARCH.
+    [ProposalStatus.FinishedProject]: { [ProposalStatus.DataResearch]: FDPG, [ProposalStatus.ReadyToArchive]: FDPG },
+    [ProposalStatus.ReadyToArchive]: { [ProposalStatus.Archived]: RESEARCHERS_OR_FDPG },
+    [ProposalStatus.ReadyToPublish]: { [ProposalStatus.Published]: ALL },
+  };
+
+  const statuses = Object.values(ProposalStatus);
+  const cases = statuses.flatMap((from) =>
+    statuses.flatMap((to) =>
+      ALL.map((caller) => ({ from, to, caller, allowed: (allowedMoves[from]?.[to] ?? []).includes(caller) })),
+    ),
+  );
+
+  const proposalIn = (status: ProposalStatus, statusBeforeFinish?: ProposalStatus) =>
+    ({
+      ownerId: OWNER_ID,
+      status,
+      statusBeforeFinish,
+      type: ProposalType.ApplicationForm,
+      participants: [
+        {
+          researcher: { email: EDITOR_EMAIL },
+          participantRole: { role: ParticipantRoleType.Researcher },
+        },
+      ],
+    }) as unknown as Proposal;
+
+  test.each(cases)('$from -> $to by $caller: allowed $allowed', ({ from, to, caller, allowed }) => {
+    const attempt = () => validateStatusChange(proposalIn(from), to, callers[caller], false);
+
+    if (allowed) {
+      expect(attempt).not.toThrow();
+    } else {
+      expect(attempt).toThrow(ValidationException);
+    }
+  });
+
+  describe('moves out of FINISHED_PROJECT with a stored origin', () => {
+    const origins = [ProposalStatus.Contracting, ProposalStatus.ExpectDataDelivery, ProposalStatus.DataResearch];
+    const targets = [...origins, ProposalStatus.ReadyToArchive];
+    const finishedCases = origins.flatMap((origin) =>
+      targets.flatMap((to) =>
+        ALL.map((caller) => ({
+          origin,
+          to,
+          caller,
+          allowed: FDPG.includes(caller) && (to === origin || to === ProposalStatus.ReadyToArchive),
+        })),
+      ),
+    );
+
+    test.each(finishedCases)(
+      'finished from $origin -> $to by $caller: allowed $allowed',
+      ({ origin, to, caller, allowed }) => {
+        const attempt = () =>
+          validateStatusChange(proposalIn(ProposalStatus.FinishedProject, origin), to, callers[caller], false);
+
+        if (allowed) {
+          expect(attempt).not.toThrow();
+        } else {
+          expect(attempt).toThrow(ValidationException);
+        }
+      },
+    );
+
+    // initContracting passes forceThrow for every status but LOCATION_CHECK; it is not a way back.
+    test.each(origins.flatMap((origin) => FDPG.map((caller) => ({ origin, caller }))))(
+      'finished from $origin -> Contracting by $caller with forceThrow: refused',
+      ({ origin, caller }) => {
+        expect(() =>
+          validateStatusChange(
+            proposalIn(ProposalStatus.FinishedProject, origin),
+            ProposalStatus.Contracting,
+            callers[caller],
+            true,
+          ),
+        ).toThrow(ValidationException);
+      },
+    );
   });
 });
