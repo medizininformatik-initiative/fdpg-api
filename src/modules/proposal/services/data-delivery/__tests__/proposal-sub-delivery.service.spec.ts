@@ -73,6 +73,7 @@ describe('ProposalSubDeliveryService', () => {
         {
           $set: {
             'dataDelivery.deliveryInfos.$[outer].subDeliveries.$[inner].status': SubDeliveryStatus.ACCEPTED,
+            'dataDelivery.deliveryInfos.$[outer].subDeliveries.$[inner].updatedAt': expect.any(Date),
           },
         },
         {
@@ -96,6 +97,7 @@ describe('ProposalSubDeliveryService', () => {
         {
           $set: {
             'dataDelivery.deliveryInfos.$[outer].subDeliveries.$[inner].status': SubDeliveryStatus.REPEATED,
+            'dataDelivery.deliveryInfos.$[outer].subDeliveries.$[inner].updatedAt': expect.any(Date),
           },
         },
         expect.any(Object),

@@ -48,6 +48,8 @@ export class ProposalDataDeliverySyncService {
         subDel.status !== SubDeliveryStatus.ACCEPTED
       ) {
         subDel.status = SubDeliveryStatus.DELIVERED;
+        // findOneAndUpdate bypasses the schema's pre('save') hook, so set it explicitly
+        subDel.updatedAt = new Date();
       }
     });
 
