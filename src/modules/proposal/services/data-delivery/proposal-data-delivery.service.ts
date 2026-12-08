@@ -225,14 +225,22 @@ export class ProposalDataDeliveryService {
       throw new ForbiddenException(message);
     }
 
+    let subStatusChanged = false;
     if (deliveryInfo.status === DeliveryInfoStatus.PENDING) {
-      await this.proposalDataDeliverySyncService.syncSubDeliveryStatusesWithDsf(proposalId, deliveryInfo);
+      subStatusChanged = await this.proposalDataDeliverySyncService.syncSubDeliveryStatusesWithDsf(
+        proposalId,
+        deliveryInfo,
+      );
     } else if (deliveryInfo.status === DeliveryInfoStatus.WAITING_FOR_DATA_SET) {
       await this.proposalDataDeliverySyncService.syncDeliveryInfoResultWithDsf(proposalId, deliveryInfo);
       await this.proposalDataDeliverySyncService.sendDeliveryDataReadyEventWithUser(proposalId, deliveryInfo, user);
     }
 
-    const updatedProposal = await this.proposalDataDeliveryCrudService.updateDeliveryInfo(proposalId, deliveryInfo);
+    const updatedProposal = await this.proposalDataDeliveryCrudService.updateDeliveryInfo(
+      proposalId,
+      deliveryInfo,
+      subStatusChanged,
+    );
 
     return this.dataDeliveryModelToGetDto(updatedProposal.dataDelivery);
   };

@@ -102,7 +102,12 @@ export class ProposalDataDeliveryCrudService {
     return await proposal.save();
   };
 
-  updateDeliveryInfo = async (proposalId: string, deliveryInfo: DeliveryInfo): Promise<ProposalDocument> => {
+  /** touchProject also bumps the project's own updatedAt (findOneAndUpdate skips the pre('save') hook). */
+  updateDeliveryInfo = async (
+    proposalId: string,
+    deliveryInfo: DeliveryInfo,
+    touchProject = false,
+  ): Promise<ProposalDocument> => {
     const updatedProposalDoc = await this.proposalModel
       .findOneAndUpdate(
         {
@@ -113,6 +118,7 @@ export class ProposalDataDeliveryCrudService {
           $set: {
             'dataDelivery.deliveryInfos.$': deliveryInfo,
             'dataDelivery.updatedAt': new Date(),
+            ...(touchProject && { updatedAt: new Date() }),
           },
         },
         {
