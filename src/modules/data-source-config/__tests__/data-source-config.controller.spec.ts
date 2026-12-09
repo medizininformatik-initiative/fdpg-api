@@ -1,31 +1,66 @@
 import { Role } from 'src/shared/enums/role.enum';
 import { FdpgRequest, IRequestUser } from 'src/shared/types/request-user.interface';
 import { DataSourceConfigController } from '../data-source-config.controller';
+import { DataSourceConfigService } from '../service/data-source-config.service';
 
 describe('DataSourceConfigController', () => {
-  const controller = new DataSourceConfigController();
+  const service = {
+    findAll: jest.fn(),
+    findForKeys: jest.fn(),
+    findByKey: jest.fn(),
+    getByKey: jest.fn(),
+    create: jest.fn(),
+  };
+  const controller = new DataSourceConfigController(service as unknown as DataSourceConfigService);
 
-  const requestWith = (dataSourceKeys?: string[]) =>
-    ({
-      user: { roles: [Role.DataSourceAdmin], singleKnownRole: Role.DataSourceAdmin, dataSourceKeys } as IRequestUser,
-    }) as FdpgRequest;
+  const requestAs = (singleKnownRole: Role, dataSourceKeys?: string[]) =>
+    ({ user: { roles: [singleKnownRole], singleKnownRole, dataSourceKeys } as IRequestUser }) as FdpgRequest;
 
-  describe('getMine', () => {
-    it("lists the account's data source keys without MII", () => {
-      expect(controller.getMine(requestWith(['GEMTEX', 'MII', 'RKI_PANEL']))).toEqual([
-        { key: 'GEMTEX' },
-        { key: 'RKI_PANEL' },
-      ]);
+  beforeEach(() => jest.resetAllMocks());
+
+  describe('getAll', () => {
+    it("asks for the DataSourceAdmin's keys without the built-in MII, DIFE included", async () => {
+      service.findForKeys.mockResolvedValue([{ key: 'GEMTEX' }, { key: 'DIFE' }, { key: 'RKI_PANEL' }]);
+      await expect(
+        controller.getAll(requestAs(Role.DataSourceAdmin, ['GEMTEX', 'MII', 'DIFE', 'RKI_PANEL'])),
+      ).resolves.toEqual([{ key: 'GEMTEX' }, { key: 'DIFE' }, { key: 'RKI_PANEL' }]);
+      expect(service.findForKeys).toHaveBeenCalledWith(['GEMTEX', 'DIFE', 'RKI_PANEL']);
     });
 
-    it('gives an empty list when the account has no keys', () => {
-      expect(controller.getMine(requestWith(undefined))).toEqual([]);
+    it('asks for no keys when the account has none', async () => {
+      service.findForKeys.mockResolvedValue([]);
+      await expect(controller.getAll(requestAs(Role.DataSourceAdmin))).resolves.toEqual([]);
+      expect(service.findForKeys).toHaveBeenCalledWith([]);
+    });
+
+    it('gives Admin every record', async () => {
+      service.findAll.mockResolvedValue([{ key: 'GEMTEX' }]);
+      await expect(controller.getAll(requestAs(Role.Admin))).resolves.toEqual([{ key: 'GEMTEX' }]);
+      expect(service.findForKeys).not.toHaveBeenCalled();
     });
   });
 
   describe('getOne', () => {
-    it('returns the key in upper case', () => {
-      expect(controller.getOne(' gemtex ')).toEqual({ key: 'GEMTEX' });
+    it('gives a DataSourceAdmin the key in upper case while no record exists', async () => {
+      service.findByKey.mockResolvedValue(null);
+      await expect(controller.getOne(' gemtex ', requestAs(Role.DataSourceAdmin, ['GEMTEX']))).resolves.toEqual({
+        key: 'GEMTEX',
+      });
+    });
+
+    it('gives a DataSourceAdmin the record when it exists', async () => {
+      service.findByKey.mockResolvedValue({ key: 'GEMTEX', shortName: 'GeMTeX' });
+      await expect(controller.getOne('GEMTEX', requestAs(Role.DataSourceAdmin, ['GEMTEX']))).resolves.toEqual({
+        key: 'GEMTEX',
+        shortName: 'GeMTeX',
+      });
+    });
+
+    it('asks for the record itself for Admin, so a missing record is "not found"', async () => {
+      service.getByKey.mockResolvedValue({ key: 'GEMTEX' });
+      await controller.getOne('GEMTEX', requestAs(Role.Admin));
+      expect(service.getByKey).toHaveBeenCalledWith('GEMTEX');
+      expect(service.findByKey).not.toHaveBeenCalled();
     });
   });
 });

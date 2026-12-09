@@ -40,10 +40,14 @@ describe('DataSourceAccessGuard', () => {
     );
   });
 
-  test.each(['MII', 'mii'])('refuses MII (%s) even when the key is assigned', (key) => {
-    expect(() => guard.canActivate(contextFor(dataSourceAdmin(['MII', 'GEMTEX']), { key }))).toThrow(
-      'MII is not configured in FDPG',
+  test.each(['MII', 'mii', ' mii '])('refuses the built-in key %p even when it is assigned', (key) => {
+    expect(() => guard.canActivate(contextFor(dataSourceAdmin(['MII', 'DIFE', 'GEMTEX']), { key }))).toThrow(
+      'MII is built into FDPG and is not configured here',
     );
+  });
+
+  test.each(['DIFE', ' dife '])('opens the configured DIfE (%p) when DIFE is assigned', (key) => {
+    expect(guard.canActivate(contextFor(dataSourceAdmin(['DIFE']), { key }))).toBe(true);
   });
 
   it('refuses MII for every role the route names', () => {
@@ -68,6 +72,35 @@ describe('DataSourceAccessGuard', () => {
 
   it('refuses a request without a user', () => {
     expect(() => guard.canActivate(contextFor(undefined, { key: 'GEMTEX' }))).toThrow(ForbiddenException);
+  });
+
+  describe('Admin', () => {
+    const admin = (selected: Role = Role.Admin): Partial<IRequestUser> => ({
+      roles: [Role.Admin],
+      singleKnownRole: selected,
+      dataSourceKeys: [],
+    });
+
+    beforeEach(() => reflector.getAllAndOverride.mockReturnValue([Role.DataSourceAdmin, Role.Admin]));
+
+    it('opens every configured data source without holding its key', () => {
+      expect(guard.canActivate(contextFor(admin(), { key: 'GEMTEX' }))).toBe(true);
+    });
+
+    it('is still refused the built-in key MII', () => {
+      expect(() => guard.canActivate(contextFor(admin(), { key: 'MII' }))).toThrow(
+        'MII is built into FDPG and is not configured here',
+      );
+    });
+
+    it('opens the configured DIfE', () => {
+      expect(guard.canActivate(contextFor(admin(), { key: 'DIFE' }))).toBe(true);
+    });
+
+    it('is refused when the route does not name Admin', () => {
+      reflector.getAllAndOverride.mockReturnValue([Role.DataSourceAdmin]);
+      expect(() => guard.canActivate(contextFor(admin(), { key: 'GEMTEX' }))).toThrow(ForbiddenException);
+    });
   });
 
   it('checks only the selected role on a route without a key', () => {

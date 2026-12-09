@@ -58,6 +58,7 @@ import { ExposeForDataSources } from 'src/shared/decorators/data-source.decorato
 import { DataDeliveryGetDto } from './data-delivery/data-delivery.dto';
 import { ProjectAssigneeDto } from './project-assignee.dto';
 import { ProjectComponentGetDto } from './project-component.dto';
+import { ConfiguredDataSourcePartDto } from './configured-data-source-part.dto';
 import { UiNested, UiWidget } from 'src/shared/decorators/ui-widget.decorator';
 import { getSubstatus } from '../../utils/map-sub-status.util';
 import { ProjectAssignee } from '../../schema/sub-schema/project-assignee.schema';
@@ -177,6 +178,26 @@ export class ProposalBaseDto {
   @IsString()
   @IsOptional()
   registerFormId?: string;
+
+  /**
+   * Parts of configured data sources (Phase 1, FDPG-7). Absent on MII and DIfE applications. Kept out of
+   * MII's form-schema snapshot (`proposal-form` module), so that snapshot stays as it is.
+   */
+  @Expose()
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ConfiguredDataSourcePartDto)
+  @Transform(({ value, options }) => {
+    if (
+      options?.groups?.includes(OutputGroup.FormSchemaOnly) ||
+      options?.groups?.includes(OutputGroup.WithFormSchema)
+    ) {
+      return undefined;
+    }
+    return value;
+  })
+  configuredDataSources?: ConfiguredDataSourcePartDto[];
 }
 
 export class ProposalCreateDto extends ProposalBaseDto {}

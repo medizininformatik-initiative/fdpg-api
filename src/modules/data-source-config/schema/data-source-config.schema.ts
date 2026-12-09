@@ -1,0 +1,59 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { Document } from 'mongoose';
+import { LocalizedText, LocalizedTextSchema } from 'src/shared/schema/localized-text.schema';
+import { DataSourceConfigStatus, VariableMethod } from '../enum/data-source-config.enum';
+
+export type DataSourceConfigDocument = DataSourceConfig & Document;
+
+/**
+ * A configured data source (F1). One record per data source, created by Admin from an approved Health
+ * Study Hub record or by hand. MII is built into the code and has no record; DIfE is a configured data
+ * source with the key `DIFE` (`PHASE1-RULES.md` decisions 1, 2 and 15).
+ */
+@Schema({ collection: 'data-source-configs', timestamps: true, versionKey: false })
+export class DataSourceConfig {
+  _id?: string;
+
+  /** Registry key, as in Keycloak's `assignedDataSources`. Never changes. */
+  @Prop({ type: String, required: true, unique: true, immutable: true })
+  key: string;
+
+  @Prop({ type: String, required: true, maxlength: 20 })
+  shortName: string;
+
+  @Prop({ type: LocalizedTextSchema, required: true })
+  name: LocalizedText;
+
+  @Prop({ type: LocalizedTextSchema })
+  description?: LocalizedText;
+
+  /** The Hub record the data source was created from; empty for one created by hand. */
+  @Prop({
+    type: String,
+    index: { unique: true, partialFilterExpression: { hubExternalIdentifier: { $type: 'string' } } },
+  })
+  hubExternalIdentifier?: string;
+
+  @Prop({ type: String, enum: Object.values(VariableMethod), required: true, immutable: true })
+  variableMethod: VariableMethod;
+
+  /** Set by Admin at creation; cannot be removed. */
+  @Prop({ type: String, required: true })
+  firstDataHolderId: string;
+
+  @Prop({ type: [String], default: [] })
+  dataHolderIds: string[];
+
+  @Prop({
+    type: String,
+    enum: Object.values(DataSourceConfigStatus),
+    required: true,
+    default: DataSourceConfigStatus.InSetup,
+  })
+  status: DataSourceConfigStatus;
+
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export const DataSourceConfigSchema = SchemaFactory.createForClass(DataSourceConfig);

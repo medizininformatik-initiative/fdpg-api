@@ -1,0 +1,28 @@
+import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+
+/**
+ * Key of a configured data source: 2 to 12 capital letters, digits or "_", starting with a letter.
+ * The key matches the value in the Keycloak attribute `assignedDataSources` and never changes.
+ */
+export const DATA_SOURCE_KEY_REGEX = /^[A-Z][A-Z0-9_]{1,11}$/;
+
+/**
+ * Keys a configured data source can never use: only MII, which stays built into the code.
+ * `DIFE` is not reserved: the configured DIfE uses it (PHASE1-RULES decision 2). Old DIfE applications hold
+ * `DIFE` in `selectedDataSources`, a configured one in `configuredDataSources`, so the field tells them apart.
+ */
+export const RESERVED_DATA_SOURCE_KEYS: readonly string[] = [PlatformIdentifier.Mii];
+
+/**
+ * Health Study Hub records with a fixed meaning, by external identifier.
+ * The MII record can never become a configured data source. EPIC-Potsdam is the record behind DIfE: it becomes
+ * the configured DIfE, and creating it suggests the key `DIFE`.
+ */
+export const BUILT_IN_HUB_RECORDS: Readonly<Record<string, PlatformIdentifier>> = {
+  'nfdi4health-29863': PlatformIdentifier.Mii,
+  'nfdi4health-9': PlatformIdentifier.DIFE,
+};
+
+/** Upper-cases and trims a key taken from a route or a body. */
+export const normalizeDataSourceKey = (raw: unknown): string =>
+  typeof raw === 'string' ? raw.trim().toUpperCase() : '';

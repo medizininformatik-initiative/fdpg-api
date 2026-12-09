@@ -35,6 +35,10 @@ import { DataDelivery, DataDeliverySchema } from './sub-schema/data-delivery/dat
 import { SubDeliverySchema } from './sub-schema/data-delivery/sub-delivery.schema';
 import { ProjectAssignee, ProjectAssigneeSchema } from './sub-schema/project-assignee.schema';
 import { ProjectComponent, ProjectComponentSchema } from './sub-schema/project-component.schema';
+import {
+  ConfiguredDataSourcePart,
+  ConfiguredDataSourcePartSchema,
+} from './sub-schema/configured-data-source-part.schema';
 
 export type ProposalDocument = Proposal & Document;
 @Schema()
@@ -209,6 +213,10 @@ export class Proposal {
   // Project components (FDPG-48). Absent until the project enters LOCATION_CHECK.
   @Prop({ type: [ProjectComponentSchema], default: undefined })
   projectComponents?: ProjectComponent[];
+
+  // Parts of configured data sources (Phase 1, FDPG-7). Absent on MII and DIfE applications; no back-fill.
+  @Prop({ type: [ConfiguredDataSourcePartSchema], default: undefined })
+  configuredDataSources?: ConfiguredDataSourcePart[];
 
   // Reasons for Location to not participate
   @Prop({ type: [DeclineReasonSchema], default: [] })

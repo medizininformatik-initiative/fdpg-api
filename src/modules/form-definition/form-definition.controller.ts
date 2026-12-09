@@ -1,0 +1,68 @@
+import { Body, Get, HttpCode, Param, Post, Put, Request, UsePipes, ValidationPipe } from '@nestjs/common';
+import { ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam } from '@nestjs/swagger';
+import { ApiController } from 'src/shared/decorators/api-controller.decorator';
+import { Auth } from 'src/shared/decorators/auth.decorator';
+import { DataSourceAccess } from 'src/shared/decorators/data-source-access.decorator';
+import { Role } from 'src/shared/enums/role.enum';
+import { FdpgRequest } from 'src/shared/types/request-user.interface';
+import {
+  BasicFieldDto,
+  FormDefinitionGetDto,
+  FormDraftSaveDto,
+  FormValidationResultDto,
+} from './dto/form-definition.dto';
+import { FormDefinitionService } from './form-definition.service';
+
+/**
+ * The application forms of configured data sources (FDPG-7). Every route with a key refuses MII for
+ * every role, and a DataSourceAdmin without the key in `assignedDataSources`.
+ */
+@ApiController('form-definitions')
+export class FormDefinitionController {
+  constructor(private readonly formDefinitionService: FormDefinitionService) {}
+
+  @Get('basic-fields')
+  @Auth()
+  @ApiOperation({ summary: 'The basic-field catalogue from D2 (FDPG-7); labels come from the web app' })
+  @ApiOkResponse({ type: BasicFieldDto, isArray: true })
+  getBasicFields(): BasicFieldDto[] {
+    return this.formDefinitionService.getBasicFields();
+  }
+
+  @Get(':key/draft')
+  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin)
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({ summary: "Opens the data source's draft" })
+  @ApiOkResponse({ type: FormDefinitionGetDto })
+  @ApiNotFoundResponse({ description: 'The data source has no draft' })
+  @ApiForbiddenResponse({ description: 'MII, or a key that is not assigned to the account' })
+  async getDraft(@Param('key') key: string): Promise<FormDefinitionGetDto> {
+    return this.formDefinitionService.getDraft(key);
+  }
+
+  @Put(':key/draft')
+  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({ summary: 'Creates the draft or replaces its content; new elements get their field id' })
+  @ApiOkResponse({ type: FormDefinitionGetDto })
+  @ApiForbiddenResponse({ description: 'MII, or a key that is not assigned to the account' })
+  async saveDraft(
+    @Param('key') key: string,
+    @Body() dto: FormDraftSaveDto,
+    @Request() { user }: FdpgRequest,
+  ): Promise<FormDefinitionGetDto> {
+    return this.formDefinitionService.saveDraft(key, dto, user);
+  }
+
+  @Post(':key/draft/validate')
+  @HttpCode(200)
+  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin)
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({ summary: '"Check for problems": errors block a release request, warnings do not' })
+  @ApiOkResponse({ type: FormValidationResultDto })
+  @ApiNotFoundResponse({ description: 'The data source has no draft' })
+  async validateDraft(@Param('key') key: string): Promise<FormValidationResultDto> {
+    return this.formDefinitionService.validateDraft(key);
+  }
+}

@@ -65,9 +65,12 @@ describe('Route roles and DataSourceAdmin', () => {
   });
 
   it('only the data-source configuration routes name DataSourceAdmin', () => {
+    const configurationControllers = ['DataSourceConfigController.', 'FormDefinitionController.'];
     const withRole = routes.filter((r) => r.roles.includes(Role.DataSourceAdmin)).map((r) => r.route);
     expect(withRole.length).toBeGreaterThan(0);
-    expect(withRole.filter((route) => !route.startsWith('DataSourceConfigController.'))).toEqual([]);
+    expect(withRole.filter((route) => !configurationControllers.some((prefix) => route.startsWith(prefix)))).toEqual(
+      [],
+    );
   });
 
   it('every route that names DataSourceAdmin runs the data-source access guard', () => {

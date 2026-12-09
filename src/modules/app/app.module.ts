@@ -25,6 +25,9 @@ import { FhirModule } from '../fhir/fhir.module';
 import { LoggerModule } from 'nestjs-pino';
 import { DataSourcesModule } from '../data-source/data-source.module';
 import { DataSourceConfigModule } from '../data-source-config/data-source-config.module';
+import { DataHolderModule } from '../data-holder/data-holder.module';
+import { FormDefinitionModule } from '../form-definition/form-definition.module';
+import { ConfigReleaseModule } from '../config-release/config-release.module';
 
 @Module({
   imports: [
@@ -105,6 +108,10 @@ import { DataSourceConfigModule } from '../data-source-config/data-source-config
     FeasibilityModule,
     FhirModule,
     ProposalFormModule,
+    // Phase 1 (delivery A). New modules go at the end of this list.
+    DataHolderModule,
+    FormDefinitionModule,
+    ConfigReleaseModule,
   ],
   controllers: [AppController],
   providers: [AppService, MigrationService, { provide: APP_INTERCEPTOR, useClass: GlobalHeadersInterceptor }],

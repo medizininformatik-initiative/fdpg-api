@@ -1,0 +1,72 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { Document } from 'mongoose';
+import { LocalizedText, LocalizedTextSchema } from 'src/shared/schema/localized-text.schema';
+import { ConfigReleaseKind, ConfigReleaseStatus } from '../enum/config-release.enum';
+
+export type ConfigReleaseDocument = ConfigRelease & Document;
+
+/**
+ * A DataSourceAdmin's request to release a form version, a template or a wave file, and Admin's answer
+ * (minimal release, brief `delivery-a/tickets/FDPG-18-21-minimal-release.md`).
+ */
+@Schema({ collection: 'config-releases', timestamps: true, versionKey: false })
+export class ConfigRelease {
+  _id?: string;
+
+  @Prop({ type: String, required: true, index: true })
+  dataSourceKey: string;
+
+  @Prop({ type: String, enum: Object.values(ConfigReleaseKind), required: true })
+  kind: ConfigReleaseKind;
+
+  /** The form-definition document, the template version or the wave file to release. */
+  @Prop({ type: String, required: true })
+  targetId: string;
+
+  /** Wave files only. */
+  @Prop({ type: String })
+  wave?: string;
+
+  @Prop({
+    type: String,
+    enum: Object.values(ConfigReleaseStatus),
+    required: true,
+    default: ConfigReleaseStatus.Pending,
+  })
+  status: ConfigReleaseStatus;
+
+  @Prop({ type: LocalizedTextSchema })
+  changeNote?: LocalizedText;
+
+  @Prop({ type: String, required: true })
+  requestedBy: string;
+
+  @Prop({ type: Date, required: true, default: Date.now })
+  requestedAt: Date;
+
+  @Prop({ type: String })
+  decidedBy?: string;
+
+  @Prop({ type: Date })
+  decidedAt?: Date;
+
+  /** Required for "Send back". */
+  @Prop({ type: String })
+  sendBackReason?: string;
+
+  /** The version number the release gave. */
+  @Prop({ type: Number })
+  releasedVersion?: number;
+
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export const ConfigReleaseSchema = SchemaFactory.createForClass(ConfigRelease);
+
+// One pending request per data source and kind (per wave for wave files).
+ConfigReleaseSchema.index(
+  { dataSourceKey: 1, kind: 1, wave: 1 },
+  { unique: true, partialFilterExpression: { status: ConfigReleaseStatus.Pending } },
+);
+ConfigReleaseSchema.index({ status: 1, requestedAt: 1 });

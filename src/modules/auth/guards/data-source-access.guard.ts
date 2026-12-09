@@ -1,6 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+import { normalizeDataSourceKey, RESERVED_DATA_SOURCE_KEYS } from 'src/shared/constants/data-source-key.constants';
 import { Role } from 'src/shared/enums/role.enum';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 
@@ -14,8 +14,9 @@ export const DATA_SOURCE_KEY_PARAM = 'key';
  *
  * - The role selected for the request must be one of the roles the route names. The account's other
  *   roles do not count.
- * - When the route has a `:key` parameter, MII is refused for every role, because MII is not configured
- *   in FDPG, and any other key must be in the account's `assignedDataSources`.
+ * - When the route has a `:key` parameter, the key of the built-in MII is refused for every role,
+ *   because no configured data source can hold it, and any other key must be in the account's
+ *   `assignedDataSources`.
  *
  * The keys are read from the access token on every request, so a change in Keycloak applies at the
  * next login and needs no data in FDPG.
@@ -43,13 +44,18 @@ export class DataSourceAccessGuard implements CanActivate {
       return true;
     }
 
-    const key = typeof rawKey === 'string' ? rawKey.trim().toUpperCase() : '';
+    const key = normalizeDataSourceKey(rawKey);
     if (!key) {
       throw new ForbiddenException('No data source key given');
     }
 
-    if (key === PlatformIdentifier.Mii) {
-      throw new ForbiddenException('MII is not configured in FDPG');
+    if (RESERVED_DATA_SOURCE_KEYS.includes(key)) {
+      throw new ForbiddenException(`${key} is built into FDPG and is not configured here`);
+    }
+
+    // Admin works on every configured data source (TMF, 4 December 2026) and holds no keys.
+    if (user.singleKnownRole === Role.Admin) {
+      return true;
     }
 
     if (!(user.dataSourceKeys ?? []).includes(key)) {

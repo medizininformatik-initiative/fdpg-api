@@ -1,0 +1,34 @@
+import { instanceToPlain, plainToClass } from 'class-transformer';
+import { OutputGroup } from 'src/shared/enums/output-group.enum';
+import { ProposalUpdateDto } from '../proposal.dto';
+
+describe('configuredDataSources on the proposal', () => {
+  const body = {
+    _id: '65a000000000000000000001',
+    projectAbbreviation: 'GEM-1',
+    selectedDataSources: [],
+    configuredDataSources: [
+      { key: 'GEMTEX', formVersion: 1, answers: { '0b7c3d3e-3d0f-4b8e-9a51-1d6f2b9f6c11': 'Adults' }, extra: 'x' },
+    ],
+  };
+
+  it('keeps the answers when unknown properties are stripped', () => {
+    const dto = plainToClass(ProposalUpdateDto, body, { excludeExtraneousValues: true });
+    expect(dto.configuredDataSources).toEqual([
+      { key: 'GEMTEX', formVersion: 1, answers: { '0b7c3d3e-3d0f-4b8e-9a51-1d6f2b9f6c11': 'Adults' } },
+    ]);
+  });
+
+  it('stays absent when the body has none, as on every MII and DIfE application', () => {
+    const { configuredDataSources, ...withoutPart } = body;
+    expect(configuredDataSources).toBeDefined();
+    const dto = plainToClass(ProposalUpdateDto, withoutPart, { excludeExtraneousValues: true });
+    expect(dto.configuredDataSources).toBeUndefined();
+  });
+
+  it("is left out of MII's form-schema output", () => {
+    const dto = plainToClass(ProposalUpdateDto, body, { excludeExtraneousValues: true });
+    const plain = instanceToPlain(dto, { groups: [OutputGroup.FormSchemaOnly], excludeExtraneousValues: true });
+    expect(plain.configuredDataSources).toBeUndefined();
+  });
+});
