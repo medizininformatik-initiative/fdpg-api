@@ -23,6 +23,7 @@ import { TermsConfigCreateDto, TermsConfigGetDto } from './dto/terms/terms-confi
 import { DataPrivacyConfigCreateDto, DataPrivacyConfigGetDto } from './dto/data-privacy/data-privacy-config.dto';
 import { DataSourceDto } from './dto/data-source.dto';
 import { AlertConfigCreateDto, AlertConfigGetDto } from './dto/alert/alert-config.dto';
+import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { createMulterOptions } from 'src/shared/utils/multer-options.util';
 
 @ApiController('config')
@@ -89,7 +90,7 @@ export class AdminConfigController {
   @Auth(Role.Admin)
   @Put('alert')
   @UsePipes(ValidationPipe)
-  @UseInterceptors(FileInterceptor('logo', createMulterOptions()))
+  @UseInterceptors(FileInterceptor('logo', createMulterOptions(ConfigUpload.AlertBannerLogo)))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {

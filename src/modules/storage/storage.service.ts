@@ -1,9 +1,17 @@
 import { Client, ItemBucketMetadata } from 'minio';
 import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ALL_UPLOAD_MIMETYPES } from 'src/shared/constants/upload-types';
+import { UploadPurpose } from 'src/shared/enums/upload-purpose.enum';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
+import {
+  ContentTypeSource,
+  detectContentType,
+  getContentTypeSource,
+  logContentTypeDetection,
+} from 'src/shared/utils/detect-content-type.util';
+import { checkUpload } from 'src/shared/utils/check-upload.util';
 import { validateMimetype } from 'src/shared/utils/validate-mimetype.util';
-import { SupportedMimetype } from '../proposal/enums/supported-mime-type.enum';
 import { PublicStorageService } from './public-storage.service';
 
 @Injectable()
@@ -15,7 +23,6 @@ export class StorageService {
   private readonly endPoint: string;
   private readonly port: number;
   private readonly useSSL: boolean;
-  private readonly supportedMimetypes = Object.values(SupportedMimetype);
 
   constructor(
     private readonly configService: ConfigService,
@@ -39,8 +46,18 @@ export class StorageService {
     this.publicBucketName = this.configService.get('S3_PUBLIC_BUCKET');
   }
 
-  async uploadFile(blobName: string, file: Express.Multer.File, user: IRequestUser): Promise<void> {
-    validateMimetype(file, this.supportedMimetypes);
+  /**
+   * @param purpose What the file is being uploaded for. Omitted for files the API generates and
+   * for the few call sites that have no use case of their own; those are checked against the full
+   * list of supported types.
+   */
+  async uploadFile(
+    blobName: string,
+    file: Express.Multer.File,
+    user: IRequestUser,
+    purpose?: UploadPurpose,
+  ): Promise<void> {
+    await this.applyUploadCheck(blobName, file, getContentTypeSource(file), purpose);
 
     const encodedFileName = encodeURIComponent(file.originalname);
     const filenameRemovedNonAscii = file.originalname.replace(/[^\x00-\x7F]/g, '');
@@ -60,6 +77,40 @@ export class StorageService {
       this.logger.error('Failed blob options', metadata);
       throw new Error();
     }
+  }
+
+  /**
+   * Files the API generated itself, and bytes copied between buckets, are inspected for the log
+   * and never refused, whatever the check mode.
+   */
+  private async applyUploadCheck(
+    blobName: string,
+    file: Express.Multer.File,
+    source: ContentTypeSource,
+    purpose?: UploadPurpose,
+  ): Promise<void> {
+    if (source !== ContentTypeSource.Upload || purpose === undefined) {
+      if (purpose === undefined) {
+        validateMimetype(file, ALL_UPLOAD_MIMETYPES);
+      }
+      await this.inspectContentType(blobName, file, source);
+      return;
+    }
+
+    await checkUpload(this.logger, file, purpose, blobName);
+  }
+
+  /**
+   * Logs how the declared mime type compares with the file signature. Observational only:
+   * neither a mismatch nor a detector failure blocks the upload.
+   */
+  private async inspectContentType(
+    blobName: string,
+    file: Express.Multer.File,
+    source: ContentTypeSource,
+  ): Promise<void> {
+    const detection = await detectContentType(file);
+    logContentTypeDetection(this.logger, detection, { blobName, size: file?.size, source });
   }
 
   async getSasUrl(blobName: string, longLife: boolean = false): Promise<string> {
@@ -135,7 +186,8 @@ export class StorageService {
         originalname: targetBlobName,
       } as Express.Multer.File;
 
-      await this.publicStorageService.uploadFile(targetBlobName, file);
+      // Already inspected on the way into the private bucket; tagged to avoid logging twice.
+      await this.publicStorageService.uploadFile(targetBlobName, file, ContentTypeSource.Copy);
       return this.publicStorageService.getPublicUrl(targetBlobName);
     }
 

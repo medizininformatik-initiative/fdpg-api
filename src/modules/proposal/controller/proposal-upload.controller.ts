@@ -68,7 +68,7 @@ export class ProposalUploadController {
   @Auth(Role.Researcher, Role.FdpgMember, Role.DataSourceMember, Role.DizMember, Role.UacMember, Role.RegisteringMember)
   @Post(':id/upload')
   @UsePipes(ValidationPipe)
-  @UseInterceptors(FileInterceptor('file', createMulterOptions()))
+  @UseInterceptors(FileInterceptor('file', createMulterOptions(Object.values(DirectUpload))))
   @ApiNotFoundResponse({ description: 'Proposal could not be found' })
   @ApiOperation({ summary: 'Uploads a file to a proposal' })
   @ApiConsumes('multipart/form-data')
@@ -76,7 +76,7 @@ export class ProposalUploadController {
   async upload(
     @Param() { id }: MongoIdParamDto,
     @UploadedFile() file: Express.Multer.File,
-    @Body() { type }: { type: DirectUpload },
+    @Body() { type }: UploadTypeDto,
     @Request() { user }: FdpgRequest,
   ): Promise<UploadGetDto> {
     return await this.proposalUploadService.upload(id, file, type, user);

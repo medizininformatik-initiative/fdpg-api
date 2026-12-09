@@ -92,7 +92,7 @@ export class ProposalContractingService {
     const upload: UploadDto | undefined = await (async () => {
       if (!!file?.buffer) {
         const blobName = getBlobName(toBeUpdated.id, UseCaseUpload.ContractCondition);
-        await this.storageService.uploadFile(blobName, file, user);
+        await this.storageService.uploadFile(blobName, file, user, UseCaseUpload.ContractCondition);
         const upload = new UploadDto(blobName, file, UseCaseUpload.ContractCondition, user);
         addUpload(toBeUpdated, upload);
         return upload;
@@ -155,7 +155,7 @@ export class ProposalContractingService {
       validateStatusChange(toBeUpdated, ProposalStatus.Contracting, user, throwValidation);
 
       const blobName = getBlobName(toBeUpdated.id, fileType);
-      await this.storageService.uploadFile(blobName, file, user);
+      await this.storageService.uploadFile(blobName, file, user, fileType);
       const upload = new UploadDto(blobName, file, fileType, user);
 
       addUpload(toBeUpdated, upload);
@@ -197,7 +197,7 @@ export class ProposalContractingService {
     await this.proposalUploadService.deleteUpload(toBeUpdated, uploadIdToBeReplaced, user);
 
     const blobName = getBlobName(toBeUpdated.id, UseCaseUpload.ContractDraft);
-    await this.storageService.uploadFile(blobName, file, user);
+    await this.storageService.uploadFile(blobName, file, user, UseCaseUpload.ContractDraft);
     const upload = new UploadDto(blobName, file, UseCaseUpload.ContractDraft, user);
 
     addUpload(toBeUpdated, upload);
@@ -220,7 +220,7 @@ export class ProposalContractingService {
       const uploadType =
         user.singleKnownRole === Role.Researcher ? UseCaseUpload.ResearcherContract : UseCaseUpload.LocationContract;
       const blobName = getBlobName(toBeUpdated.id, uploadType);
-      await this.storageService.uploadFile(blobName, file, user);
+      await this.storageService.uploadFile(blobName, file, user, uploadType);
       const upload = new UploadDto(blobName, file, uploadType, user);
       addUpload(toBeUpdated, upload);
     }

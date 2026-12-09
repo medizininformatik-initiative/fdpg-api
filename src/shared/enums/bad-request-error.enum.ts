@@ -19,4 +19,5 @@ export enum BadRequestError {
   FhirQuestionnairResponseNotFound = '400-018',
   ProjectComponentsInvalid = '400-019',
   ProjectComponentSelectionInvalid = '400-020',
+  UploadContentTypeMismatch = '400-021',
 }

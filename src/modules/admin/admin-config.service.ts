@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { plainToClass } from 'class-transformer';
 import { Model } from 'mongoose';
@@ -14,9 +14,16 @@ import { DataSourceDto } from './dto/data-source.dto';
 import { StorageService } from '../storage/storage.service';
 import { Cache } from 'node_modules/cache-manager/dist/index.cjs';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
+import { checkUpload } from 'src/shared/utils/check-upload.util';
+
+/** Names the banner logo in the upload log. The file is never stored under a key of its own. */
+const ALERT_LOGO_OBJECT_NAME = 'config/alert/logo';
 
 @Injectable()
 export class AdminConfigService {
+  private readonly logger = new Logger(AdminConfigService.name);
+
   constructor(
     @InjectModel(TermsConfig.name)
     private termsConfigModel: Model<TermsConfigDocument>,
@@ -123,7 +130,9 @@ export class AdminConfigService {
     let logoBase64: string | undefined;
 
     if (logo) {
-      // Convert uploaded file to base64
+      // The logo is encoded into this document rather than stored as an object, so the upload
+      // policy has to be applied here: nothing on the storage path ever sees this file.
+      await checkUpload(this.logger, logo, ConfigUpload.AlertBannerLogo, ALERT_LOGO_OBJECT_NAME);
       logoBase64 = `data:${logo.mimetype};base64,${logo.buffer.toString('base64')}`;
     }
 

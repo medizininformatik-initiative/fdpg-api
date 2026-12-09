@@ -28,6 +28,7 @@ export enum SupportedMimetype {
   Tiff = 'image/tiff',
   Gif = 'image/gif',
   Text = 'text/plain',
+  Csv = 'text/csv',
   RichText = 'text/richtext',
   RtfText = 'text/rtf',
   XmlText = 'text/xml',

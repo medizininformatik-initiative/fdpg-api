@@ -18,6 +18,7 @@ import { MongoIdParamDto, MongoTwoIdsParamDto } from 'src/shared/dto/mongo-id-pa
 import { Role } from 'src/shared/enums/role.enum';
 import { FdpgRequest } from 'src/shared/types/request-user.interface';
 import { createMulterOptions } from 'src/shared/utils/multer-options.util';
+import { UseCaseUpload } from '../enums/upload-type.enum';
 import { MarkAsDoneDto } from '../../comment/dto/mark-as-done.dto';
 import { ProposalValidation } from '../decorators/validation.decorator';
 import { ContractingUploadDto } from '../dto/contracting-upload.dto';
@@ -56,7 +57,7 @@ export class ProposalContractingController {
   @ApiNotFoundResponse({ description: 'Item could not be found' })
   @ApiNoContentResponse({ description: 'Vote successfully set. No content returns.' })
   @HttpCode(204)
-  @UseInterceptors(FileInterceptor('file', createMulterOptions()))
+  @UseInterceptors(FileInterceptor('file', createMulterOptions(UseCaseUpload.ContractCondition)))
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: SetUacApprovalWithFileDto })
   @ApiOperation({ summary: 'Sets the UAC vote of a proposal' })
@@ -104,7 +105,7 @@ export class ProposalContractingController {
   @Auth(Role.FdpgMember, Role.DataSourceMember)
   @Put(':id/init-contracting')
   @UsePipes(ValidationPipe)
-  @UseInterceptors(FileInterceptor('file', createMulterOptions()))
+  @UseInterceptors(FileInterceptor('file', createMulterOptions(UseCaseUpload.ContractDraft)))
   @ApiNotFoundResponse({ description: 'Proposal could not be found' })
   @ApiOperation({ summary: 'Initiates contracting status and provides the contract draft' })
   @ApiNoContentResponse({ description: 'Contracting successfully initiated. No content returns.' })
@@ -123,7 +124,7 @@ export class ProposalContractingController {
   @Auth(Role.FdpgMember, Role.DataSourceMember)
   @Post(':id/update-contracting')
   @UsePipes(ValidationPipe)
-  @UseInterceptors(FileInterceptor('file', createMulterOptions()))
+  @UseInterceptors(FileInterceptor('file', createMulterOptions(UseCaseUpload.ContractDraft)))
   @ApiNotFoundResponse({ description: 'Proposal could not be found' })
   @ApiOperation({ summary: 'Initiates contracting status and provides the contract draft' })
   @ApiNoContentResponse({ description: 'Contracting successfully initiated. No content returns.' })
@@ -145,7 +146,9 @@ export class ProposalContractingController {
   @ApiNotFoundResponse({ description: 'Item could not be found' })
   @ApiNoContentResponse({ description: 'Contract successfully signed. No content returns.' })
   @HttpCode(204)
-  @UseInterceptors(FileInterceptor('file', createMulterOptions()))
+  @UseInterceptors(
+    FileInterceptor('file', createMulterOptions([UseCaseUpload.LocationContract, UseCaseUpload.ResearcherContract])),
+  )
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: SignContractWithFileDto })
   @ApiOperation({ summary: 'Signs a contract of a proposal' })
@@ -177,7 +180,7 @@ export class ProposalContractingController {
   @ApiNotFoundResponse({ description: 'Item could not be found' })
   @ApiNoContentResponse({ description: 'Contract successfully skipped.' })
   @HttpCode(200)
-  @UseInterceptors(FileInterceptor('file', createMulterOptions()))
+  @UseInterceptors(FileInterceptor('file', createMulterOptions(UseCaseUpload.SkipContract)))
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: SkipContractWithFileDto })
   @ApiOperation({ summary: 'Skips a contract of a proposal' })

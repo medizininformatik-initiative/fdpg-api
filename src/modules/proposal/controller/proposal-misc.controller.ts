@@ -47,6 +47,7 @@ import { UploadGetDto } from '../dto/upload.dto';
 import { AutomaticSelectedCohortUploadDto, CohortUploadDto, SelectedCohortUploadDto } from '../dto/cohort-upload.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { createMulterOptions } from 'src/shared/utils/multer-options.util';
+import { UseCaseUpload } from '../enums/upload-type.enum';
 import { ProposalIdQueryIdDto } from 'src/shared/dto/proposal-id-query-id.dto';
 import { Response } from 'express';
 import { ParticipantDto } from '../dto/proposal/participant.dto';
@@ -245,7 +246,7 @@ export class ProposalMiscController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: CohortUploadDto })
   @UsePipes(ValidationPipe)
-  @UseInterceptors(FileInterceptor('file', createMulterOptions()))
+  @UseInterceptors(FileInterceptor('file', createMulterOptions(UseCaseUpload.FeasibilityQuery)))
   async uploadManualCohort(
     @Param() { id }: MongoIdParamDto,
     @Body() newCohort: SelectedCohortUploadDto,

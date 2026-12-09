@@ -15,5 +15,7 @@ export class UploadTypeDto {
     name: 'file',
     format: 'binary',
   })
-  file: Express.Multer.File;
+  /** Documents the multipart field for Swagger. The upload interceptor takes the file part out
+   * of the body, so a validated body never carries it. */
+  file?: Express.Multer.File;
 }

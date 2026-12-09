@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { plainToClass } from 'class-transformer';
@@ -14,6 +14,24 @@ import { TermsConfig, TermsConfigDocument } from '../schema/terms/terms-config.s
 import { AlertConfigDocument } from '../schema/alert/alert-config.schema';
 import { StorageService } from '../../storage/storage.service';
 import { Cache, CACHE_MANAGER } from '@nestjs/cache-manager';
+import { ValidationException } from 'src/exceptions/validation/validation.exception';
+
+// file-type is ESM only and is loaded through load-esm, which ts-jest cannot resolve. The stub
+// reads the signatures these tests rely on, so the upload check sees real verdicts.
+jest.mock('load-esm', () => ({
+  loadEsm: jest.fn().mockResolvedValue({
+    fileTypeFromBuffer: (bytes: Uint8Array) => {
+      const head = Buffer.from(bytes);
+      if (head.subarray(0, 4).toString('ascii') === '%PDF') {
+        return Promise.resolve({ mime: 'application/pdf', ext: 'pdf' });
+      }
+      if (head.subarray(1, 4).toString('ascii') === 'PNG') {
+        return Promise.resolve({ mime: 'image/png', ext: 'png' });
+      }
+      return Promise.resolve(undefined);
+    },
+  }),
+}));
 
 jest.mock('class-transformer', () => {
   const original = jest.requireActual('class-transformer');
@@ -301,6 +319,71 @@ describe('AdminConfigService', () => {
         },
         { upsert: true },
       );
+    });
+
+    describe('a logo whose content does not match its declared type', () => {
+      const pdfBytesCalledPng = {
+        originalname: 'logo.png',
+        buffer: Buffer.from('%PDF-1.4 1 0 obj<</Type/Catalog>>endobj', 'ascii'),
+        mimetype: 'image/png',
+        size: 38,
+      } as Express.Multer.File;
+
+      const originalMode = process.env.UPLOAD_TYPE_CHECK_MODE;
+      let warn: jest.SpyInstance;
+
+      beforeEach(() => {
+        jest.spyOn(alertConfigModel, 'updateOne').mockResolvedValue(undefined);
+        warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        warn.mockRestore();
+        if (originalMode === undefined) {
+          delete process.env.UPLOAD_TYPE_CHECK_MODE;
+        } else {
+          process.env.UPLOAD_TYPE_CHECK_MODE = originalMode;
+        }
+      });
+
+      it('is stored and logged in the default mode', async () => {
+        delete process.env.UPLOAD_TYPE_CHECK_MODE;
+
+        await service.updateAlertConfig({ message: 'Test', isVisible: true }, pdfBytesCalledPng);
+
+        expect(alertConfigModel.updateOne).toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(
+          expect.objectContaining({ event: 'file-content-type-detection', verdict: 'mismatch' }),
+        );
+      });
+
+      it('is refused in enforce mode', async () => {
+        process.env.UPLOAD_TYPE_CHECK_MODE = 'enforce';
+
+        await expect(
+          service.updateAlertConfig({ message: 'Test', isVisible: true }, pdfBytesCalledPng),
+        ).rejects.toThrow(ValidationException);
+
+        expect(alertConfigModel.updateOne).not.toHaveBeenCalled();
+      });
+    });
+
+    it('stores a logo whose content matches its declared type', async () => {
+      jest.spyOn(alertConfigModel, 'updateOne').mockResolvedValue(undefined);
+
+      const png = {
+        originalname: 'logo.png',
+        buffer: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+          'base64',
+        ),
+        mimetype: 'image/png',
+        size: 70,
+      } as Express.Multer.File;
+
+      await service.updateAlertConfig({ message: 'Test', isVisible: true }, png);
+
+      expect(alertConfigModel.updateOne).toHaveBeenCalled();
     });
 
     it('should update alert config without logo when no file provided', async () => {

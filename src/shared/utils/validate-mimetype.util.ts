@@ -3,7 +3,7 @@ import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-typ
 import { ValidationErrorInfo } from '../dto/validation/validation-error-info.dto';
 import { BadRequestError } from '../enums/bad-request-error.enum';
 
-const throwInvalidMimetype = (mimetype: string, supportedMimetypes: SupportedMimetype[]) => {
+const throwInvalidMimetype = (mimetype: string, supportedMimetypes: readonly SupportedMimetype[]) => {
   const property = 'file.mimetype';
   const errorInfo = new ValidationErrorInfo({
     constraint: 'validMimetype',
@@ -16,7 +16,7 @@ const throwInvalidMimetype = (mimetype: string, supportedMimetypes: SupportedMim
 
 export const validateMimetype = (
   file: Pick<Express.Multer.File, 'mimetype'>,
-  supportedMimetypes: SupportedMimetype[],
+  supportedMimetypes: readonly SupportedMimetype[],
 ) => {
   const isSupportedMimetype = supportedMimetypes.includes(file.mimetype as SupportedMimetype);
   if (!isSupportedMimetype) {

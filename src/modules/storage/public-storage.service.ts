@@ -1,6 +1,12 @@
 import { Client, ItemBucketMetadata } from 'minio';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import {
+  ContentTypeSource,
+  detectContentType,
+  getContentTypeSource,
+  logContentTypeDetection,
+} from 'src/shared/utils/detect-content-type.util';
 
 @Injectable()
 export class PublicStorageService {
@@ -52,7 +58,11 @@ export class PublicStorageService {
     }
   }
 
-  async uploadFile(blobName: string, file: Express.Multer.File): Promise<void> {
+  /**
+   * @param source - `Copy` skips detection because the file was already inspected when it
+   * entered the private bucket. Defaults to deriving the source from the file itself.
+   */
+  async uploadFile(blobName: string, file: Express.Multer.File, source?: ContentTypeSource): Promise<void> {
     if (!this.isConfigured || !this.minioClient) {
       const error = 'PublicStorageService is not configured. Set S3_PUBLIC_* environment variables.';
       this.logger.error(error);
@@ -60,6 +70,8 @@ export class PublicStorageService {
     }
 
     this.logger.log(`Attempting to upload file: ${blobName} (${file.size} bytes, ${file.mimetype})`);
+
+    await this.inspectContentType(blobName, file, source ?? getContentTypeSource(file));
 
     const metadata: ItemBucketMetadata = {
       'Content-Type': file.mimetype,
@@ -76,6 +88,23 @@ export class PublicStorageService {
       this.logger.error(`Metadata: ${JSON.stringify(metadata)}`);
       throw error;
     }
+  }
+
+  /**
+   * Logs how the declared mime type compares with the file signature. Observational only:
+   * neither a mismatch nor a detector failure blocks the upload.
+   */
+  private async inspectContentType(
+    blobName: string,
+    file: Express.Multer.File,
+    source: ContentTypeSource,
+  ): Promise<void> {
+    if (source === ContentTypeSource.Copy) {
+      return;
+    }
+
+    const detection = await detectContentType(file);
+    logContentTypeDetection(this.logger, detection, { blobName, size: file?.size, source });
   }
 
   getPublicUrl(blobName: string): string {

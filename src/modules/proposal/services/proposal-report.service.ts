@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { removeInPlaceAndReturnRemoved } from 'src/shared/utils/array.utils';
@@ -54,12 +54,13 @@ export class ProposalReportService {
     const uploadTasks = files.map(async (file) => {
       const uploadType = UseCaseUpload.ReportUpload;
       const blobName = getBlobName(proposal._id, uploadType, report._id);
-      await this.storageService.uploadFile(blobName, file, user);
+      await this.storageService.uploadFile(blobName, file, user, uploadType);
       const upload = new UploadDto(blobName, file, uploadType, user);
       return upload;
     });
 
     const taskResults = await Promise.allSettled(uploadTasks);
+    this.throwFirstRefusal(taskResults);
     taskResults.forEach((result) => {
       if (result.status === 'fulfilled') {
         addReportUpload(report, result.value);
@@ -86,6 +87,23 @@ export class ProposalReportService {
 
     const plain = structuredClone(report);
     return plainToInstance(ReportGetDto, plain, { strategy: 'excludeAll' });
+  }
+
+  /**
+   * Report uploads are settled rather than awaited, so a rejected one is normally skipped and the
+   * request still succeeds. A file the upload checks refuse must not be lost that way: it would
+   * leave the report without a word to the caller and still be handed to the public bucket, which
+   * only logs what it detects. Infrastructure failures keep the existing behaviour.
+   */
+  private throwFirstRefusal(results: PromiseSettledResult<UploadDto>[]): void {
+    const refusal = results.find(
+      (result): result is PromiseRejectedResult =>
+        result.status === 'rejected' && result.reason instanceof BadRequestException,
+    );
+
+    if (refusal) {
+      throw refusal.reason;
+    }
   }
 
   async getAllReports(proposalId: string, user: IRequestUser): Promise<ReportGetDto[]> {
@@ -175,12 +193,13 @@ export class ProposalReportService {
     const uploadTasks = files.map(async (file) => {
       const uploadType = UseCaseUpload.ReportUpload;
       const blobName = getBlobName(proposal._id, uploadType, reportId);
-      await this.storageService.uploadFile(blobName, file, user);
+      await this.storageService.uploadFile(blobName, file, user, uploadType);
       const upload = new UploadDto(blobName, file, uploadType, user);
       return upload;
     });
 
     const taskResults = await Promise.allSettled(uploadTasks);
+    this.throwFirstRefusal(taskResults);
     taskResults.forEach((result) => {
       if (result.status === 'fulfilled') {
         addReportUpload(proposal.reports[reportIdx], result.value);

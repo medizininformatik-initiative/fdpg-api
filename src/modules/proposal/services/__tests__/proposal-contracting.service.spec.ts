@@ -10,6 +10,7 @@ import { SetDizApprovalDto } from '../../dto/set-diz-approval.dto';
 import { SetUacApprovalDto } from '../../dto/set-uac-approval.dto';
 import { SignContractDto } from '../../dto/sign-contract.dto';
 import { ProposalStatus } from '../../enums/proposal-status.enum';
+import { UseCaseUpload } from '../../enums/upload-type.enum';
 import { ProposalDocument } from '../../schema/proposal.schema';
 import { addContractSign } from '../../utils/add-contract-sign.util';
 import {
@@ -464,7 +465,12 @@ describe('ProposalContractingService', () => {
           expect.objectContaining({ blobName: 'blobName' }),
           undefined,
         );
-        expect(storageService.uploadFile).toHaveBeenCalledWith('blobName', file, request.user);
+        expect(storageService.uploadFile).toHaveBeenCalledWith(
+          'blobName',
+          file,
+          request.user,
+          UseCaseUpload.ContractCondition,
+        );
       } else {
         expect(addUacApprovalWithCondition).toHaveBeenCalledWith(
           proposalDocument,
@@ -519,7 +525,12 @@ describe('ProposalContractingService', () => {
         request.user,
         !isValidStatus,
       );
-      expect(storageService.uploadFile).toHaveBeenCalledWith('blobName', file, request.user);
+      expect(storageService.uploadFile).toHaveBeenCalledWith(
+        'blobName',
+        file,
+        request.user,
+        UseCaseUpload.ContractDraft,
+      );
       expect(addUpload).toHaveBeenCalledWith(proposalDocument, expect.objectContaining({ blobName: 'blobName' }));
       expect(statusChangeService.handleEffects).toHaveBeenCalledWith(expectedDocument, proposalStatus, request.user, [
         'MRI',

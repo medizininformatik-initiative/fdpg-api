@@ -486,7 +486,7 @@ export class ProposalMiscService {
 
     try {
       const blobName = getBlobName(toBeUpdated.id, UseCaseUpload.FeasibilityQuery);
-      await this.storageService.uploadFile(blobName, file, user);
+      await this.storageService.uploadFile(blobName, file, user, UseCaseUpload.FeasibilityQuery);
       const upload = new UploadDto(blobName, file, UseCaseUpload.FeasibilityQuery, user);
 
       addUpload(toBeUpdated, upload);
