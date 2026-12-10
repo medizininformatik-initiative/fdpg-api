@@ -1,0 +1,205 @@
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { mongo } from 'mongoose';
+import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
+import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
+import { WaveFileStatus } from '../enum/data-dictionary.enum';
+import { DataDictionaryService } from '../service/data-dictionary.service';
+import { UploadPathType } from '../upload-check/upload-check.seam';
+import { toBuffer, wavePackageOf } from './wave-package.fixture';
+
+const FILE_ID = '65b000000000000000000001';
+const USER = { userId: 'dsadmin-rki' };
+
+const storedFile = (overrides: Record<string, unknown> = {}) => ({
+  _id: FILE_ID,
+  dataSourceKey: 'RKI_PANEL',
+  readable: true,
+  wave: '2024',
+  version: '1.0.0',
+  problems: [],
+  summary: { variables: 2, level1: 1, level2: 1, questionnaires: [], errorCount: 0, warningCount: 0 },
+  fileName: 'panel.json',
+  fileSize: 100,
+  uploadedBy: 'dsadmin-rki',
+  uploadedAt: new Date('2026-12-10T10:00:00Z'),
+  ...overrides,
+});
+
+describe('DataDictionaryService', () => {
+  const lean = (result: unknown) => ({ lean: jest.fn().mockResolvedValue(result) });
+  const waveFileModel = {
+    find: jest.fn(),
+    findById: jest.fn(),
+    create: jest.fn(),
+    deleteOne: jest.fn(),
+    deleteMany: jest.fn(),
+    findOneAndUpdate: jest.fn(),
+  };
+  const configReleaseModel = { find: jest.fn(), create: jest.fn(), deleteOne: jest.fn() };
+  const dataSourceConfigService = { findByKey: jest.fn() };
+  const uploadCheck = { check: jest.fn() };
+  const service = new DataDictionaryService(
+    waveFileModel as never,
+    configReleaseModel as never,
+    dataSourceConfigService as never,
+    uploadCheck,
+  );
+
+  const given = (files: unknown[], requests: unknown[] = []) => {
+    waveFileModel.find.mockReturnValue(lean(files));
+    configReleaseModel.find.mockReturnValue(lean(requests));
+  };
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    dataSourceConfigService.findByKey.mockResolvedValue({ key: 'RKI_PANEL', variableMethod: VariableMethod.B });
+    uploadCheck.check.mockResolvedValue(undefined);
+    waveFileModel.create.mockImplementation(async (doc) => ({ toObject: () => ({ _id: 'new', ...doc }) }));
+    given([]);
+  });
+
+  describe('every route', () => {
+    it('normalises the key and refuses a data source without a record (404) or with another method (409)', async () => {
+      dataSourceConfigService.findByKey.mockResolvedValueOnce(null);
+      await expect(service.findAll(' rki_panel ')).rejects.toThrow(NotFoundException);
+      expect(dataSourceConfigService.findByKey).toHaveBeenCalledWith('RKI_PANEL');
+
+      dataSourceConfigService.findByKey.mockResolvedValueOnce({ key: 'GEMTEX', variableMethod: VariableMethod.A });
+      await expect(service.upload('GEMTEX', undefined, USER)).rejects.toThrow(ConflictException);
+      expect(waveFileModel.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findAll', () => {
+    it('lists the newest wave first, then the newest upload, without variables', async () => {
+      given([
+        storedFile({ _id: 'a', wave: '2023' }),
+        storedFile({ _id: 'b', wave: '2024', uploadedAt: new Date('2026-12-01') }),
+        storedFile({ _id: 'c', wave: '2024', uploadedAt: new Date('2026-12-09') }),
+      ]);
+
+      const files = await service.findAll('RKI_PANEL');
+
+      expect(files.map((file) => file._id)).toEqual(['c', 'b', 'a']);
+      expect(waveFileModel.find).toHaveBeenCalledWith({ dataSourceKey: 'RKI_PANEL' }, { variables: 0 });
+      expect(configReleaseModel.find).toHaveBeenCalledWith({
+        dataSourceKey: 'RKI_PANEL',
+        kind: ConfigReleaseKind.WaveFile,
+      });
+      expect(files[0]).not.toHaveProperty('variables');
+      expect(files[0]).not.toHaveProperty('problems');
+    });
+  });
+
+  describe('upload', () => {
+    it('refuses a request without a file', async () => {
+      await expect(service.upload('RKI_PANEL', undefined, USER)).rejects.toThrow(BadRequestException);
+    });
+
+    it('calls the upload check as a new path before anything is stored, and stops when it refuses', async () => {
+      uploadCheck.check.mockRejectedValue(new BadRequestException('not JSON'));
+      const buffer = toBuffer(wavePackageOf('2024'));
+
+      await expect(service.upload('RKI_PANEL', { originalname: 'x.json', buffer, size: 1 }, USER)).rejects.toThrow(
+        'not JSON',
+      );
+      expect(uploadCheck.check).toHaveBeenCalledWith(expect.objectContaining({ buffer }), UploadPathType.New);
+      expect(waveFileModel.create).not.toHaveBeenCalled();
+    });
+
+    it('deletes a replaced draft only while it is unchanged since it was read', async () => {
+      const updatedAt = new Date('2026-12-10T09:00:00Z');
+      given([storedFile({ _id: 'old', updatedAt })]);
+      const buffer = toBuffer(wavePackageOf('2024', undefined, { version: '1.1.0' }));
+
+      await service.upload('RKI_PANEL', { originalname: 'x.json', buffer, size: buffer.length }, USER);
+
+      expect(waveFileModel.deleteMany).toHaveBeenCalledWith({
+        dataSourceKey: 'RKI_PANEL',
+        $or: [{ _id: 'old', updatedAt }],
+      });
+    });
+
+    it('an unreadable upload replaces nothing', async () => {
+      given([storedFile({ _id: 'old' })]);
+      const buffer = Buffer.from('{ "resources": [');
+
+      const report = await service.upload('RKI_PANEL', { originalname: 'x.json', buffer, size: buffer.length }, USER);
+
+      expect(report.readable).toBe(false);
+      expect(waveFileModel.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps a replaced draft whose release was requested in the meantime', async () => {
+      given([storedFile({ _id: 'old' })]);
+      configReleaseModel.find
+        .mockReturnValueOnce(lean([]))
+        .mockReturnValueOnce(lean([{ targetId: 'old', status: ConfigReleaseStatus.Pending }]));
+      const buffer = toBuffer(wavePackageOf('2024', undefined, { version: '1.1.0' }));
+
+      const report = await service.upload('RKI_PANEL', { originalname: 'x.json', buffer, size: buffer.length }, USER);
+
+      expect(report.status).toBe(WaveFileStatus.Draft);
+      expect(waveFileModel.deleteMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('requestRelease', () => {
+    it('needs a change note', async () => {
+      await expect(service.requestRelease('RKI_PANEL', FILE_ID, { de: ' ' }, USER)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('answers 404 for an unknown file', async () => {
+      await expect(service.requestRelease('RKI_PANEL', FILE_ID, { en: 'note' }, USER)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('answers 409 when the database refuses a second pending request of the wave', async () => {
+      given([storedFile()]);
+      configReleaseModel.create.mockRejectedValue(new mongo.MongoServerError({ code: 11000, message: 'E11000' }));
+
+      await expect(service.requestRelease('RKI_PANEL', FILE_ID, { en: 'note' }, USER)).rejects.toThrow(
+        'already waiting for release',
+      );
+    });
+
+    it('takes the request back when the file was replaced in the meantime', async () => {
+      given([storedFile()]);
+      configReleaseModel.create.mockResolvedValue({ toObject: () => ({ _id: 'request' }) });
+      waveFileModel.findOneAndUpdate.mockResolvedValue(null);
+
+      await expect(service.requestRelease('RKI_PANEL', FILE_ID, { en: ' note ' }, USER)).rejects.toThrow(
+        'replaced in the meantime',
+      );
+      expect(configReleaseModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ changeNote: { de: undefined, en: 'note' }, wave: '2024', targetId: FILE_ID }),
+      );
+      expect(configReleaseModel.deleteOne).toHaveBeenCalledWith({ _id: 'request' });
+    });
+
+    it('passes on any other database error', async () => {
+      given([storedFile({ wave: null })]);
+      configReleaseModel.create.mockRejectedValue(new Error('down'));
+
+      await expect(service.requestRelease('RKI_PANEL', FILE_ID, { en: 'note' }, USER)).rejects.toThrow('down');
+      expect(configReleaseModel.create).toHaveBeenCalledWith(expect.objectContaining({ wave: undefined }));
+    });
+  });
+
+  describe('discard', () => {
+    it('removes a draft of this data source only', async () => {
+      given([storedFile()]);
+      await service.discard('RKI_PANEL', FILE_ID);
+      expect(waveFileModel.deleteOne).toHaveBeenCalledWith({ _id: FILE_ID, dataSourceKey: 'RKI_PANEL' });
+    });
+
+    it('refuses a pending file', async () => {
+      given([storedFile()], [{ targetId: FILE_ID, status: ConfigReleaseStatus.Pending, requestedAt: new Date() }]);
+      await expect(service.discard('RKI_PANEL', FILE_ID)).rejects.toThrow(ConflictException);
+      expect(waveFileModel.deleteOne).not.toHaveBeenCalled();
+    });
+  });
+});

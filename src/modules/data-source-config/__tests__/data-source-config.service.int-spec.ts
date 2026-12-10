@@ -2,6 +2,7 @@ import { getModelToken, MongooseModule } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { ConfigRelease, ConfigReleaseSchema } from 'src/modules/config-release/schema/config-release.schema';
+import { WaveFile, WaveFileSchema } from 'src/modules/data-dictionary/schema/wave-file.schema';
 import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
 import { DataSourceService } from 'src/modules/data-source/service/data-source.service';
 import { FormDefinitionState } from 'src/modules/form-definition/enum/form-definition.enum';
@@ -24,6 +25,7 @@ describeWithMongo(
       { name: DataSourceConfig.name, schema: DataSourceConfigSchema },
       { name: FormDefinition.name, schema: FormDefinitionSchema },
       { name: ConfigRelease.name, schema: ConfigReleaseSchema },
+      { name: WaveFile.name, schema: WaveFileSchema },
     ]),
     DataSourceConfigService,
     {

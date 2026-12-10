@@ -34,6 +34,7 @@ describe('DataSourceConfigService', () => {
   };
   const formDefinitionModel = { updateMany: jest.fn(), aggregate: jest.fn() };
   const configReleaseModel = { updateMany: jest.fn(), find: jest.fn() };
+  const waveFileModel = { updateMany: jest.fn() };
   const dataHolderService = { exists: jest.fn(), findNames: jest.fn() };
   const dataSourceService = {
     getByExternalIdentifier: jest.fn(),
@@ -45,6 +46,7 @@ describe('DataSourceConfigService', () => {
     model as never,
     formDefinitionModel as never,
     configReleaseModel as never,
+    waveFileModel as never,
     dataHolderService as never,
     dataSourceService as never,
     keycloakService as never,
@@ -67,6 +69,7 @@ describe('DataSourceConfigService', () => {
     model.updateOne.mockResolvedValue({ modifiedCount: 1 });
     formDefinitionModel.updateMany.mockResolvedValue({ modifiedCount: 0 });
     configReleaseModel.updateMany.mockResolvedValue({ modifiedCount: 0 });
+    waveFileModel.updateMany.mockResolvedValue({ modifiedCount: 0 });
   });
 
   describe('create', () => {
@@ -220,7 +223,7 @@ describe('DataSourceConfigService', () => {
       model.exists.mockResolvedValue(null);
     });
 
-    it('rewrites the form definitions and releases first, then the record', async () => {
+    it('rewrites the form definitions, releases and wave files first, then the record', async () => {
       await service.changeKey('gemtex', ' gemtex_2 ');
 
       expect(formDefinitionModel.updateMany).toHaveBeenCalledWith(
@@ -231,6 +234,10 @@ describe('DataSourceConfigService', () => {
         { dataSourceKey: 'GEMTEX' },
         { $set: { dataSourceKey: 'GEMTEX_2' } },
       );
+      expect(waveFileModel.updateMany).toHaveBeenCalledWith(
+        { dataSourceKey: 'GEMTEX' },
+        { $set: { dataSourceKey: 'GEMTEX_2' } },
+      );
       expect(model.updateOne).toHaveBeenCalledWith(
         { key: 'GEMTEX', status: DataSourceConfigStatus.InSetup },
         { $set: { key: 'GEMTEX_2' } },
@@ -238,6 +245,7 @@ describe('DataSourceConfigService', () => {
       const recordWrite = model.updateOne.mock.invocationCallOrder[0];
       expect(formDefinitionModel.updateMany.mock.invocationCallOrder[0]).toBeLessThan(recordWrite);
       expect(configReleaseModel.updateMany.mock.invocationCallOrder[0]).toBeLessThan(recordWrite);
+      expect(waveFileModel.updateMany.mock.invocationCallOrder[0]).toBeLessThan(recordWrite);
     });
 
     it('changes nothing when the new key is the old one', async () => {
@@ -286,6 +294,10 @@ describe('DataSourceConfigService', () => {
         { $set: { dataSourceKey: 'GEMTEX' } },
       );
       expect(configReleaseModel.updateMany).toHaveBeenLastCalledWith(
+        { dataSourceKey: 'OTHER' },
+        { $set: { dataSourceKey: 'GEMTEX' } },
+      );
+      expect(waveFileModel.updateMany).toHaveBeenLastCalledWith(
         { dataSourceKey: 'OTHER' },
         { $set: { dataSourceKey: 'GEMTEX' } },
       );

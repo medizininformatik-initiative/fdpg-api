@@ -28,6 +28,7 @@ import { DataSourceConfigModule } from '../data-source-config/data-source-config
 import { DataHolderModule } from '../data-holder/data-holder.module';
 import { FormDefinitionModule } from '../form-definition/form-definition.module';
 import { ConfigReleaseModule } from '../config-release/config-release.module';
+import { DataDictionaryModule } from '../data-dictionary/data-dictionary.module';
 
 @Module({
   imports: [
@@ -112,6 +113,7 @@ import { ConfigReleaseModule } from '../config-release/config-release.module';
     DataHolderModule,
     FormDefinitionModule,
     ConfigReleaseModule,
+    DataDictionaryModule,
   ],
   controllers: [AppController],
   providers: [AppService, MigrationService, { provide: APP_INTERCEPTOR, useClass: GlobalHeadersInterceptor }],

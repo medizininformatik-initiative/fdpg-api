@@ -5,6 +5,7 @@ import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { ConfigRelease, ConfigReleaseDocument } from 'src/modules/config-release/schema/config-release.schema';
 import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
+import { WaveFile, WaveFileDocument } from 'src/modules/data-dictionary/schema/wave-file.schema';
 import { DataSourceStatus } from 'src/modules/data-source/enum/data-source-status.enum';
 import { DataSourceService } from 'src/modules/data-source/service/data-source.service';
 import { FormDefinitionState } from 'src/modules/form-definition/enum/form-definition.enum';
@@ -54,6 +55,7 @@ export class DataSourceConfigService {
     @InjectModel(DataSourceConfig.name) private readonly configModel: Model<DataSourceConfigDocument>,
     @InjectModel(FormDefinition.name) private readonly formDefinitionModel: Model<FormDefinitionDocument>,
     @InjectModel(ConfigRelease.name) private readonly configReleaseModel: Model<ConfigReleaseDocument>,
+    @InjectModel(WaveFile.name) private readonly waveFileModel: Model<WaveFileDocument>,
     private readonly dataHolderService: DataHolderService,
     private readonly dataSourceService: DataSourceService,
     private readonly keycloakService: KeycloakService,
@@ -61,6 +63,7 @@ export class DataSourceConfigService {
     this.keyHolders = [
       { collection: 'form-definitions', model: this.formDefinitionModel as unknown as KeyHolderModel },
       { collection: 'config-releases', model: this.configReleaseModel as unknown as KeyHolderModel },
+      { collection: 'wave-files', model: this.waveFileModel as unknown as KeyHolderModel },
     ];
   }
 
