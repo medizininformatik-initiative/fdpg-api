@@ -1,5 +1,6 @@
-import { Body, Get, Param, Post, Request, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Get, Param, Patch, Post, Request, UsePipes, ValidationPipe } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
@@ -14,7 +15,14 @@ import { Auth } from 'src/shared/decorators/auth.decorator';
 import { DataSourceAccess } from 'src/shared/decorators/data-source-access.decorator';
 import { Role } from 'src/shared/enums/role.enum';
 import { FdpgRequest } from 'src/shared/types/request-user.interface';
-import { DataSourceConfigCreateDto, DataSourceConfigGetDto } from './dto/data-source-config.dto';
+import {
+  DataSourceConfigActiveDto,
+  DataSourceConfigCreateDto,
+  DataSourceConfigGetDto,
+  DataSourceConfigKeyChangeDto,
+  DataSourceConfigUpdateDto,
+  DataSourceKeyAccountDto,
+} from './dto/data-source-config.dto';
 import { DataSourceConfigService } from './service/data-source-config.service';
 
 /**
@@ -72,5 +80,73 @@ export class DataSourceConfigController {
   @ApiConflictResponse({ description: 'The key or the Hub record already has a data source' })
   async create(@Body() dto: DataSourceConfigCreateDto): Promise<DataSourceConfigGetDto> {
     return this.dataSourceConfigService.create(dto);
+  }
+
+  @Patch(':key')
+  @DataSourceAccess(Role.Admin)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({
+    summary: 'Edits the short name, the names and the description',
+    description: 'Admin only. Fields left out stay as they are. A sync never changes them.',
+  })
+  @ApiOkResponse({ type: DataSourceConfigGetDto })
+  @ApiNotFoundResponse({ description: 'No record with this key' })
+  async update(@Param('key') rawKey: string, @Body() dto: DataSourceConfigUpdateDto): Promise<DataSourceConfigGetDto> {
+    return this.dataSourceConfigService.update(rawKey, dto);
+  }
+
+  @Patch(':key/key')
+  @DataSourceAccess(Role.Admin)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({
+    summary: 'Changes the key of a data source in setup',
+    description:
+      'Admin only, while the status is IN_SETUP (never switched on). Rewrites the form drafts, versions and ' +
+      'releases with the new key. Keycloak accounts keep the old key: read them first with GET /{key}/accounts.',
+  })
+  @ApiOkResponse({ type: DataSourceConfigGetDto })
+  @ApiBadRequestResponse({ description: 'The new key has the wrong format or is MII' })
+  @ApiNotFoundResponse({ description: 'No record with this key' })
+  @ApiConflictResponse({ description: 'The new key is taken, or the data source was switched on before' })
+  async changeKey(
+    @Param('key') rawKey: string,
+    @Body() dto: DataSourceConfigKeyChangeDto,
+  ): Promise<DataSourceConfigGetDto> {
+    return this.dataSourceConfigService.changeKey(rawKey, dto.key);
+  }
+
+  @Get(':key/accounts')
+  @DataSourceAccess(Role.Admin)
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({
+    summary: 'Lists the Keycloak accounts that hold the key',
+    description:
+      'Admin only. Accounts with role DataSourceAdmin or DataSourceMember and the key in assignedDataSources, ' +
+      'read from Keycloak. Shown as a warning before a key change; FDPG does not change them.',
+  })
+  @ApiOkResponse({ type: DataSourceKeyAccountDto, isArray: true })
+  async getAccounts(@Param('key') rawKey: string): Promise<DataSourceKeyAccountDto[]> {
+    return this.dataSourceConfigService.findAccountsWithKey(rawKey);
+  }
+
+  @Patch(':key/active')
+  @DataSourceAccess(Role.Admin)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({
+    summary: 'Switches a data source on or off for researchers',
+    description:
+      'Admin only. On sets ACTIVE; off sets PAUSED, or keeps IN_SETUP for a data source never switched on. ' +
+      'From the first switch-on the key never changes.',
+  })
+  @ApiOkResponse({ type: DataSourceConfigGetDto })
+  @ApiNotFoundResponse({ description: 'No record with this key' })
+  async setActive(
+    @Param('key') rawKey: string,
+    @Body() dto: DataSourceConfigActiveDto,
+  ): Promise<DataSourceConfigGetDto> {
+    return this.dataSourceConfigService.setActive(rawKey, dto.active);
   }
 }

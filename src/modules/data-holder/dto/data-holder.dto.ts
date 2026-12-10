@@ -31,6 +31,18 @@ export class DataHolderCreateDto {
   hubExternalIdentifier?: string;
 }
 
+/** What uses a data holder (column "Used by", F1). A data holder in use cannot be removed. */
+export class DataHolderUsageDto {
+  @ApiProperty({ type: [String], description: 'Keys of the data sources that name it' })
+  dataSourceKeys: string[];
+
+  @ApiProperty({
+    type: [String],
+    description: 'External identifiers of approved Hub records that chose it and have no data source yet',
+  })
+  hubRecords: string[];
+}
+
 export class DataHolderGetDto {
   @ApiProperty()
   _id: string;
@@ -49,4 +61,7 @@ export class DataHolderGetDto {
 
   @ApiPropertyOptional()
   createdAt?: Date;
+
+  @ApiProperty({ type: DataHolderUsageDto })
+  usedBy: DataHolderUsageDto;
 }

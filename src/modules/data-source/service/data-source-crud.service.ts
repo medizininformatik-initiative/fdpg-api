@@ -1,8 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { escapeRegExp } from 'lodash';
 import { Model } from 'mongoose';
 import { DataSource, DataSourceDocument } from '../schema/data-source.schema';
-import { DataSourceStatus, DataSourceSortField, SortOrder } from '../enum/data-source-status.enum';
+import { DataSourceOrigin, DataSourceStatus, DataSourceSortField, SortOrder } from '../enum/data-source-status.enum';
 import { Language } from 'src/shared/enums/language.enum';
 
 @Injectable()
@@ -60,7 +61,8 @@ export class DataSourceCrudService {
 
   /**
    * Upserts a data source (update if exists, create if not).
-   * When updating an existing data source, preserves the status and active flag.
+   * When updating an existing data source, preserves the status, the active flag and the chosen data holders,
+   * and clears `withdrawnAt`, because the record came back from the Hub.
    */
   async upsertByExternalIdentifier(
     externalIdentifier: string,
@@ -73,8 +75,12 @@ export class DataSourceCrudService {
       const updateData = { ...dataSource };
       delete updateData.status;
       delete updateData.active;
+      delete updateData.dataHolderIds;
+      delete updateData.withdrawnAt;
 
-      await this.updateByExternalIdentifier(externalIdentifier, updateData);
+      await this.dataSourceModel
+        .updateOne({ externalIdentifier }, { $set: updateData, $unset: { withdrawnAt: 1 } })
+        .exec();
 
       return {
         created: false,
@@ -85,19 +91,51 @@ export class DataSourceCrudService {
     }
   }
 
-  /**
-   * Updates the status of a data source.
-   */
-  async updateStatus(externalIdentifier: string, status: DataSourceStatus): Promise<boolean> {
-    const update: Partial<DataSource> = { status };
-
-    // Set approval date and active flag when status is changed to APPROVED
-    if (status === DataSourceStatus.APPROVED) {
-      update.approvalDate = new Date();
-      update.active = true;
+  /** The withdrawn records among the given external identifiers, with only the identifier and the date. */
+  async findWithdrawn(
+    externalIdentifiers: string[],
+  ): Promise<Pick<DataSource, 'externalIdentifier' | 'withdrawnAt'>[]> {
+    if (!externalIdentifiers.length) {
+      return [];
     }
+    return this.dataSourceModel
+      .find(
+        { externalIdentifier: { $in: externalIdentifiers }, withdrawnAt: { $exists: true } },
+        { externalIdentifier: 1, withdrawnAt: 1 },
+      )
+      .lean()
+      .exec();
+  }
 
-    return await this.updateByExternalIdentifier(externalIdentifier, update);
+  /**
+   * Marks every record of the origin that is not in `returnedIdentifiers` as withdrawn, unless it already is.
+   * Called only after a complete synchronisation (F1).
+   * @returns the number of records newly marked
+   */
+  async markWithdrawnExcept(origin: DataSourceOrigin, returnedIdentifiers: string[], at: Date): Promise<number> {
+    const result = await this.dataSourceModel
+      .updateMany(
+        { origin, externalIdentifier: { $nin: returnedIdentifiers }, withdrawnAt: { $exists: false } },
+        { $set: { withdrawnAt: at } },
+      )
+      .exec();
+    return result.modifiedCount;
+  }
+
+  /**
+   * Approves a pending record that is not withdrawn, with the data holders Admin chose, and stores the approval
+   * date. It switches nothing on for researchers (F1: the "Active" switch sits on the configured data source).
+   * The filter makes two approvals at the same time safe: only one of them changes the record.
+   * @returns true when the record was pending and is now approved
+   */
+  async approve(externalIdentifier: string, dataHolderIds: string[]): Promise<boolean> {
+    const result = await this.dataSourceModel
+      .updateOne(
+        { externalIdentifier, status: DataSourceStatus.PENDING, withdrawnAt: { $exists: false } },
+        { $set: { status: DataSourceStatus.APPROVED, approvalDate: new Date(), dataHolderIds } },
+      )
+      .exec();
+    return result.modifiedCount > 0;
   }
 
   /**
@@ -147,7 +185,8 @@ export class DataSourceCrudService {
 
     // Add text search filter if query provided
     if (query && query.trim()) {
-      const searchRegex = new RegExp(query.trim(), 'i'); // Case-insensitive
+      // The user's text is matched literally, so "(" or "*" find themselves instead of breaking the query.
+      const searchRegex = new RegExp(escapeRegExp(query.trim()), 'i');
       filter.$or = [{ externalIdentifier: searchRegex }, { 'titles.value': searchRegex }];
     }
 

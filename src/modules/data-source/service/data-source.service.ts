@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { DataSourceCrudService } from './data-source-crud.service';
 import { DataSourceStatus } from '../enum/data-source-status.enum';
@@ -9,10 +9,14 @@ import {
   DataSourceSearchParamsDto,
 } from '../dto/data-source.dto';
 import { DataSourceDocument } from '../schema/data-source.schema';
+import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
 
 @Injectable()
 export class DataSourceService {
-  constructor(private readonly dataSourceCrudService: DataSourceCrudService) {}
+  constructor(
+    private readonly dataSourceCrudService: DataSourceCrudService,
+    private readonly dataHolderService: DataHolderService,
+  ) {}
 
   private mapToDto(document: DataSourceDocument): DataSourceDto {
     return plainToInstance(DataSourceDto, document.toObject(), {
@@ -85,13 +89,48 @@ export class DataSourceService {
     return document ? this.mapToDto(document) : null;
   }
 
+  /** When each of the given Hub records left the Hub, for those that did (F1: the registry shows the date). */
+  async findWithdrawnDates(externalIdentifiers: string[]): Promise<Map<string, Date>> {
+    const withdrawn = await this.dataSourceCrudService.findWithdrawn(externalIdentifiers);
+    return new Map(withdrawn.map((record) => [record.externalIdentifier, record.withdrawnAt]));
+  }
+
   async getById(id: string): Promise<DataSourceDto | null> {
     const document = await this.dataSourceCrudService.findById(id);
     return document ? this.mapToDto(document) : null;
   }
 
-  async updateStatus(externalIdentifier: string, status: DataSourceStatus): Promise<boolean> {
-    return await this.dataSourceCrudService.updateStatus(externalIdentifier, status);
+  /**
+   * Approves a pending Hub record with at least one data holder from the list (F1). Approving means only that
+   * the record may become a data source; nothing becomes visible to researchers.
+   */
+  async approve(externalIdentifier: string, dataHolderIds: string[] | undefined): Promise<void> {
+    const ids = [...new Set((dataHolderIds ?? []).map((id) => String(id).trim()).filter((id) => !!id))];
+    if (!ids.length) {
+      throw new BadRequestException('Choose at least one data holder');
+    }
+
+    const record = await this.dataSourceCrudService.findByExternalIdentifier(externalIdentifier);
+    if (!record) {
+      throw new NotFoundException(`Data source with external ID ${externalIdentifier} not found`);
+    }
+    if (record.withdrawnAt) {
+      throw new ConflictException('The record was withdrawn from the Health Study Hub');
+    }
+    if (record.status !== DataSourceStatus.PENDING) {
+      throw new ConflictException('The record is not waiting for approval');
+    }
+
+    for (const id of ids) {
+      if (!(await this.dataHolderService.exists(id))) {
+        throw new BadRequestException(`The data holder ${id} is not in the list`);
+      }
+    }
+
+    // Another approval or a sync may have changed the record since it was read.
+    if (!(await this.dataSourceCrudService.approve(externalIdentifier, ids))) {
+      throw new ConflictException('The record is not waiting for approval');
+    }
   }
 
   /**

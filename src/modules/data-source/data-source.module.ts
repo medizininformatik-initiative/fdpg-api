@@ -9,9 +9,14 @@ import { DataSourceSyncCoordinatorService } from './service/data-source-sync-coo
 import { DataSource, DataSourceSchema } from './schema/data-source.schema';
 import { DataSourceService } from './service/data-source.service';
 import { DataSourceController } from './controller/data-source.controller';
+import { DataHolderModule } from '../data-holder/data-holder.module';
 
 @Module({
-  imports: [CacheModule.register(), MongooseModule.forFeature([{ name: DataSource.name, schema: DataSourceSchema }])],
+  imports: [
+    CacheModule.register(),
+    MongooseModule.forFeature([{ name: DataSource.name, schema: DataSourceSchema }]),
+    DataHolderModule,
+  ],
   providers: [
     Nfdi4HealthClient,
     Nfdi4HealthService,

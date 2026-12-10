@@ -14,8 +14,11 @@ export type DataSourceConfigDocument = DataSourceConfig & Document;
 export class DataSourceConfig {
   _id?: string;
 
-  /** Registry key, as in Keycloak's `assignedDataSources`. Never changes. */
-  @Prop({ type: String, required: true, unique: true, immutable: true })
+  /**
+   * Registry key, as in Keycloak's `assignedDataSources`. Admin can change it while the status is "In setup"
+   * (`DataSourceConfigService.changeKey`); from the first switch-on it never changes.
+   */
+  @Prop({ type: String, required: true, unique: true })
   key: string;
 
   @Prop({ type: String, required: true, maxlength: 20 })

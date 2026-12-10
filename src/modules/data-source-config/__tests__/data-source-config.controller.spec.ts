@@ -10,6 +10,10 @@ describe('DataSourceConfigController', () => {
     findByKey: jest.fn(),
     getByKey: jest.fn(),
     create: jest.fn(),
+    update: jest.fn(),
+    changeKey: jest.fn(),
+    findAccountsWithKey: jest.fn(),
+    setActive: jest.fn(),
   };
   const controller = new DataSourceConfigController(service as unknown as DataSourceConfigService);
 
@@ -61,6 +65,20 @@ describe('DataSourceConfigController', () => {
       await controller.getOne('GEMTEX', requestAs(Role.Admin));
       expect(service.getByKey).toHaveBeenCalledWith('GEMTEX');
       expect(service.findByKey).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Admin routes of F1', () => {
+    it('passes the edit, the key change, the accounts and the switch to the service', async () => {
+      await controller.update('gemtex', { shortName: 'GeMTeX' });
+      await controller.changeKey('gemtex', { key: 'GEMTEX_2' });
+      await controller.getAccounts('gemtex');
+      await controller.setActive('gemtex', { active: true });
+
+      expect(service.update).toHaveBeenCalledWith('gemtex', { shortName: 'GeMTeX' });
+      expect(service.changeKey).toHaveBeenCalledWith('gemtex', 'GEMTEX_2');
+      expect(service.findAccountsWithKey).toHaveBeenCalledWith('gemtex');
+      expect(service.setActive).toHaveBeenCalledWith('gemtex', true);
     });
   });
 });

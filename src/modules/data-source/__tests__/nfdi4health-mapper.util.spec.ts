@@ -128,6 +128,8 @@ describe('Nfdi4HealthMapper', () => {
         collection: 'Test Collection',
         classification: 'Study',
         status: DataSourceStatus.PENDING,
+        keywords: [],
+        contributorOrganisations: [],
       });
     });
 
@@ -238,6 +240,49 @@ describe('Nfdi4HealthMapper', () => {
 
       expect(result.titles).toEqual([]);
       expect(result.descriptions).toEqual([]);
+    });
+  });
+
+  describe('mapKeywords (F1)', () => {
+    it('keeps the labels, trimmed, without empty or repeated ones', () => {
+      expect(
+        Nfdi4HealthMapper.mapKeywords([{ label: ' Diabetes ' }, { label: '' }, { label: 'Diabetes' }, {}]),
+      ).toEqual(['Diabetes']);
+    });
+
+    it('returns an empty list without keywords', () => {
+      expect(Nfdi4HealthMapper.mapKeywords(undefined)).toEqual([]);
+    });
+  });
+
+  describe('mapContributorOrganisations (F1)', () => {
+    it('keeps organisations and affiliations with their role, and no personal data', () => {
+      const result = Nfdi4HealthMapper.mapContributorOrganisations([
+        {
+          nameType: 'Organisational',
+          organisational: { name: 'German Institute of Human Nutrition', type: 'Sponsor (primary)' },
+        },
+        {
+          nameType: 'Personal',
+          personal: { givenName: 'Erika', familyName: 'Muster', type: 'Principal investigator' },
+          email: 'erika@example.org',
+          phone: '+49 30 000000',
+          affiliations: [{ name: 'Charité' }, { name: 'German Institute of Human Nutrition' }],
+        },
+      ] as any);
+
+      expect(result).toEqual([
+        { name: 'German Institute of Human Nutrition', role: 'Sponsor (primary)' },
+        { name: 'Charité', role: 'Principal investigator' },
+      ]);
+      expect(JSON.stringify(result)).not.toMatch(/Erika|Muster|example\.org|\+49/);
+    });
+
+    it('skips entries without a name and returns an empty list without contributors', () => {
+      expect(
+        Nfdi4HealthMapper.mapContributorOrganisations([{ nameType: 'Personal', affiliations: [{ name: ' ' }] }] as any),
+      ).toEqual([]);
+      expect(Nfdi4HealthMapper.mapContributorOrganisations(undefined)).toEqual([]);
     });
   });
 });

@@ -31,7 +31,7 @@ describe('DataSourceController', () => {
             searchWithPagination: jest.fn(),
             getById: jest.fn(),
             getByExternalIdentifier: jest.fn(),
-            updateStatus: jest.fn(),
+            approve: jest.fn(),
             setActive: jest.fn(),
           },
         },
@@ -239,21 +239,21 @@ describe('DataSourceController', () => {
     });
   });
 
-  describe('updateStatus', () => {
-    it('should update data source status successfully', async () => {
-      service.updateStatus.mockResolvedValue(true);
+  describe('updateStatus (approve, F1)', () => {
+    it('approves the record with the chosen data holders', async () => {
+      service.approve.mockResolvedValue(undefined);
 
-      await controller.updateStatus('TEST-001', DataSourceStatus.APPROVED);
+      await controller.updateStatus('TEST-001', { status: DataSourceStatus.APPROVED, dataHolderIds: ['h1'] });
 
-      expect(service.updateStatus).toHaveBeenCalledWith('TEST-001', DataSourceStatus.APPROVED);
+      expect(service.approve).toHaveBeenCalledWith('TEST-001', ['h1']);
     });
 
-    it('should throw NotFoundException when data source not found', async () => {
-      service.updateStatus.mockResolvedValue(false);
+    it('passes on the service refusal', async () => {
+      service.approve.mockRejectedValue(new NotFoundException());
 
-      await expect(controller.updateStatus('NON-EXISTENT', DataSourceStatus.APPROVED)).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        controller.updateStatus('NON-EXISTENT', { status: DataSourceStatus.APPROVED, dataHolderIds: ['h1'] }),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 

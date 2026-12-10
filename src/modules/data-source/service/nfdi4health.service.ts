@@ -3,6 +3,12 @@ import { Nfdi4HealthClient } from '../client/nfdi4health.client';
 import { AxiosInstance } from 'axios';
 import { Nfdi4HealthContentItemDto, Nfdi4HealthResponseDto } from '../dto/nfdi4health.dto';
 
+/** The records fetched from the Hub and the number the Hub reported, so a caller can tell a complete fetch. */
+export interface Nfdi4HealthFetchResult {
+  items: Nfdi4HealthContentItemDto[];
+  total: number;
+}
+
 @Injectable()
 export class Nfdi4HealthService {
   constructor(private readonly nfdi4HealthClient: Nfdi4HealthClient) {
@@ -28,9 +34,9 @@ export class Nfdi4HealthService {
    *
    * @param perPage - Number of results per page (default: 100, max recommended: 1000)
    * @param maxResults - Optional maximum number of total results to fetch (useful for testing)
-   * @returns Promise containing all study records
+   * @returns the study records and the total the Hub reported
    */
-  async getAll(perPage: number = 50, maxResults?: number): Promise<Nfdi4HealthContentItemDto[]> {
+  async getAll(perPage: number = 50, maxResults?: number): Promise<Nfdi4HealthFetchResult> {
     const results: Nfdi4HealthContentItemDto[] = [];
     let currentPage = 0;
     let totalElements = 0;
@@ -100,7 +106,7 @@ export class Nfdi4HealthService {
 
       this.logger.log(`Successfully fetched ${results.length} studies from NFDI4Health (${currentPage} pages`);
 
-      return results;
+      return { items: results, total: totalElements };
     } catch (error) {
       this.logger.error(
         `Failed to fetch NFDI4Health data (page ${currentPage + 1}, ${results.length} items collected)`,

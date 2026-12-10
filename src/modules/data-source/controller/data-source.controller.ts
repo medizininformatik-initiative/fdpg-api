@@ -1,17 +1,40 @@
 import { APPLICATION_ROLES } from 'src/shared/constants/role.constants';
-import { BadRequestException, Body, Get, HttpCode, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
-import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery } from '@nestjs/swagger';
+import {
+  BadRequestException,
+  Body,
+  Get,
+  HttpCode,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiConflictResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { ApiController } from 'src/shared/decorators/api-controller.decorator';
 import { Auth } from 'src/shared/decorators/auth.decorator';
 import { Role } from 'src/shared/enums/role.enum';
 import { DataSourceService } from '../service/data-source.service';
 import { DataSourceSyncCoordinatorService } from '../service/data-source-sync-coordinator.service';
-import { DataSourceDto, DataSourcePaginatedResultDto } from '../dto/data-source.dto';
+import { DataSourceApproveDto, DataSourceDto, DataSourcePaginatedResultDto } from '../dto/data-source.dto';
 import { DataSourceStatus, DataSourceSortField, SortOrder } from '../enum/data-source-status.enum';
 
 /**
  * Controller for managing data sources from external sources.
  * Provides endpoints for searching, pagination, and status management.
+ *
+ * Since Phase 1 (F1) these are Admin's Health Study Hub "Records": synchronising, listing and approving moved
+ * from the office (FdpgMember) to Admin. `GET search` and `PATCH :externalIdentifier/active` stay as they were but
+ * are no longer used: approving no longer sets `active`, so `search` finds nothing (`PHASE1-RULES.md` decision 16).
  */
 @ApiController('data-sources')
 export class DataSourceController {
@@ -73,7 +96,7 @@ export class DataSourceController {
    * Searches in NFDI4Health identifier and titles (all languages).
    */
   @Get('overview/search')
-  @Auth(Role.FdpgMember)
+  @Auth(Role.Admin)
   @ApiOperation({
     summary: 'Search data sources with pagination',
     description:
@@ -162,29 +185,26 @@ export class DataSourceController {
   }
 
   /**
-   * Update the status of a data source.
+   * Approve a pending Hub record with at least one data holder from the list (F1).
    */
   @Patch(':externalIdentifier/status')
-  @Auth(Role.FdpgMember)
+  @Auth(Role.Admin)
   @HttpCode(204)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
   @ApiOperation({
-    summary: 'Update data source status',
-    description: 'Updates the approval status of a data source. Admin only.',
+    summary: 'Approve a Health Study Hub record',
+    description:
+      'Approves a pending record with at least one data holder from the list. The record may then become a data ' +
+      'source; nothing becomes visible to researchers. Admin only.',
   })
+  @ApiBadRequestResponse({ description: 'No data holder, or one that is not in the list' })
   @ApiNotFoundResponse({ description: 'Data source not found' })
+  @ApiConflictResponse({ description: 'The record is not pending, or it was withdrawn from the Hub' })
   async updateStatus(
     @Param('externalIdentifier') externalIdentifier: string,
-    @Body('status') status: DataSourceStatus,
+    @Body() body: DataSourceApproveDto,
   ): Promise<void> {
-    if (!Object.values(DataSourceStatus).includes(status)) {
-      throw new BadRequestException('Invalid status value');
-    }
-
-    const updated = await this.dataSourceService.updateStatus(externalIdentifier, status);
-
-    if (!updated) {
-      throw new NotFoundException(`Data source with external ID ${externalIdentifier} not found`);
-    }
+    await this.dataSourceService.approve(externalIdentifier, body.dataHolderIds);
   }
 
   /**
@@ -215,7 +235,7 @@ export class DataSourceController {
    * Trigger synchronization from NFDI4Health.
    */
   @Post('sync')
-  @Auth(Role.FdpgMember)
+  @Auth(Role.Admin)
   @ApiOperation({
     summary: 'Synchronize data from NFDI4Health',
     description:
@@ -250,7 +270,7 @@ export class DataSourceController {
    * Get synchronization status.
    */
   @Get('sync/status')
-  @Auth(Role.FdpgMember)
+  @Auth(Role.Admin)
   @ApiOperation({
     summary: 'Get synchronization status',
     description: 'Returns the current status of the synchronization process for all sources.',
