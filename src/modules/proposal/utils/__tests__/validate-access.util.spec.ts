@@ -206,7 +206,7 @@ describe('validateProposalAccess', () => {
 
     it('throws if no data source overlap', () => {
       baseProposal.status = ProposalStatus.LocationCheck;
-      baseProposal.selectedDataSources = [PlatformIdentifier.DIFE];
+      baseProposal.selectedDataSources = [PlatformIdentifier.LegacyDife];
       dataSourceUser.assignedDataSources = [PlatformIdentifier.Mii];
       expect(() => validateProposalAccess(baseProposal, dataSourceUser, null, false)).toThrow(ForbiddenException);
     });

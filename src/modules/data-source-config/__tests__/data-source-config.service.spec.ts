@@ -5,7 +5,8 @@ import { mongo } from 'mongoose';
 import { DataSourceStatus } from 'src/modules/data-source/enum/data-source-status.enum';
 import { Role } from 'src/shared/enums/role.enum';
 import { DataSourceConfigCreateDto } from '../dto/data-source-config.dto';
-import { DataSourceConfigStatus, VariableMethod } from '../enum/data-source-config.enum';
+import { ConfigReleaseKind } from 'src/modules/config-release/enum/config-release.enum';
+import { DataSourceConfigStatus, ReadinessItem, VariableMethod } from '../enum/data-source-config.enum';
 import { DataSourceConfigService } from '../service/data-source-config.service';
 
 const HOLDER_ID = '65a000000000000000000001';
@@ -31,10 +32,14 @@ describe('DataSourceConfigService', () => {
     exists: jest.fn(),
     updateOne: jest.fn(),
   };
-  const formDefinitionModel = { updateMany: jest.fn() };
-  const configReleaseModel = { updateMany: jest.fn() };
-  const dataHolderService = { exists: jest.fn() };
-  const dataSourceService = { getByExternalIdentifier: jest.fn(), findWithdrawnDates: jest.fn() };
+  const formDefinitionModel = { updateMany: jest.fn(), aggregate: jest.fn() };
+  const configReleaseModel = { updateMany: jest.fn(), find: jest.fn() };
+  const dataHolderService = { exists: jest.fn(), findNames: jest.fn() };
+  const dataSourceService = {
+    getByExternalIdentifier: jest.fn(),
+    findWithdrawnDates: jest.fn(),
+    findDetailsForResearchers: jest.fn(),
+  };
   const keycloakService = { getUsersByRole: jest.fn() };
   const service = new DataSourceConfigService(
     model as never,
@@ -341,13 +346,48 @@ describe('DataSourceConfigService', () => {
     });
   });
 
+  /** What the readiness checks read: released form versions, released templates or wave files, accounts. */
+  const released = ({
+    forms = {} as Record<string, number>,
+    variables = [] as { dataSourceKey: string; kind: ConfigReleaseKind }[],
+    adminKeys = [] as string[],
+  } = {}) => {
+    formDefinitionModel.aggregate.mockImplementation(
+      async (pipeline: { $match?: { dataSourceKey: { $in: string[] } } }[]) => {
+        const keys: string[] = pipeline[0].$match.dataSourceKey.$in;
+        return Object.entries(forms)
+          .filter(([key]) => keys.includes(key))
+          .map(([key, version]) => ({ _id: key, version }));
+      },
+    );
+    configReleaseModel.find.mockImplementation((filter: { dataSourceKey: { $in: string[] } }) => ({
+      lean: jest
+        .fn()
+        .mockResolvedValue(variables.filter((row) => filter.dataSourceKey.$in.includes(row.dataSourceKey))),
+    }));
+    keycloakService.getUsersByRole.mockResolvedValue(
+      adminKeys.map((key) => ({
+        username: `dsadmin-${key.toLowerCase()}`,
+        attributes: { assignedDataSources: [key] },
+      })),
+    );
+  };
+
   describe('setActive', () => {
+    const ready = () =>
+      released({
+        forms: { GEMTEX: 1 },
+        variables: [{ dataSourceKey: 'GEMTEX', kind: ConfigReleaseKind.Template }],
+        adminKeys: ['GEMTEX'],
+      });
+
     test.each([
       [DataSourceConfigStatus.InSetup, true, DataSourceConfigStatus.Active],
       [DataSourceConfigStatus.Paused, true, DataSourceConfigStatus.Active],
       [DataSourceConfigStatus.Active, false, DataSourceConfigStatus.Paused],
     ])('switches %p with active=%p to %p', async (from, active, to) => {
-      model.findOne.mockReturnValue(chain(stored({ status: from })));
+      ready();
+      model.findOne.mockReturnValue(chain(stored({ status: from, variableMethod: VariableMethod.A })));
 
       await service.setActive('GEMTEX', active);
 
@@ -364,6 +404,156 @@ describe('DataSourceConfigService', () => {
       await service.setActive('GEMTEX', active);
 
       expect(model.updateOne).not.toHaveBeenCalled();
+      expect(keycloakService.getUsersByRole).not.toHaveBeenCalled();
+    });
+
+    it('refuses to switch on a data source researchers cannot use yet, and names what is missing', async () => {
+      released();
+      model.findOne.mockReturnValue(chain(stored({ variableMethod: VariableMethod.A })));
+
+      const error = await service.setActive('GEMTEX', true).catch((caught) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse()).toEqual(
+        expect.objectContaining({
+          missing: [
+            ReadinessItem.DataSourceAdminAccount,
+            ReadinessItem.VariablesReleased,
+            ReadinessItem.FormVersionReleased,
+          ],
+        }),
+      );
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('lets a paused data source be paused again without checks', async () => {
+      model.findOne.mockReturnValue(chain(stored({ status: DataSourceConfigStatus.Paused })));
+      await service.setActive('GEMTEX', false);
+      expect(formDefinitionModel.aggregate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findMissingBeforeResearchers', () => {
+    it('asks Method A for a released template, not a wave file', async () => {
+      released({
+        forms: { GEMTEX: 2 },
+        variables: [{ dataSourceKey: 'GEMTEX', kind: ConfigReleaseKind.WaveFile }],
+        adminKeys: ['GEMTEX'],
+      });
+      await expect(
+        service.findMissingBeforeResearchers({ key: 'GEMTEX', variableMethod: VariableMethod.A }),
+      ).resolves.toEqual([ReadinessItem.VariablesReleased]);
+    });
+
+    it('asks Method B for a released wave file of the data dictionary', async () => {
+      released({
+        forms: { RKI_PANEL: 1 },
+        variables: [{ dataSourceKey: 'RKI_PANEL', kind: ConfigReleaseKind.WaveFile }],
+        adminKeys: ['RKI_PANEL'],
+      });
+      await expect(
+        service.findMissingBeforeResearchers({ key: 'RKI_PANEL', variableMethod: VariableMethod.B }),
+      ).resolves.toEqual([]);
+    });
+
+    it('asks Method C for neither template nor dictionary', async () => {
+      released({ forms: { DIFE: 1 }, adminKeys: ['DIFE'] });
+      await expect(
+        service.findMissingBeforeResearchers({ key: 'DIFE', variableMethod: VariableMethod.C }),
+      ).resolves.toEqual([]);
+    });
+
+    it('counts only DataSourceAdmin accounts that hold the key', async () => {
+      released({ forms: { GEMTEX: 1 }, adminKeys: ['RKI_PANEL'] });
+      await expect(
+        service.findMissingBeforeResearchers({ key: 'GEMTEX', variableMethod: VariableMethod.C }),
+      ).resolves.toEqual([ReadinessItem.DataSourceAdminAccount]);
+      expect(keycloakService.getUsersByRole).toHaveBeenCalledWith(Role.DataSourceAdmin);
+    });
+  });
+
+  describe('page 1 (FDPG-26)', () => {
+    const record = (key: string, extra: Record<string, unknown> = {}) => ({
+      key,
+      shortName: key,
+      name: { en: `${key} cohort` },
+      status: DataSourceConfigStatus.Active,
+      variableMethod: VariableMethod.C,
+      firstDataHolderId: HOLDER_ID,
+      dataHolderIds: [HOLDER_ID],
+      ...extra,
+    });
+
+    beforeEach(() => {
+      dataHolderService.findNames.mockResolvedValue(new Map([[HOLDER_ID, { en: 'Holder' }]]));
+      dataSourceService.findDetailsForResearchers.mockResolvedValue(new Map());
+    });
+
+    it('offers only active data sources with their form and variables released', async () => {
+      model.find.mockReturnValue(
+        chain([
+          record('DIFE', { hubExternalIdentifier: 'nfdi4health-9' }),
+          record('GEMTEX', { variableMethod: VariableMethod.A }),
+          record('NOFORM'),
+        ]),
+      );
+      dataSourceService.findDetailsForResearchers.mockResolvedValue(
+        new Map([
+          [
+            'nfdi4health-9',
+            {
+              externalIdentifier: 'nfdi4health-9',
+              titles: [{ language: 'en', value: 'EPIC-Potsdam', _id: 'x' }],
+              descriptions: [],
+              keywords: ['nutrition'],
+            },
+          ],
+        ]),
+      );
+      released({ forms: { DIFE: 2, GEMTEX: 1 } });
+
+      const offered = await service.findOffered();
+
+      expect(model.find).toHaveBeenCalledWith({ status: DataSourceConfigStatus.Active });
+      expect(offered.map((row) => [row.key, row.formVersion])).toEqual([['DIFE', 2]]);
+      expect(offered[0].dataHolders).toEqual([{ _id: HOLDER_ID, name: { en: 'Holder' } }]);
+      expect(offered[0].hubRecord).toEqual({
+        externalIdentifier: 'nfdi4health-9',
+        titles: [{ language: 'en', value: 'EPIC-Potsdam' }],
+        descriptions: [],
+        keywords: ['nutrition'],
+      });
+      expect(keycloakService.getUsersByRole).not.toHaveBeenCalled();
+    });
+
+    it('answers an empty list without reading releases when nothing is active', async () => {
+      model.find.mockReturnValue(chain([]));
+      await expect(service.findOffered()).resolves.toEqual([]);
+      expect(formDefinitionModel.aggregate).not.toHaveBeenCalled();
+    });
+
+    it('shows a paused data source to researchers, but no longer offers its form version', async () => {
+      released({ forms: { GEMTEX: 4 } });
+      model.findOne.mockReturnValue(chain(record('GEMTEX', { status: DataSourceConfigStatus.Paused })));
+      await expect(service.findForResearchers('gemtex')).resolves.toEqual(
+        expect.objectContaining({ key: 'GEMTEX', status: DataSourceConfigStatus.Paused, formVersion: 4 }),
+      );
+
+      model.findOne.mockReturnValue(chain(null));
+      await expect(service.findOfferedFormVersion('gemtex')).resolves.toBeUndefined();
+    });
+
+    it('answers 404 for a data source researchers cannot see', async () => {
+      released();
+      model.findOne.mockReturnValue(chain(record('GEMTEX')));
+      await expect(service.findForResearchers('GEMTEX')).rejects.toThrow(NotFoundException);
+    });
+
+    it('gives a new application the highest released form version', async () => {
+      released({ forms: { DIFE: 3 } });
+      model.findOne.mockReturnValue(chain(record('DIFE')));
+      await expect(service.findOfferedFormVersion(' dife ')).resolves.toBe(3);
+      expect(model.findOne).toHaveBeenCalledWith({ key: 'DIFE', status: DataSourceConfigStatus.Active });
     });
   });
 });

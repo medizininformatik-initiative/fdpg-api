@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClassTransformOptions, plainToClass } from 'class-transformer';
 import { Model } from 'mongoose';
@@ -27,8 +27,10 @@ import { isReturnFromFinished } from '../utils/return-from-finished.util';
 import { CheckUniqueProposalDto } from '../dto/check-unique-proposal.dto';
 import { Role } from 'src/shared/enums/role.enum';
 import { ProposalFormService } from 'src/modules/proposal-form/proposal-form.service';
-import { PlatformIdentifier } from '../../admin/enums/platform-identifier.enum';
-import { generateDataSourceLocaleId } from '../utils/generate-data-source-locale-id.util';
+import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
+import { normalizeDataSourceKey } from 'src/shared/constants/data-source-key.constants';
+import { ConfiguredDataSourcePart } from '../schema/sub-schema/configured-data-source-part.schema';
+import { refuseNewLegacyDife, refuseWriteToLegacyDife } from '../utils/legacy-dife.util';
 import { ProposalType } from '../enums/proposal-type.enum';
 import { SyncStatus } from '../enums/sync-status.enum';
 import { ModificationContext } from '../enums/modification-context.enum';
@@ -53,10 +55,13 @@ export class ProposalCrudService {
     private proposalFormService: ProposalFormService,
     private proposalSyncService: ProposalSyncService,
     private locationService: LocationService,
+    private dataSourceConfigService: DataSourceConfigService,
   ) {}
 
   async create(createProposalDto: ProposalCreateDto, user: IRequestUser): Promise<ProposalGetDto> {
+    refuseNewLegacyDife(createProposalDto);
     const createdProposal = new this.proposalModel(createProposalDto) as ProposalDocument;
+    await this.checkConfiguredDataSources(createdProposal);
     this.keepServerOwnedRegisterInfo(createdProposal.registerInfo, false);
     // Only "Register Project" makes a copy, and it does not use create. A proposal made here (also a
     // duplicate of a copied registration) is never linked to an original project.
@@ -69,11 +74,6 @@ export class ProposalCrudService {
     createdProposal.ownerName = user.fullName;
     createdProposal.owner = getOwner(user);
     createdProposal.formVersion = await this.proposalFormService.getCurrentVersion();
-
-    // Generate DIFE ID if DIFE is selected as a data source
-    if (createdProposal.selectedDataSources?.includes(PlatformIdentifier.DIFE)) {
-      createdProposal.dataSourceLocaleId = await generateDataSourceLocaleId(this.proposalModel);
-    }
 
     addHistoryItemForStatus(createdProposal, user);
     await this.statusChangeService.handleEffects(createdProposal, null, user);
@@ -90,6 +90,48 @@ export class ProposalCrudService {
       groups: [ProposalValidation.IsOutput],
       selectedDataSources: [...(saveResult.selectedDataSources ? saveResult.selectedDataSources : [])],
     } as ClassTransformOptions);
+  }
+
+  /**
+   * Page 1's rules for configured data sources, checked on the server (FDPG-26, PHASE1-RULES decision 1). An
+   * application holds MII as today or exactly one configured data source, never both; registering forms take none
+   * in delivery A. A configured data source joins an application only while researchers can choose it, and with its
+   * released form version, which never changes afterwards. One that was paused stays in applications that hold it.
+   * @param proposal the application as it will be saved
+   * @param storedParts the configured parts it held before this change; empty for a new application
+   */
+  private async checkConfiguredDataSources(
+    proposal: ProposalDocument,
+    storedParts: ConfiguredDataSourcePart[] = [],
+  ): Promise<void> {
+    const parts = proposal.configuredDataSources ?? [];
+    if (!parts.length) {
+      return;
+    }
+    if (parts.length > 1) {
+      throw new BadRequestException('An application holds at most one configured data source');
+    }
+    if (proposal.selectedDataSources?.length) {
+      throw new BadRequestException(
+        'An application holds either MII or one configured data source; it cannot combine them',
+      );
+    }
+    if (proposal.type === ProposalType.RegisteringForm) {
+      throw new BadRequestException('A registering form cannot take a configured data source');
+    }
+
+    const [part] = parts;
+    part.key = normalizeDataSourceKey(part.key);
+    const stored = storedParts.find((storedPart) => storedPart.key === part.key);
+    if (stored) {
+      part.formVersion = stored.formVersion;
+      return;
+    }
+    const formVersion = await this.dataSourceConfigService.findOfferedFormVersion(part.key);
+    if (formVersion === undefined) {
+      throw new BadRequestException(`The data source ${part.key} cannot be chosen for a new application`);
+    }
+    part.formVersion = formVersion;
   }
 
   // Only RegistrationFormCopyService marks a registration as copied, so the
@@ -153,6 +195,9 @@ export class ProposalCrudService {
       const userLocationDoc = await this.locationService.findById(user.miiLocation);
       const userLocation = userLocationDoc?.toObject() as Location;
       validateProposalAccess(proposal, user, userLocation, willBeModified, modificationContext);
+      if (willBeModified && modificationContext !== ModificationContext.Delete) {
+        refuseWriteToLegacyDife(proposal, user);
+      }
       return proposal;
     } else {
       throw new NotFoundException();
@@ -189,6 +234,8 @@ export class ProposalCrudService {
     validateMatchingId(proposalId, updateProposalDto._id);
 
     const toBeUpdated = await this.findDocument(proposalId, user, undefined, true);
+    refuseNewLegacyDife(updateProposalDto, toBeUpdated);
+    const storedConfiguredParts = [...(toBeUpdated.configuredDataSources ?? [])];
     const oldStatus = toBeUpdated.status;
     const isStatusChange = updateProposalDto.status !== oldStatus;
     const isReturn = isReturnFromFinished(oldStatus, updateProposalDto.status);
@@ -207,15 +254,7 @@ export class ProposalCrudService {
       toBeUpdated.registerInfo?.isInternalRegistration ?? false,
     );
     mergeProposal(toBeUpdated, updateProposalDto);
-
-    // Handle DIFE dataSourceLocaleId
-    if (toBeUpdated.selectedDataSources?.includes(PlatformIdentifier.DIFE)) {
-      if (!toBeUpdated.dataSourceLocaleId) {
-        toBeUpdated.dataSourceLocaleId = await generateDataSourceLocaleId(this.proposalModel);
-      }
-    } else if (toBeUpdated.dataSourceLocaleId?.startsWith('DIFE_')) {
-      toBeUpdated.dataSourceLocaleId = undefined;
-    }
+    await this.checkConfiguredDataSources(toBeUpdated, storedConfiguredParts);
 
     // If FDPG edits a Published registering form that was Synced, mark it as OutOfSync
     const isFdpg = user.roles.includes(Role.FdpgMember) || user.roles.includes(Role.DataSourceMember);
@@ -273,6 +312,7 @@ export class ProposalCrudService {
       user,
       { uploads: 1, reports: 1, owner: 1, status: 1, registerInfo: 1, type: 1 },
       true,
+      ModificationContext.Delete,
     );
     await this.sharedService.deleteProposalWithDependencies(document, user);
   }

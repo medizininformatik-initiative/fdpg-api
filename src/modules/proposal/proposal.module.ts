@@ -32,6 +32,7 @@ import { ProposalPdfService } from './services/proposal-pdf.service';
 import { ProposalSyncService } from './services/proposal-sync.service';
 import { AcptPluginClient } from '../app/acpt-plugin/acpt-plugin.client';
 import { ProposalFormModule } from '../proposal-form/proposal-form.module';
+import { DataSourceConfigModule } from '../data-source-config/data-source-config.module';
 import { LocationModule } from '../location/location.module';
 import { Connection } from 'mongoose';
 import { Location } from '../location/schema/location.schema';
@@ -70,6 +71,7 @@ import { RegistrationFormReportService } from './services/registration-form-repo
     SchedulerModule,
     AdminModule,
     ProposalFormModule,
+    DataSourceConfigModule,
   ],
   controllers: [
     ProposalCrudController,

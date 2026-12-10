@@ -131,11 +131,22 @@ describe('ProposalValidationPipe', () => {
     it('should include IsDIFEDataSource when DIFE is selected', () => {
       const proposal = new ProposalBaseDto();
       proposal.status = ProposalStatus.Published;
-      proposal.selectedDataSources = [PlatformIdentifier.DIFE];
+      proposal.selectedDataSources = [PlatformIdentifier.LegacyDife];
 
       const groups = (pipe as any).getValidationGroups(proposal);
 
       expect(groups).toContain(ProposalValidation.IsDIFEDataSource);
+    });
+
+    it('should not give the old DIfE group to an application to the configured DIfE (FDPG-26)', () => {
+      const proposal = new ProposalBaseDto();
+      proposal.status = ProposalStatus.Draft;
+      proposal.selectedDataSources = [];
+      (proposal as any).configuredDataSources = [{ key: 'DIFE', formVersion: 1, answers: {} }];
+
+      const groups = (pipe as any).getValidationGroups(proposal);
+
+      expect(groups).not.toContain(ProposalValidation.IsDIFEDataSource);
     });
 
     it('should include IsMiiDataSource when MII is selected', () => {
@@ -151,7 +162,7 @@ describe('ProposalValidationPipe', () => {
     it('should include both data source groups when both DIFE and MII are selected', () => {
       const proposal = new ProposalBaseDto();
       proposal.status = ProposalStatus.Published;
-      proposal.selectedDataSources = [PlatformIdentifier.DIFE, PlatformIdentifier.Mii];
+      proposal.selectedDataSources = [PlatformIdentifier.LegacyDife, PlatformIdentifier.Mii];
 
       const groups = (pipe as any).getValidationGroups(proposal);
 
@@ -266,7 +277,7 @@ describe('ProposalValidationPipe', () => {
       const proposal = new ProposalBaseDto();
       proposal.status = ProposalStatus.Published;
       proposal.type = ProposalType.ApplicationForm;
-      proposal.selectedDataSources = [PlatformIdentifier.DIFE, PlatformIdentifier.Mii];
+      proposal.selectedDataSources = [PlatformIdentifier.LegacyDife, PlatformIdentifier.Mii];
       proposal.userProject = {
         typeOfUse: {
           usage: [ProposalTypeOfUse.Biosample],

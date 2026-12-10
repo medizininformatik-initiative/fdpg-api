@@ -52,7 +52,7 @@ describe('JwtStrategy', () => {
       let req = { headers: {} } as unknown as Request;
       req.headers['x-selected-role'] = Role.DataSourceMember;
       const roles = [Role.DataSourceMember];
-      const dataSources = [PlatformIdentifier.DIFE, PlatformIdentifier.Mii];
+      const dataSources = [PlatformIdentifier.LegacyDife, PlatformIdentifier.Mii];
       const assignedDataSources = dataSources.join(';');
 
       const payload = {
@@ -80,7 +80,7 @@ describe('JwtStrategy', () => {
 
       const result = await strategy.validate(req, payload);
       expect(result.dataSourceKeys).toEqual(['GEMTEX', 'RKI_PANEL', 'DIFE']);
-      expect(result.assignedDataSources).toEqual([PlatformIdentifier.DIFE]);
+      expect(result.assignedDataSources).toEqual([PlatformIdentifier.LegacyDife]);
       expect(result.singleKnownRole).toEqual(Role.DataSourceAdmin);
     });
 

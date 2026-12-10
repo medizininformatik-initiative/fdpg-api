@@ -142,3 +142,69 @@ export class DataSourceConfigCreateDto {
   @ApiProperty({ description: 'Id of a data holder in the shared list' })
   firstDataHolderId: string;
 }
+
+/** A data holder as page 1 shows it. */
+export class OfferedDataHolderDto {
+  @ApiProperty()
+  _id: string;
+
+  @ApiProperty({ type: LocalizedTextDto })
+  name: LocalizedTextDto;
+}
+
+/** A text of a Health Study Hub record in one language. */
+export class HubRecordTextDto {
+  @ApiProperty({ example: 'en' })
+  language: string;
+
+  @ApiProperty()
+  value: string;
+}
+
+/** What page 1 shows of the Health Study Hub record under "More info"; absent once the record is withdrawn. */
+export class OfferedHubRecordDto {
+  @ApiProperty({ example: 'nfdi4health-9' })
+  externalIdentifier: string;
+
+  @ApiProperty({ type: HubRecordTextDto, isArray: true })
+  titles: HubRecordTextDto[];
+
+  @ApiProperty({ type: HubRecordTextDto, isArray: true })
+  descriptions: HubRecordTextDto[];
+
+  @ApiProperty({ type: [String] })
+  keywords: string[];
+}
+
+/**
+ * A configured data source as researchers see it on page 1 (FDPG-26). Only data sources that are visible to
+ * researchers are listed: "Active" on and everything they need released.
+ */
+export class OfferedDataSourceDto {
+  @ApiProperty({ example: 'GEMTEX' })
+  key: string;
+
+  @ApiProperty({ example: 'GeMTeX' })
+  shortName: string;
+
+  @ApiProperty({ type: LocalizedTextDto })
+  name: LocalizedTextDto;
+
+  @ApiPropertyOptional({ type: LocalizedTextDto })
+  description?: LocalizedTextDto;
+
+  @ApiProperty({ enum: VariableMethod })
+  variableMethod: VariableMethod;
+
+  @ApiProperty({ description: 'The released form version a new application starts with' })
+  formVersion: number;
+
+  @ApiProperty({ enum: DataSourceConfigStatus })
+  status: DataSourceConfigStatus;
+
+  @ApiProperty({ type: OfferedDataHolderDto, isArray: true, description: 'The first data holder comes first' })
+  dataHolders: OfferedDataHolderDto[];
+
+  @ApiPropertyOptional({ type: OfferedHubRecordDto })
+  hubRecord?: OfferedHubRecordDto;
+}

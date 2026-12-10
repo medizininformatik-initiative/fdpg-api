@@ -151,6 +151,7 @@ export class Proposal {
   @Prop({ type: String, enum: ProposalStatus })
   statusBeforeFinish?: ProposalStatus;
 
+  // Legacy DIfE display (PHASE1-RULES decision 2)
   @Prop({ type: String, unique: true, sparse: true })
   dataSourceLocaleId: string;
 

@@ -96,15 +96,17 @@ describe('AdminConfigController', () => {
   describe('getDataSources', () => {
     it('should return available data sources', async () => {
       const dataSources: DataSourceDto = {
-        [PlatformIdentifier.DIFE]: {
+        [PlatformIdentifier.LegacyDife]: {
           title: 'proposal.dife_title',
           description: 'proposal.dife_description',
           externalLink: 'proposal.dife_link',
+          offered: false,
         },
         [PlatformIdentifier.Mii]: {
           title: 'proposal.mii_title',
           description: 'proposal.mii_description',
           externalLink: 'proposal.mii_link',
+          offered: true,
         },
       };
 

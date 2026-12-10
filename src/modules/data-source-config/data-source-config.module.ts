@@ -6,6 +6,7 @@ import { DataSourcesModule } from '../data-source/data-source.module';
 import { FormDefinition, FormDefinitionSchema } from '../form-definition/schema/form-definition.schema';
 import { UserModule } from '../user/user.module';
 import { DataSourceConfigController } from './data-source-config.controller';
+import { OfferedDataSourcesController } from './offered-data-sources.controller';
 import { DataSourceConfig, DataSourceConfigSchema } from './schema/data-source-config.schema';
 import { DataSourceConfigService } from './service/data-source-config.service';
 
@@ -22,7 +23,7 @@ import { DataSourceConfigService } from './service/data-source-config.service';
     DataSourcesModule,
     UserModule,
   ],
-  controllers: [DataSourceConfigController],
+  controllers: [DataSourceConfigController, OfferedDataSourcesController],
   providers: [DataSourceConfigService],
   exports: [DataSourceConfigService],
 })

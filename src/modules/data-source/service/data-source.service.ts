@@ -8,7 +8,7 @@ import {
   DataSourcePaginationParamsDto,
   DataSourceSearchParamsDto,
 } from '../dto/data-source.dto';
-import { DataSourceDocument } from '../schema/data-source.schema';
+import { DataSource, DataSourceDocument } from '../schema/data-source.schema';
 import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
 
 @Injectable()
@@ -93,6 +93,14 @@ export class DataSourceService {
   async findWithdrawnDates(externalIdentifiers: string[]): Promise<Map<string, Date>> {
     const withdrawn = await this.dataSourceCrudService.findWithdrawn(externalIdentifiers);
     return new Map(withdrawn.map((record) => [record.externalIdentifier, record.withdrawnAt]));
+  }
+
+  /** The Hub details page 1 shows under "More info", by external identifier; withdrawn records are left out. */
+  async findDetailsForResearchers(
+    externalIdentifiers: string[],
+  ): Promise<Map<string, Pick<DataSource, 'externalIdentifier' | 'titles' | 'descriptions' | 'keywords'>>> {
+    const records = await this.dataSourceCrudService.findDetailsForResearchers(externalIdentifiers);
+    return new Map(records.map((record) => [record.externalIdentifier, record]));
   }
 
   async getById(id: string): Promise<DataSourceDto | null> {

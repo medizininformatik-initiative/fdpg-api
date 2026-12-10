@@ -20,6 +20,10 @@ import { ProposalSyncService } from '../proposal-sync.service';
 import { MongooseModule } from '@nestjs/mongoose';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { CacheModule } from '@nestjs/cache-manager';
+import { BadRequestException } from '@nestjs/common';
+import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
+import { ProposalType } from '../../enums/proposal-type.enum';
+import { LEGACY_DIFE_NOT_OFFERED_MESSAGE, LEGACY_DIFE_READ_ONLY_MESSAGE } from '../../utils/legacy-dife.util';
 
 // Mock services
 const mockEventEngineService = {
@@ -42,6 +46,11 @@ const mockProposalFormService = {
 
 const mockProposalSyncService = {
   syncProposal: jest.fn().mockResolvedValue(undefined),
+};
+
+// Page 1 offers GEMTEX with form version 3; every other key cannot be chosen.
+const mockDataSourceConfigService = {
+  findOfferedFormVersion: jest.fn(),
 };
 
 const mockSharedService = {
@@ -78,6 +87,7 @@ describeWithMongo(
     { provide: FhirAuthenticationClient, useValue: { obtainToken: jest.fn() } },
     { provide: KeycloakClient, useValue: { obtainToken: jest.fn() } },
     { provide: StorageService, useValue: mockStorageService },
+    { provide: DataSourceConfigService, useValue: mockDataSourceConfigService },
   ],
   (getContext) => {
     let context: MongoTestContext;
@@ -109,6 +119,9 @@ describeWithMongo(
 
       // Clear all mocks
       jest.clearAllMocks();
+      mockDataSourceConfigService.findOfferedFormVersion.mockImplementation(async (key: string) =>
+        key === 'GEMTEX' ? 3 : undefined,
+      );
 
       // Create a test location for all tests
       await locationModel.create({
@@ -247,21 +260,233 @@ describeWithMongo(
       expect(foundCheck.status).toBe(ProposalStatus.FdpgCheck);
     });
 
-    it('should handle DIFE data source ID generation', async () => {
-      const createDto = {
-        projectAbbreviation: 'DIFE-001',
-        status: ProposalStatus.Draft,
-        selectedDataSources: [PlatformIdentifier.DIFE],
-      };
+    describe('the retired built-in DIfE (FDPG-26)', () => {
+      /** An old DIfE application, stored the way the API stored it before delivery A. */
+      const insertOldDifeApplication = async (abbreviation: string, selectedDataSources: PlatformIdentifier[]) =>
+        proposalModel.create({
+          projectAbbreviation: abbreviation,
+          status: ProposalStatus.Draft,
+          platform: PlatformIdentifier.LegacyDife,
+          selectedDataSources,
+          dataSourceLocaleId: `DIFE_${abbreviation}`,
+          owner: { id: mockUser.userId, email: mockUser.email },
+          ownerId: mockUser.userId,
+          participants: [],
+          version: { mayor: 0, minor: 0 },
+        });
 
-      const result = await proposalCrudService.create(createDto as any, mockUser);
+      it('refuses DIFE in a new application, alone or with MII', async () => {
+        for (const selectedDataSources of [[PlatformIdentifier.LegacyDife], [PlatformIdentifier.Mii, 'DIFE']]) {
+          await expect(
+            proposalCrudService.create(
+              { projectAbbreviation: 'DIFE-NEW', status: ProposalStatus.Draft, selectedDataSources } as any,
+              mockUser,
+            ),
+          ).rejects.toThrow(LEGACY_DIFE_NOT_OFFERED_MESSAGE);
+        }
+        expect(await proposalModel.countDocuments({ projectAbbreviation: 'DIFE-NEW' })).toBe(0);
+      });
 
-      expect(result).toBeDefined();
-      // Should have generated a dataSourceLocaleId when DIFE is selected
-      const created = await proposalModel.findOne({ projectAbbreviation: 'DIFE-001' });
-      if (created?.selectedDataSources?.includes(PlatformIdentifier.DIFE)) {
-        expect(created.dataSourceLocaleId).toBeDefined();
-      }
+      it('generates no DIfE case number any more', async () => {
+        await proposalCrudService.create(
+          { projectAbbreviation: 'MII-ONLY', status: ProposalStatus.Draft, selectedDataSources: ['MII'] } as any,
+          mockUser,
+        );
+        const created = await proposalModel.findOne({ projectAbbreviation: 'MII-ONLY' });
+        expect(created.dataSourceLocaleId).toBeUndefined();
+      });
+
+      it('refuses adding DIFE to an application that does not hold it', async () => {
+        const created = await proposalCrudService.create(
+          { projectAbbreviation: 'MII-ADD', status: ProposalStatus.Draft, selectedDataSources: ['MII'] } as any,
+          mockUser,
+        );
+        const id = created._id.toString();
+        await expect(
+          proposalCrudService.update(
+            id,
+            { _id: id, status: ProposalStatus.Draft, selectedDataSources: ['MII', 'DIFE'] } as any,
+            mockUser,
+          ),
+        ).rejects.toThrow(LEGACY_DIFE_NOT_OFFERED_MESSAGE);
+        expect((await proposalModel.findById(id)).selectedDataSources).toEqual(['MII']);
+      });
+
+      it('keeps old DIfE applications, mixed ones included, read-only for the researcher', async () => {
+        for (const [abbreviation, sources] of [
+          ['OLD-DIFE', [PlatformIdentifier.LegacyDife]],
+          ['OLD-MIXED', [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife]],
+        ] as const) {
+          const old = await insertOldDifeApplication(abbreviation, [...sources]);
+          const id = old._id.toString();
+
+          const opened = await proposalCrudService.find(id, mockUser);
+          expect(opened.projectAbbreviation).toBe(abbreviation);
+
+          await expect(
+            proposalCrudService.update(
+              id,
+              { _id: id, status: ProposalStatus.FdpgCheck, selectedDataSources: [...sources] } as any,
+              mockUser,
+            ),
+          ).rejects.toThrow(LEGACY_DIFE_READ_ONLY_MESSAGE);
+          await expect(proposalCrudService.findDocument(id, mockUser, undefined, true)).rejects.toThrow(
+            BadRequestException,
+          );
+          expect((await proposalModel.findById(id)).status).toBe(ProposalStatus.Draft);
+        }
+      });
+
+      it('leaves the FDPG office able to change an old DIfE application', async () => {
+        const fdpgUser = {
+          ...mockUser,
+          userId: 'fdpg-office-user',
+          roles: [Role.FdpgMember],
+          singleKnownRole: Role.FdpgMember,
+          assignedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife],
+        } as IRequestUser;
+        const old = await insertOldDifeApplication('OLD-OFFICE', [PlatformIdentifier.LegacyDife]);
+        await proposalModel.updateOne({ _id: old._id }, { status: ProposalStatus.FdpgCheck });
+
+        const opened = await proposalCrudService.findDocument(old._id.toString(), fdpgUser, undefined, true);
+        expect(opened.projectAbbreviation).toBe('OLD-OFFICE');
+      });
+
+      it('lets the researcher delete an old DIfE draft', async () => {
+        const old = await insertOldDifeApplication('OLD-DELETE', [PlatformIdentifier.LegacyDife]);
+        await proposalCrudService.delete(old._id.toString(), mockUser);
+        expect(await proposalModel.findById(old._id)).toBeNull();
+      });
+
+      it('refuses duplicating an old DIfE application, because the copy would be a new one', async () => {
+        const old = await insertOldDifeApplication('OLD-COPY', [PlatformIdentifier.LegacyDife]);
+        await expect(proposalCrudService.duplicate(old._id.toString(), mockUser)).rejects.toThrow(
+          LEGACY_DIFE_NOT_OFFERED_MESSAGE,
+        );
+      });
+    });
+
+    describe('configured data sources on page 1 (FDPG-26)', () => {
+      const createDraft = (abbreviation: string, extra: Record<string, unknown> = {}) =>
+        proposalCrudService.create(
+          {
+            projectAbbreviation: abbreviation,
+            status: ProposalStatus.Draft,
+            selectedDataSources: [],
+            ...extra,
+          } as any,
+          mockUser,
+        );
+
+      it('adds an offered data source with its released form version, whatever the client sends', async () => {
+        const created = await createDraft('CONF-ADD');
+        const id = created._id.toString();
+        await proposalCrudService.update(
+          id,
+          {
+            _id: id,
+            status: ProposalStatus.Draft,
+            selectedDataSources: [],
+            configuredDataSources: [{ key: 'gemtex', formVersion: 99, answers: {} }],
+          } as any,
+          mockUser,
+        );
+        const stored = await proposalModel.findById(id).lean();
+        expect(stored.configuredDataSources).toEqual([expect.objectContaining({ key: 'GEMTEX', formVersion: 3 })]);
+        expect(stored.selectedDataSources).toEqual([]);
+        expect(stored.platform).toBe(PlatformIdentifier.Mii);
+      });
+
+      it('keeps the form version the application started with', async () => {
+        const created = await createDraft('CONF-KEEP', {
+          configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: {} }],
+        });
+        const id = created._id.toString();
+        mockDataSourceConfigService.findOfferedFormVersion.mockResolvedValue(undefined);
+        await proposalCrudService.update(
+          id,
+          {
+            _id: id,
+            status: ProposalStatus.Draft,
+            selectedDataSources: [],
+            configuredDataSources: [{ key: 'GEMTEX', formVersion: 7, answers: { a: 'b' } }],
+          } as any,
+          mockUser,
+        );
+        const stored = await proposalModel.findById(id).lean();
+        expect(stored.configuredDataSources).toEqual([{ key: 'GEMTEX', formVersion: 3, answers: { a: 'b' } }]);
+      });
+
+      it('refuses a data source researchers cannot choose', async () => {
+        await expect(
+          createDraft('CONF-HIDDEN', { configuredDataSources: [{ key: 'PAUSED', formVersion: 1, answers: {} }] }),
+        ).rejects.toThrow('cannot be chosen');
+      });
+
+      it('refuses mixing MII with a configured data source, and two configured data sources', async () => {
+        await expect(
+          createDraft('CONF-MIX', {
+            selectedDataSources: [PlatformIdentifier.Mii],
+            configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: {} }],
+          }),
+        ).rejects.toThrow('cannot combine them');
+        await expect(
+          createDraft('CONF-TWO', {
+            configuredDataSources: [
+              { key: 'GEMTEX', formVersion: 1, answers: {} },
+              { key: 'DIFE', formVersion: 1, answers: {} },
+            ],
+          }),
+        ).rejects.toThrow('at most one configured data source');
+
+        const created = await createDraft('CONF-LATER', {
+          configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: {} }],
+        });
+        const id = created._id.toString();
+        await expect(
+          proposalCrudService.update(
+            id,
+            {
+              _id: id,
+              status: ProposalStatus.Draft,
+              selectedDataSources: [PlatformIdentifier.Mii],
+              configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: {} }],
+            } as any,
+            mockUser,
+          ),
+        ).rejects.toThrow('cannot combine them');
+      });
+
+      it('refuses a configured data source in a registering form', async () => {
+        await expect(
+          createDraft('CONF-REG', {
+            type: ProposalType.RegisteringForm,
+            configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: {} }],
+          }),
+        ).rejects.toThrow('registering form');
+      });
+
+      it('treats a configured data source with the key DIFE as a new application, not an old DIfE one', async () => {
+        mockDataSourceConfigService.findOfferedFormVersion.mockResolvedValue(1);
+        const created = await createDraft('CONF-DIFE', {
+          configuredDataSources: [{ key: 'DIFE', formVersion: 1, answers: {} }],
+        });
+        const id = created._id.toString();
+        await proposalCrudService.update(
+          id,
+          {
+            _id: id,
+            status: ProposalStatus.Draft,
+            selectedDataSources: [],
+            configuredDataSources: [{ key: 'DIFE', formVersion: 1, answers: { q: 'text' } }],
+          } as any,
+          mockUser,
+        );
+        const stored = await proposalModel.findById(id).lean();
+        expect(stored.selectedDataSources).toEqual([]);
+        expect(stored.configuredDataSources[0].answers).toEqual({ q: 'text' });
+        expect(stored.dataSourceLocaleId).toBeUndefined();
+      });
     });
   },
 );

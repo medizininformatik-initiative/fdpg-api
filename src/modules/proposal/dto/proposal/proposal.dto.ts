@@ -155,6 +155,7 @@ export class ProposalBaseDto {
   @UiWidget({ type: 'select', format: 'multiple' })
   selectedDataSources: PlatformIdentifier[];
 
+  // Legacy DIfE display (PHASE1-RULES decision 2)
   @Expose()
   @IsString()
   @IsOptional()

@@ -1,0 +1,124 @@
+import { getModelToken, MongooseModule } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
+import { ConfigRelease, ConfigReleaseSchema } from 'src/modules/config-release/schema/config-release.schema';
+import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
+import { DataSourceService } from 'src/modules/data-source/service/data-source.service';
+import { FormDefinitionState } from 'src/modules/form-definition/enum/form-definition.enum';
+import { FormDefinition, FormDefinitionSchema } from 'src/modules/form-definition/schema/form-definition.schema';
+import { KeycloakService } from 'src/modules/user/keycloak.service';
+import { describeWithMongo, MongoTestContext } from 'src/test/mongo-test.helper';
+import { DataSourceConfigStatus, ReadinessItem, VariableMethod } from '../enum/data-source-config.enum';
+import { DataSourceConfig, DataSourceConfigSchema } from '../schema/data-source-config.schema';
+import { DataSourceConfigService } from '../service/data-source-config.service';
+
+const HOLDER_ID = '65a000000000000000000001';
+
+const keycloakService = { getUsersByRole: jest.fn() };
+
+/** The release queries of page 1 against a real database (FDPG-26). */
+describeWithMongo(
+  'DataSourceConfigServiceIT',
+  [
+    MongooseModule.forFeature([
+      { name: DataSourceConfig.name, schema: DataSourceConfigSchema },
+      { name: FormDefinition.name, schema: FormDefinitionSchema },
+      { name: ConfigRelease.name, schema: ConfigReleaseSchema },
+    ]),
+    DataSourceConfigService,
+    {
+      provide: DataHolderService,
+      useValue: { findNames: jest.fn().mockResolvedValue(new Map([[HOLDER_ID, { en: 'Holder' }]])) },
+    },
+    {
+      provide: DataSourceService,
+      useValue: { findDetailsForResearchers: jest.fn().mockResolvedValue(new Map()), findWithdrawnDates: jest.fn() },
+    },
+    { provide: KeycloakService, useValue: keycloakService },
+  ],
+  (getContext) => {
+    let context: MongoTestContext;
+    let service: DataSourceConfigService;
+    let configModel: Model<DataSourceConfig>;
+    let formModel: Model<FormDefinition>;
+    let releaseModel: Model<ConfigRelease>;
+
+    const record = (key: string, variableMethod: VariableMethod, status = DataSourceConfigStatus.Active) =>
+      configModel.create({
+        key,
+        shortName: key,
+        name: { en: `${key} cohort` },
+        variableMethod,
+        firstDataHolderId: HOLDER_ID,
+        dataHolderIds: [HOLDER_ID],
+        status,
+      });
+
+    const form = (dataSourceKey: string, state: FormDefinitionState, version?: number) =>
+      formModel.create({ dataSourceKey, state, version });
+
+    const release = (dataSourceKey: string, kind: ConfigReleaseKind, status: ConfigReleaseStatus) =>
+      releaseModel.create({ dataSourceKey, kind, status, targetId: 'target', requestedBy: 'dsadmin' });
+
+    beforeEach(async () => {
+      context = getContext();
+      service = context.app.get(DataSourceConfigService);
+      configModel = context.app.get(getModelToken(DataSourceConfig.name));
+      formModel = context.app.get(getModelToken(FormDefinition.name));
+      releaseModel = context.app.get(getModelToken(ConfigRelease.name));
+      await Promise.all([configModel.deleteMany({}), formModel.deleteMany({}), releaseModel.deleteMany({})]);
+      keycloakService.getUsersByRole.mockResolvedValue([]);
+    });
+
+    it('offers the highest released form version and leaves drafts, pending releases and paused sources out', async () => {
+      await record('DIFE', VariableMethod.C);
+      await record('GEMTEX', VariableMethod.A);
+      await record('RKI_PANEL', VariableMethod.B);
+      await record('PAUSED', VariableMethod.C, DataSourceConfigStatus.Paused);
+      await form('DIFE', FormDefinitionState.Released, 1);
+      await form('DIFE', FormDefinitionState.Released, 2);
+      await form('DIFE', FormDefinitionState.Draft);
+      await form('GEMTEX', FormDefinitionState.Released, 1);
+      await release('GEMTEX', ConfigReleaseKind.Template, ConfigReleaseStatus.Pending);
+      await form('RKI_PANEL', FormDefinitionState.Released, 1);
+      await release('RKI_PANEL', ConfigReleaseKind.WaveFile, ConfigReleaseStatus.Released);
+      await form('PAUSED', FormDefinitionState.Released, 1);
+
+      const offered = await service.findOffered();
+
+      expect(offered.map((row) => [row.key, row.formVersion])).toEqual([
+        ['DIFE', 2],
+        ['RKI_PANEL', 1],
+      ]);
+      await expect(service.findOfferedFormVersion('GEMTEX')).resolves.toBeUndefined();
+      await expect(service.findOfferedFormVersion('PAUSED')).resolves.toBeUndefined();
+      await expect(service.findForResearchers('PAUSED')).resolves.toEqual(
+        expect.objectContaining({ key: 'PAUSED', formVersion: 1 }),
+      );
+    });
+
+    it('refuses to switch on until the account, the template and the first form are there', async () => {
+      await record('GEMTEX', VariableMethod.A, DataSourceConfigStatus.InSetup);
+
+      await expect(service.setActive('GEMTEX', true)).rejects.toMatchObject({
+        response: expect.objectContaining({
+          missing: [
+            ReadinessItem.DataSourceAdminAccount,
+            ReadinessItem.VariablesReleased,
+            ReadinessItem.FormVersionReleased,
+          ],
+        }),
+      });
+
+      keycloakService.getUsersByRole.mockResolvedValue([
+        { username: 'dsadmin-gemtex', attributes: { assignedDataSources: ['GEMTEX'] } },
+      ]);
+      await form('GEMTEX', FormDefinitionState.Released, 1);
+      await release('GEMTEX', ConfigReleaseKind.Template, ConfigReleaseStatus.Released);
+
+      const result = await service.setActive('GEMTEX', true);
+
+      expect(result.status).toBe(DataSourceConfigStatus.Active);
+    });
+  },
+);

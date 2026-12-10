@@ -11,6 +11,7 @@ import { Proposal, ProposalDocument } from '../schema/proposal.schema';
 import { ClassTransformOptions, plainToClass } from 'class-transformer';
 import { OutputGroup } from 'src/shared/enums/output-group.enum';
 import { ProposalValidation } from '../enums/porposal-validation.enum';
+import { isConfiguredApplication } from '../utils/legacy-dife.util';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
 import { PdfEngineService } from 'src/modules/pdf-engine/pdf-engine.service';
 import { ProposalGetDto } from '../dto/proposal/proposal.dto';
@@ -155,8 +156,10 @@ export class ProposalPdfService {
 
       dataPrivacyTextForUsage = proposal.userProject.typeOfUse.usage.map((usage) => MiiDataPrivacyText.messages[usage]);
     }
-    if (proposal.userProject.typeOfUse.difeUsage.length !== 0) {
-      const DifeDataPrivacyText = await this.adminConfigService.getDataPrivacyConfig(PlatformIdentifier.DIFE);
+    // Legacy DIfE display (PHASE1-RULES decision 2): the DIfE privacy text belongs to old applications only; an
+    // application to a configured data source (the configured DIfE included) has its own texts in its form.
+    if (!isConfiguredApplication(proposal) && proposal.userProject.typeOfUse.difeUsage?.length) {
+      const DifeDataPrivacyText = await this.adminConfigService.getDataPrivacyConfig(PlatformIdentifier.LegacyDife);
       dataPrivacyTextForUsage.push(DifeDataPrivacyText.messages.all);
     }
     return dataPrivacyTextForUsage.filter(Boolean);

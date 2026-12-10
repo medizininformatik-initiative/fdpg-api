@@ -222,16 +222,23 @@ describe('AdminConfigService', () => {
     it('should return available data sources', async () => {
       const result = await service.getDataSources();
 
-      expect(result).toHaveProperty(PlatformIdentifier.DIFE);
+      expect(result).toHaveProperty(PlatformIdentifier.LegacyDife);
       expect(result).toHaveProperty(PlatformIdentifier.Mii);
 
-      expect(result[PlatformIdentifier.DIFE]).toHaveProperty('title', 'proposal.dife_title');
-      expect(result[PlatformIdentifier.DIFE]).toHaveProperty('description', 'proposal.dife_description');
-      expect(result[PlatformIdentifier.DIFE]).toHaveProperty('externalLink', 'proposal.dife_link');
+      expect(result[PlatformIdentifier.LegacyDife]).toHaveProperty('title', 'proposal.dife_title');
+      expect(result[PlatformIdentifier.LegacyDife]).toHaveProperty('description', 'proposal.dife_description');
+      expect(result[PlatformIdentifier.LegacyDife]).toHaveProperty('externalLink', 'proposal.dife_link');
 
       expect(result[PlatformIdentifier.Mii]).toHaveProperty('title', 'proposal.mii_title');
       expect(result[PlatformIdentifier.Mii]).toHaveProperty('description', 'proposal.mii_description');
       expect(result[PlatformIdentifier.Mii]).toHaveProperty('externalLink', 'proposal.mii_link');
+    });
+
+    it('offers MII to new applications and lists the built-in DIfE only for old ones', async () => {
+      const result = await service.getDataSources();
+
+      expect(result[PlatformIdentifier.Mii].offered).toBe(true);
+      expect(result[PlatformIdentifier.LegacyDife].offered).toBe(false);
     });
   });
 

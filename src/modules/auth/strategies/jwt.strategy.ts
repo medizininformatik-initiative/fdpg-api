@@ -65,13 +65,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       .map((raw) => raw.trim()) // strip whitespace
       .filter(Boolean) // drop empty tokens
       .map((token) => token.toUpperCase()) // normalize
-      .map((upper) => {
-        // find matching key…
-        const key = (Object.keys(PlatformIdentifier) as Array<keyof typeof PlatformIdentifier>).find(
-          (k) => k.toUpperCase() === upper,
-        );
-        return key ? PlatformIdentifier[key] : undefined; // …and map to the enum value
-      })
+      // Matched by the stored value, not the member name: `LegacyDife` holds the value 'DIFE'.
+      .map((upper) => Object.values(PlatformIdentifier).find((value) => value === upper))
       .filter((val): val is PlatformIdentifier => Boolean(val)); // drop non-matches
 
     if (singleKnownRole === Role.FdpgMember && !assignedDataSources.includes(PlatformIdentifier.Mii)) {

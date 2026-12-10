@@ -11,6 +11,7 @@ import { Role } from 'src/shared/enums/role.enum';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
 import { FhirAuthenticationClient } from 'src/modules/fhir/fhir-authentication.client';
 import { LocationService } from 'src/modules/location/service/location.service';
+import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 import { ProposalCrudService } from '../proposal-crud.service';
 import { EventEngineService } from 'src/modules/event-engine/event-engine.service';
 import { SharedService } from 'src/shared/shared.service';
@@ -155,6 +156,7 @@ describeWithMongo(
     CacheModule.register(),
     ProposalCrudService,
     LocationService,
+    { provide: DataSourceConfigService, useValue: { findOfferedFormVersion: jest.fn() } },
     { provide: SharedService, useValue: { deleteProposalWithDependencies: jest.fn() } },
     { provide: EventEngineService, useValue: { handleProposalStatusChange: jest.fn() } },
     { provide: StatusChangeService, useValue: { handleEffects: jest.fn() } },

@@ -68,6 +68,7 @@ export const addLocationPreSaveHook = <TClass, ModelClass extends Document>(
           let expectedCount = 0;
 
           if (Array.isArray(value)) {
+            // Legacy DIfE display (PHASE1-RULES decision 2)
             // Exclude 'DIFE' from validation as it is a special case
             idsToCheck = value.filter((id) => id !== 'DIFE');
             expectedCount = idsToCheck.length;

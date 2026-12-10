@@ -15,13 +15,19 @@ export const DATA_SOURCE_KEY_REGEX = /^[A-Z][A-Z0-9_]{1,11}$/;
 export const RESERVED_DATA_SOURCE_KEYS: readonly string[] = [PlatformIdentifier.Mii];
 
 /**
- * Health Study Hub records with a fixed meaning, by external identifier.
- * The MII record can never become a configured data source. EPIC-Potsdam is the record behind DIfE: it becomes
- * the configured DIfE, and creating it suggests the key `DIFE`.
+ * Key of the configured DIfE (PHASE1-RULES decision 2). It equals the stored value of the retired built-in DIfE
+ * (`PlatformIdentifier.LegacyDife`), which is why old and new are told apart by the field, never by the key.
  */
-export const BUILT_IN_HUB_RECORDS: Readonly<Record<string, PlatformIdentifier>> = {
+export const CONFIGURED_DIFE_KEY = 'DIFE';
+
+/**
+ * Health Study Hub records with a fixed meaning, by external identifier: the built-in MII, or the key the record's
+ * data source gets. The MII record can never become a configured data source. EPIC-Potsdam is the record behind
+ * DIfE: it becomes the configured DIfE, and creating it suggests the key `DIFE`.
+ */
+export const BUILT_IN_HUB_RECORDS: Readonly<Record<string, string>> = {
   'nfdi4health-29863': PlatformIdentifier.Mii,
-  'nfdi4health-9': PlatformIdentifier.DIFE,
+  'nfdi4health-9': CONFIGURED_DIFE_KEY,
 };
 
 /** Upper-cases and trims a key taken from a route or a body. */

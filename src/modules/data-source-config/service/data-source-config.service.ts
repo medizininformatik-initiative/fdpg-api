@@ -2,10 +2,12 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, mongo } from 'mongoose';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { ConfigRelease, ConfigReleaseDocument } from 'src/modules/config-release/schema/config-release.schema';
 import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
 import { DataSourceStatus } from 'src/modules/data-source/enum/data-source-status.enum';
 import { DataSourceService } from 'src/modules/data-source/service/data-source.service';
+import { FormDefinitionState } from 'src/modules/form-definition/enum/form-definition.enum';
 import { FormDefinition, FormDefinitionDocument } from 'src/modules/form-definition/schema/form-definition.schema';
 import { KeycloakService } from 'src/modules/user/keycloak.service';
 import {
@@ -22,12 +24,19 @@ import {
   DataSourceConfigGetDto,
   DataSourceConfigUpdateDto,
   DataSourceKeyAccountDto,
+  OfferedDataSourceDto,
 } from '../dto/data-source-config.dto';
-import { DataSourceConfigStatus } from '../enum/data-source-config.enum';
+import { DataSourceConfigStatus, ReadinessItem, VariableMethod } from '../enum/data-source-config.enum';
 import { DataSourceConfig, DataSourceConfigDocument } from '../schema/data-source-config.schema';
 
 /** A collection that stores a data source's key in its field `dataSourceKey`. */
 type KeyHolderModel = Model<{ dataSourceKey: string }>;
+
+/** The release that page 3 needs, per variable method; Method C needs none (FDPG-26). */
+const VARIABLES_RELEASE_KIND: Partial<Record<VariableMethod, ConfigReleaseKind>> = {
+  [VariableMethod.A]: ConfigReleaseKind.Template,
+  [VariableMethod.B]: ConfigReleaseKind.WaveFile,
+};
 
 /** Roles whose accounts carry data-source keys in `assignedDataSources`. */
 const ROLES_WITH_DATA_SOURCE_KEYS: Role[] = [Role.DataSourceAdmin, Role.DataSourceMember];
@@ -43,15 +52,15 @@ export class DataSourceConfigService {
 
   constructor(
     @InjectModel(DataSourceConfig.name) private readonly configModel: Model<DataSourceConfigDocument>,
-    @InjectModel(FormDefinition.name) formDefinitionModel: Model<FormDefinitionDocument>,
-    @InjectModel(ConfigRelease.name) configReleaseModel: Model<ConfigReleaseDocument>,
+    @InjectModel(FormDefinition.name) private readonly formDefinitionModel: Model<FormDefinitionDocument>,
+    @InjectModel(ConfigRelease.name) private readonly configReleaseModel: Model<ConfigReleaseDocument>,
     private readonly dataHolderService: DataHolderService,
     private readonly dataSourceService: DataSourceService,
     private readonly keycloakService: KeycloakService,
   ) {
     this.keyHolders = [
-      { collection: 'form-definitions', model: formDefinitionModel as unknown as KeyHolderModel },
-      { collection: 'config-releases', model: configReleaseModel as unknown as KeyHolderModel },
+      { collection: 'form-definitions', model: this.formDefinitionModel as unknown as KeyHolderModel },
+      { collection: 'config-releases', model: this.configReleaseModel as unknown as KeyHolderModel },
     ];
   }
 
@@ -240,8 +249,10 @@ export class DataSourceConfigService {
   }
 
   /**
-   * Admin's one "Active" switch (F1). On: `ACTIVE`. Off: `PAUSED`, or `IN_SETUP` for a data source that was never
-   * switched on, so its key stays changeable. FDPG-26 adds the "Before researchers see it" checks to switching on.
+   * Admin's one "Active" switch (F1). On: `ACTIVE`, but only when everything else "Before researchers see it" asks
+   * for is there (FDPG-26); otherwise 409 with the missing items. Off: `PAUSED`, or `IN_SETUP` for a data source that
+   * was never switched on, so its key stays changeable. Pausing takes the data source off page 1; applications that
+   * started with it keep it.
    */
   async setActive(rawKey: string, active: boolean): Promise<DataSourceConfigGetDto> {
     const record = await this.loadRecord(rawKey);
@@ -255,10 +266,191 @@ export class DataSourceConfigService {
       status = DataSourceConfigStatus.Paused;
     }
 
+    if (active && record.status !== DataSourceConfigStatus.Active) {
+      const missing = await this.findMissingBeforeResearchers(record);
+      if (missing.length) {
+        throw new ConflictException({
+          statusCode: 409,
+          message: 'The data source cannot be switched on before researchers can use it',
+          missing,
+        });
+      }
+    }
+
     if (status !== record.status) {
       await this.configModel.updateOne({ key: record.key }, { $set: { status } });
     }
     return this.getByKey(record.key);
+  }
+
+  /**
+   * What "Before researchers see it" still misses, apart from the "Active" switch itself (FDPG-26): a DataSourceAdmin
+   * account with the key, the template (Method A) or a wave file of the data dictionary (Method B) released, and the
+   * first form version released. The releases are read from `config-releases` and `form-definitions`, which the
+   * minimal release writes; the accounts are read from Keycloak, which FDPG does not change (decision 5).
+   */
+  async findMissingBeforeResearchers(
+    record: Pick<DataSourceConfig, 'key' | 'variableMethod'>,
+  ): Promise<ReadinessItem[]> {
+    const [hasAccount, formVersions, variablesReleased] = await Promise.all([
+      this.hasDataSourceAdminAccount(record.key),
+      this.findLatestReleasedFormVersions([record.key]),
+      this.findKeysWithReleasedVariables([record.key]),
+    ]);
+
+    const missing: ReadinessItem[] = [];
+    if (!hasAccount) {
+      missing.push(ReadinessItem.DataSourceAdminAccount);
+    }
+    if (!this.variablesReady(record, variablesReleased)) {
+      missing.push(ReadinessItem.VariablesReleased);
+    }
+    if (!formVersions.has(record.key)) {
+      missing.push(ReadinessItem.FormVersionReleased);
+    }
+    return missing;
+  }
+
+  /**
+   * Page 1 (FDPG-26): every data source researchers can choose now. "Active" is on and the first form version and,
+   * for Method A and B, the template or a wave file are released. The DataSourceAdmin account was checked when Admin
+   * switched the data source on; it is not read from Keycloak on every page view.
+   */
+  async findOffered(): Promise<OfferedDataSourceDto[]> {
+    const records = await this.configModel
+      .find({ status: DataSourceConfigStatus.Active })
+      .sort({ shortName: 1 })
+      .lean();
+    return this.toOffered(records);
+  }
+
+  /**
+   * One configured data source as researchers see it, also while paused, so an application that started with it
+   * still shows its name. A data source in setup, or one with nothing released, is not found.
+   */
+  async findForResearchers(rawKey: string): Promise<OfferedDataSourceDto> {
+    const record = await this.configModel
+      .findOne({
+        key: normalizeDataSourceKey(rawKey),
+        status: { $in: [DataSourceConfigStatus.Active, DataSourceConfigStatus.Paused] },
+      })
+      .lean();
+    const [offered] = record ? await this.toOffered([record]) : [];
+    if (!offered) {
+      throw new NotFoundException(`No data source with the key ${normalizeDataSourceKey(rawKey)} for researchers`);
+    }
+    return offered;
+  }
+
+  /**
+   * The released form version a new application to this data source starts with, or `undefined` while researchers
+   * cannot choose the data source (FDPG-26: page 1 and the API offer the same data sources).
+   */
+  async findOfferedFormVersion(rawKey: string): Promise<number | undefined> {
+    const record = await this.configModel
+      .findOne({ key: normalizeDataSourceKey(rawKey), status: DataSourceConfigStatus.Active })
+      .lean();
+    if (!record) {
+      return undefined;
+    }
+    const [offered] = await this.toOffered([record]);
+    return offered?.formVersion;
+  }
+
+  private async toOffered(records: DataSourceConfig[]): Promise<OfferedDataSourceDto[]> {
+    if (!records.length) {
+      return [];
+    }
+    const keys = records.map((record) => record.key);
+    const [formVersions, variablesReleased] = await Promise.all([
+      this.findLatestReleasedFormVersions(keys),
+      this.findKeysWithReleasedVariables(keys),
+    ]);
+    const ready = records.filter(
+      (record) => formVersions.has(record.key) && this.variablesReady(record, variablesReleased),
+    );
+
+    const holderIds = ready.flatMap((record) => [record.firstDataHolderId, ...(record.dataHolderIds ?? [])]);
+    const [holderNames, hubDetails] = await Promise.all([
+      this.dataHolderService.findNames(holderIds),
+      this.dataSourceService.findDetailsForResearchers(
+        ready.map((record) => record.hubExternalIdentifier).filter(Boolean),
+      ),
+    ]);
+
+    return ready.map((record) => {
+      const hub = record.hubExternalIdentifier ? hubDetails.get(record.hubExternalIdentifier) : undefined;
+      const ids = [...new Set([record.firstDataHolderId, ...(record.dataHolderIds ?? [])])];
+      return {
+        key: record.key,
+        shortName: record.shortName,
+        name: record.name,
+        description: record.description,
+        variableMethod: record.variableMethod,
+        formVersion: formVersions.get(record.key),
+        status: record.status,
+        dataHolders: ids.filter((id) => holderNames.has(id)).map((id) => ({ _id: id, name: holderNames.get(id) })),
+        hubRecord: hub
+          ? {
+              externalIdentifier: hub.externalIdentifier,
+              titles: (hub.titles ?? []).map(({ language, value }) => ({ language, value })),
+              descriptions: (hub.descriptions ?? []).map(({ language, value }) => ({ language, value })),
+              keywords: hub.keywords ?? [],
+            }
+          : undefined,
+      };
+    });
+  }
+
+  /** Method C needs nothing released for page 3; Method A a template, Method B a wave file of the dictionary. */
+  private variablesReady(
+    record: Pick<DataSourceConfig, 'key' | 'variableMethod'>,
+    released: Map<ConfigReleaseKind, Set<string>>,
+  ): boolean {
+    const kind = VARIABLES_RELEASE_KIND[record.variableMethod];
+    return !kind || (released.get(kind)?.has(record.key) ?? false);
+  }
+
+  /** The highest released form version per key. */
+  private async findLatestReleasedFormVersions(keys: string[]): Promise<Map<string, number>> {
+    const rows = await this.formDefinitionModel.aggregate<{ _id: string; version: number }>([
+      {
+        $match: {
+          dataSourceKey: { $in: keys },
+          state: FormDefinitionState.Released,
+          version: { $type: 'number' },
+        },
+      },
+      { $group: { _id: '$dataSourceKey', version: { $max: '$version' } } },
+    ]);
+    return new Map(rows.map((row) => [row._id, row.version]));
+  }
+
+  /** The keys with a released template and with a released wave file. */
+  private async findKeysWithReleasedVariables(keys: string[]): Promise<Map<ConfigReleaseKind, Set<string>>> {
+    const releases = await this.configReleaseModel
+      .find(
+        {
+          dataSourceKey: { $in: keys },
+          status: ConfigReleaseStatus.Released,
+          kind: { $in: Object.values(VARIABLES_RELEASE_KIND) },
+        },
+        { dataSourceKey: 1, kind: 1 },
+      )
+      .lean();
+    const byKind = new Map<ConfigReleaseKind, Set<string>>();
+    for (const release of releases) {
+      if (!byKind.has(release.kind)) {
+        byKind.set(release.kind, new Set());
+      }
+      byKind.get(release.kind).add(release.dataSourceKey);
+    }
+    return byKind;
+  }
+
+  private async hasDataSourceAdminAccount(key: string): Promise<boolean> {
+    const accounts = await this.keycloakService.getUsersByRole(Role.DataSourceAdmin);
+    return accounts.some((account) => parseAssignedDataSources(account.attributes?.assignedDataSources).includes(key));
   }
 
   private async loadRecord(rawKey: string): Promise<DataSourceConfig> {

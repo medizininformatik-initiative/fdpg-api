@@ -80,17 +80,24 @@ export class AdminConfigService {
     );
   }
 
+  /**
+   * The built-in data sources. MII is offered to new applications. DIfE stays in the list, marked `offered: false`,
+   * only so old DIfE applications keep their title in the cart; no new application can take it (FDPG-26).
+   */
   async getDataSources(): Promise<DataSourceDto> {
     const dataSources = {
-      [PlatformIdentifier.DIFE]: {
+      // Legacy DIfE display (PHASE1-RULES decision 2)
+      [PlatformIdentifier.LegacyDife]: {
         title: 'proposal.dife_title',
         description: 'proposal.dife_description',
         externalLink: 'proposal.dife_link',
+        offered: false,
       },
       [PlatformIdentifier.Mii]: {
         title: 'proposal.mii_title',
         description: 'proposal.mii_description',
         externalLink: 'proposal.mii_link',
+        offered: true,
       },
     };
 

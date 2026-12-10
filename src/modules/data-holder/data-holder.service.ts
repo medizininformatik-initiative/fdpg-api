@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { escapeRegExp } from 'lodash';
 import { isValidObjectId, Model } from 'mongoose';
 import { hasLocalizedText } from 'src/shared/dto/localized-text.dto';
+import { LocalizedText } from 'src/shared/schema/localized-text.schema';
 import { DataSource, DataSourceDocument } from '../data-source/schema/data-source.schema';
 import { DataSourceStatus } from '../data-source/enum/data-source-status.enum';
 import { DataSourceConfig, DataSourceConfigDocument } from '../data-source-config/schema/data-source-config.schema';
@@ -78,6 +79,16 @@ export class DataHolderService {
       return false;
     }
     return (await this.dataHolderModel.exists({ _id: id })) !== null;
+  }
+
+  /** The names of the given data holders, by id; unknown ids are left out (page 1, FDPG-26). */
+  async findNames(ids: string[]): Promise<Map<string, LocalizedText>> {
+    const validIds = [...new Set(ids)].filter((id) => isValidObjectId(id));
+    if (!validIds.length) {
+      return new Map();
+    }
+    const holders = await this.dataHolderModel.find({ _id: { $in: validIds } }, { name: 1 }).lean();
+    return new Map(holders.map((holder) => [String(holder._id), holder.name]));
   }
 
   /** A contributor taken over must come from that Hub record, under the same name. */

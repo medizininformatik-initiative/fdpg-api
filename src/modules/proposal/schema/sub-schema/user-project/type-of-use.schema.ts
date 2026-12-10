@@ -10,6 +10,7 @@ export class TypeOfUse {
   @Prop([String])
   usage: ProposalTypeOfUse[];
 
+  // Legacy DIfE display (PHASE1-RULES decision 2)
   @Prop([String])
   difeUsage: DIFEProposalTypeOfUse[];
 

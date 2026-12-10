@@ -18,6 +18,7 @@ export type VariableSelectionDataDocument = VariableSelectionData & Document;
 
 @Schema()
 export class VariableSelectionData {
+  // Legacy DIfE display (PHASE1-RULES decision 2)
   @Prop({
     type: DifeVariableSelectionDataSchema,
     default: {},

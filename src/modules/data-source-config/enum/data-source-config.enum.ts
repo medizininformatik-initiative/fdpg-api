@@ -16,3 +16,16 @@ export enum DataSourceConfigStatus {
   /** Switched off by Admin: gone from page 1; started applications keep it. */
   Paused = 'PAUSED',
 }
+
+/**
+ * What "Before researchers see it" asks of a data source besides "Active" (FDPG-26). Switching on is refused while
+ * one is missing.
+ */
+export enum ReadinessItem {
+  /** A Keycloak account with role DataSourceAdmin and the key in `assignedDataSources`. */
+  DataSourceAdminAccount = 'DATA_SOURCE_ADMIN_ACCOUNT',
+  /** Method A: a released template. Method B: a released wave file of the data dictionary. Method C needs none. */
+  VariablesReleased = 'VARIABLES_RELEASED',
+  /** The first form version is released. */
+  FormVersionReleased = 'FORM_VERSION_RELEASED',
+}

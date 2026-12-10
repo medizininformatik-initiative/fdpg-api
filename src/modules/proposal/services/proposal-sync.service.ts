@@ -7,6 +7,7 @@ import { AcptPluginClient } from '../../app/acpt-plugin/acpt-plugin.client';
 import { LocationService } from '../../location/service/location.service';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { Role } from 'src/shared/enums/role.enum';
+import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
 import { ProposalType } from '../enums/proposal-type.enum';
 import { SyncStatus } from '../enums/sync-status.enum';
 import { ProposalStatus } from '../enums/proposal-status.enum';
@@ -535,8 +536,9 @@ export class ProposalSyncService {
     locationIdentifier: string,
     type: 'miiLocation' | 'instituteName' = 'miiLocation',
   ): Promise<string | null> {
-    // Special case: DIFE is not in the locations API, use it as-is
-    if (locationIdentifier === 'DIFE') {
+    // Legacy DIfE display (PHASE1-RULES decision 2): an old DIfE registration lists `DIFE` among its locations.
+    // DIFE is not in the locations API, so it is used as-is; re-syncing the registration keeps it on the website.
+    if (locationIdentifier === PlatformIdentifier.LegacyDife) {
       const existingId = await this.acptPluginClient.findLocationByName('DIFE');
 
       if (existingId) {

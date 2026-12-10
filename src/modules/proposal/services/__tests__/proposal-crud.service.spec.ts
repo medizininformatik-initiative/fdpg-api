@@ -29,6 +29,7 @@ import { ProposalSyncService } from '../proposal-sync.service';
 import { LocationService } from 'src/modules/location/service/location.service';
 import { ProposalType } from '../../enums/proposal-type.enum';
 import { mergeProposal } from '../../utils/merge-proposal.util';
+import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 
 class ProposalModel {
   constructor(data) {
@@ -165,6 +166,12 @@ describe('ProposalCrudService', () => {
           provide: LocationService,
           useValue: {
             findById: jest.fn().mockImplementation(() => undefined),
+          },
+        },
+        {
+          provide: DataSourceConfigService,
+          useValue: {
+            findOfferedFormVersion: jest.fn(),
           },
         },
       ],

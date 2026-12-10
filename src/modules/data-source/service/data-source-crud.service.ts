@@ -91,6 +91,25 @@ export class DataSourceCrudService {
     }
   }
 
+  /**
+   * What page 1 shows of the given Hub records under "More info" (FDPG-26): titles, descriptions and keywords. A
+   * withdrawn record is left out, so its data source shows only what Admin wrote.
+   */
+  async findDetailsForResearchers(
+    externalIdentifiers: string[],
+  ): Promise<Pick<DataSource, 'externalIdentifier' | 'titles' | 'descriptions' | 'keywords'>[]> {
+    if (!externalIdentifiers.length) {
+      return [];
+    }
+    return this.dataSourceModel
+      .find(
+        { externalIdentifier: { $in: externalIdentifiers }, withdrawnAt: { $exists: false } },
+        { externalIdentifier: 1, titles: 1, descriptions: 1, keywords: 1 },
+      )
+      .lean()
+      .exec();
+  }
+
   /** The withdrawn records among the given external identifiers, with only the identifier and the date. */
   async findWithdrawn(
     externalIdentifiers: string[],
