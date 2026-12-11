@@ -74,4 +74,5 @@ export enum HistoryEventType {
   // Misc
   ProjectAssigneChange = 'FDPG_PROJECT_ASSIGNEE_CHANGE',
   ProjectComponentsChange = 'FDPG_PROJECT_COMPONENTS_CHANGE',
+  LocationProjectComponentsChange = 'LOCATION_PROJECT_COMPONENTS_CHANGE',
 }

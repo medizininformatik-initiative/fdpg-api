@@ -1,4 +1,5 @@
-import { Exclude, Expose } from 'class-transformer';
+import { Exclude, Expose, Type } from 'class-transformer';
+import { ProjectComponentDataAmountDto } from '../project-component-data-amount.dto';
 import { ExposeId } from 'src/shared/decorators/transform/expose-id.decorator';
 
 @Exclude()
@@ -14,6 +15,10 @@ export class UacApprovalGetDto {
 
   @Expose()
   projectComponentIds?: string[];
+
+  @Expose()
+  @Type(() => ProjectComponentDataAmountDto)
+  projectComponentDataAmounts?: ProjectComponentDataAmountDto[];
 
   @ExposeId()
   _id: string;

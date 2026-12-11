@@ -290,10 +290,14 @@ describe('addLocationVoteUtil', () => {
       vote.value = true;
       vote.dataAmount = 100;
       vote.projectComponentIds = [ID_A];
+      vote.projectComponentDataAmounts = [{ projectComponentId: ID_A, dataAmount: 60 }];
 
       addDizConditionApproval(proposal, request.user, vote);
 
       expect(proposal.uacApprovals[0].projectComponentIds).toEqual([ID_A]);
+      expect(proposal.uacApprovals[0].projectComponentDataAmounts).toEqual([
+        { projectComponentId: ID_A, dataAmount: 60 },
+      ]);
     });
 
     it('addDizApprovalWithCondition stores the ids with the conditional approval', () => {
@@ -302,10 +306,14 @@ describe('addLocationVoteUtil', () => {
       vote.value = true;
       vote.dataAmount = 100;
       vote.projectComponentIds = [ID_A];
+      vote.projectComponentDataAmounts = [{ projectComponentId: ID_A, dataAmount: 60 }];
 
       addDizApprovalWithCondition(proposal, 'UKL', vote, 'Anonymised only');
 
       expect(proposal.conditionalApprovals[0].projectComponentIds).toEqual([ID_A]);
+      expect(proposal.conditionalApprovals[0].projectComponentDataAmounts).toEqual([
+        { projectComponentId: ID_A, dataAmount: 60 },
+      ]);
     });
 
     it.each([true, false])('addDizConditionReview keeps the ids when FDPG decides %p', (decision) => {
@@ -370,6 +378,79 @@ describe('addLocationVoteUtil', () => {
       expect(condition.reviewedAt).toBeDefined();
       expect(condition.reviewedByOwnerId).toEqual(request.user.userId);
       expect(proposal.requestedButExcludedLocations).toEqual([condition.location]);
+    });
+  });
+
+  // totalPromisedDataAmount adds every site's patients once. Signing appends a site's accepted conditional
+  // approval to uacApprovals as well (add-contract-sign.util.ts), so that site has an entry in both arrays.
+  describe('totalPromisedDataAmount counts each site once', () => {
+    const reviewedAt = new Date('2026-12-01T09:00:00.000Z');
+    const acceptedCondition = (location: string, dataAmount: number) =>
+      ({ location, dataAmount, isAccepted: true, reviewedAt }) as any as ConditionalApproval;
+    const openCondition = (location: string, dataAmount: number) =>
+      ({ location, dataAmount, isAccepted: false }) as any as ConditionalApproval;
+    const approval = (location: string, dataAmount: number, isContractSigned = false) =>
+      ({ location, dataAmount, isContractSigned }) as any;
+
+    const answerAsUkf = (proposal: ProposalDocument, dataAmount: number) => {
+      const request = getRequest();
+      request.user.miiLocation = 'UKF';
+      const vote = new SetDizConditionApprovalDto();
+      vote.value = true;
+      vote.dataAmount = dataAmount;
+      addDizConditionApproval(proposal, request.user, vote);
+    };
+
+    it('counts a signed site with an accepted condition once when another site answers', () => {
+      const proposal = getProposalDocument();
+      proposal.requestedData = { desiredDataAmount: 200 } as any;
+      proposal.conditionalApprovals = [acceptedCondition('UKT', 100)];
+      proposal.uacApprovals = [approval('UKT', 100, true)];
+
+      answerAsUkf(proposal, 50);
+
+      expect(proposal.totalPromisedDataAmount).toEqual(150);
+      expect(addFdpgTaskAndReturnId).not.toHaveBeenCalledWith(proposal, FdpgTaskType.DataAmountReached);
+    });
+
+    it('counts a signed site with an accepted condition once when FDPG accepts another condition', () => {
+      const proposal = getProposalDocument();
+      proposal.conditionalApprovals = [acceptedCondition('UKT', 100)];
+      proposal.uacApprovals = [approval('UKT', 100, true)];
+      const condition = new ConditionalApproval();
+      condition.location = 'UKF';
+      condition.dataAmount = 50;
+
+      addDizConditionReview(proposal, condition, true, getRequest().user);
+
+      expect(proposal.totalPromisedDataAmount).toEqual(150);
+    });
+
+    it('counts a site that has only an approval', () => {
+      const proposal = getProposalDocument();
+      proposal.uacApprovals = [approval('UKT', 100, true)];
+
+      answerAsUkf(proposal, 50);
+
+      expect(proposal.totalPromisedDataAmount).toEqual(150);
+    });
+
+    it('does not count a site whose condition FDPG has not accepted yet', () => {
+      const proposal = getProposalDocument();
+      proposal.conditionalApprovals = [openCondition('UKT', 100)];
+
+      answerAsUkf(proposal, 50);
+
+      expect(proposal.totalPromisedDataAmount).toEqual(50);
+    });
+
+    it('counts a site with an accepted condition that has not signed once', () => {
+      const proposal = getProposalDocument();
+      proposal.conditionalApprovals = [acceptedCondition('UKT', 100)];
+
+      answerAsUkf(proposal, 50);
+
+      expect(proposal.totalPromisedDataAmount).toEqual(150);
     });
   });
 });

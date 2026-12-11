@@ -106,6 +106,7 @@ export const addDizConditionApproval = (proposal: Proposal, user: IRequestUser, 
       dataAmount: vote.dataAmount,
       isContractSigned: false,
       projectComponentIds: vote.projectComponentIds,
+      projectComponentDataAmounts: vote.projectComponentDataAmounts,
     };
 
     (uacApproval as UacApproval).createdAt = new Date();
@@ -167,6 +168,7 @@ export const addDizApprovalWithCondition = (
     conditionReasoning: conditionReasoning,
     fdpgTaskId,
     projectComponentIds: vote.projectComponentIds,
+    projectComponentDataAmounts: vote.projectComponentDataAmounts,
   };
 
   (conditionalApproval as ConditionalApproval).createdAt = new Date();
@@ -241,11 +243,17 @@ export const addDizConditionReview = (
 };
 
 const calculateDataAmount = (proposal: Proposal) => {
+  const acceptedConditions = proposal.conditionalApprovals.filter(
+    (conditionalApproval) => conditionalApproval.isAccepted && conditionalApproval.reviewedAt,
+  );
+  // Signing appends an accepted conditional approval to uacApprovals as well (add-contract-sign.util.ts). Count
+  // such a location once, through its conditional approval.
+  const locationsWithAcceptedCondition = new Set(acceptedConditions.map((condition) => condition.location));
   const uacApprovalAmount = proposal.uacApprovals
+    .filter((approval) => !locationsWithAcceptedCondition.has(approval.location))
     .map((approval) => approval.dataAmount)
     .reduce((acc, cur) => acc + cur, 0);
-  const conditionalApprovalAmount = proposal.conditionalApprovals
-    .filter((conditionalApproval) => conditionalApproval.isAccepted && conditionalApproval.reviewedAt)
+  const conditionalApprovalAmount = acceptedConditions
     .map((conditionalApproval) => conditionalApproval.dataAmount)
     .reduce((acc, cur) => acc + cur, 0);
 

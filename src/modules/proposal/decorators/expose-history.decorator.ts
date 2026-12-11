@@ -62,6 +62,7 @@ export const ExposeHistory = () => (target: object, propertyKey: string) => {
       ].includes(event.type);
       const isProjectAssigneeChangeEvent = event.type === HistoryEventType.ProjectAssigneChange;
       const isProjectComponentsChangeEvent = event.type === HistoryEventType.ProjectComponentsChange;
+      const isLocationProjectComponentsChangeEvent = event.type === HistoryEventType.LocationProjectComponentsChange;
 
       const dataDeliveryEvent = dataDeliveryHistoryVisibility.find(
         (dataDeliveryEventVisibility) => dataDeliveryEventVisibility.event === event.type,
@@ -85,6 +86,19 @@ export const ExposeHistory = () => (target: object, propertyKey: string) => {
 
       if (isProjectAssigneeChangeEvent || isProjectComponentsChangeEvent) {
         return [Role.FdpgMember, Role.DataSourceMember].includes(user.singleKnownRole);
+      }
+
+      // A location changed its project components: FDPG sees it for every location, the location's own DIZ and
+      // UAC members see it for their location only.
+      if (isLocationProjectComponentsChangeEvent) {
+        if ([Role.FdpgMember, Role.DataSourceMember].includes(user.singleKnownRole)) {
+          return true;
+        }
+        return (
+          [Role.DizMember, Role.UacMember].includes(user.singleKnownRole) &&
+          !!event.location &&
+          event.location === user.miiLocation
+        );
       }
 
       return event.location ? event.location === user.miiLocation : true;

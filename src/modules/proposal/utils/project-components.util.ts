@@ -3,7 +3,6 @@ import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.
 import { ValidationErrorInfo } from 'src/shared/dto/validation/validation-error-info.dto';
 import { BadRequestError } from 'src/shared/enums/bad-request-error.enum';
 import type { ProjectComponentGetDto } from '../dto/proposal/project-component.dto';
-import type { SetDizConditionApprovalDto } from '../dto/set-diz-condition-approval.dto';
 import type { SetProjectComponentsDto } from '../dto/set-project-components.dto';
 import { ProposalStatus } from '../enums/proposal-status.enum';
 import { DIFEProposalTypeOfUse, ProposalTypeOfUse } from '../enums/proposal-type-of-use.enum';
@@ -42,9 +41,20 @@ interface StoredProjectComponent {
   crossedOut?: boolean;
 }
 
+interface ProjectComponentDataAmountEntry {
+  projectComponentId: string;
+  dataAmount: number;
+}
+
 interface LocationAnswer {
   location: string;
   projectComponentIds?: string[];
+  projectComponentDataAmounts?: ProjectComponentDataAmountEntry[];
+}
+
+export interface NormalisedProjectComponentAnswer {
+  projectComponentIds: string[];
+  projectComponentDataAmounts: ProjectComponentDataAmountEntry[];
 }
 
 interface ProposalTypeOfUseSource {
@@ -71,12 +81,24 @@ const throwInvalid = (code: BadRequestError, property: string, constraint: strin
 const throwInvalidList = (constraint: string, message: string): never =>
   throwInvalid(BadRequestError.ProjectComponentsInvalid, 'projectComponents', constraint, message);
 
-const throwInvalidSelection = (constraint: string, message: string): never =>
-  throwInvalid(BadRequestError.ProjectComponentSelectionInvalid, 'projectComponentIds', constraint, message);
+const throwInvalidAnswer = (constraint: string, message: string): never =>
+  throwInvalid(BadRequestError.ProjectComponentSelectionInvalid, 'projectComponentDataAmounts', constraint, message);
 
 const getLocationAnswer = (proposal: ProposalWithProjectComponents, location: string): LocationAnswer | undefined =>
   proposal.conditionalApprovals?.find((answer) => answer.location === location) ??
   proposal.uacApprovals?.find((answer) => answer.location === location);
+
+/**
+ * Every answer of a location, in conditionalApprovals and uacApprovals. Signing copies a conditional approval
+ * into uacApprovals, so a signed location with a condition has one entry in each array.
+ */
+export const getLocationAnswers = <C extends LocationAnswer, U extends LocationAnswer>(
+  proposal: { conditionalApprovals?: C[]; uacApprovals?: U[] },
+  location: string,
+): Array<C | U> => [
+  ...(proposal.conditionalApprovals ?? []).filter((answer) => answer.location === location),
+  ...(proposal.uacApprovals ?? []).filter((answer) => answer.location === location),
+];
 
 /** The ticked types of use in English, MII first. `usage` counts only for MII projects, `difeUsage` only for DIfE. */
 export const buildInitialProjectComponentNames = (proposal: ProposalTypeOfUseSource): string[] => {
@@ -177,58 +199,91 @@ export const validateProjectComponentsUpdate = (
 };
 
 /**
- * Checks the project components a DIZ member ticked in "Please, process the UAC conditions".
- * Returns undefined for a decline, otherwise the ids without duplicates in the order of the list.
- * Must run before the location's current answer is replaced: a crossed-out entry stays selectable
- * only when that answer already contains it.
+ * Checks the project components a DIZ member ticked, each with its patient number, in "Please, process the UAC
+ * conditions" or in a later change of the components only. Must run before the location's current answer is
+ * replaced: a crossed-out entry stays selectable only when that answer already contains it.
+ * Each number must be a whole number of at least 1 and not more than the location's total (decision D1).
+ * Returns both lists in the order of the project's list.
  */
-export const normaliseDizProjectComponentSelection = (
+export const normaliseProjectComponentAnswer = (
   proposal: ProposalWithProjectComponents,
   location: string,
-  vote: Pick<SetDizConditionApprovalDto, 'value' | 'projectComponentIds'>,
-): string[] | undefined => {
-  if (vote.value !== true) {
-    return undefined;
-  }
-
+  entries: ReadonlyArray<ProjectComponentDataAmountEntry> | undefined,
+  total: number | undefined,
+): NormalisedProjectComponentAnswer => {
   const components = proposal.projectComponents ?? [];
   const componentsById = new Map(components.map((component) => [String(component._id), component]));
-  const selectedIds = new Set((vote.projectComponentIds ?? []).map(String));
+  const amountsById = new Map<string, number>();
+
+  for (const { projectComponentId, dataAmount } of entries ?? []) {
+    const id = String(projectComponentId);
+    if (amountsById.has(id)) {
+      throwInvalidAnswer('projectComponentDuplicateId', `Project component ${id} is listed more than once`);
+    }
+    amountsById.set(id, dataAmount);
+  }
 
   const hasActiveComponent = components.some((component) => !component.crossedOut);
-  const hasActiveSelection = [...selectedIds].some(
+  const hasActiveSelection = [...amountsById.keys()].some(
     (id) => componentsById.has(id) && !componentsById.get(id).crossedOut,
   );
   if (hasActiveComponent && !hasActiveSelection) {
-    throwInvalidSelection(
+    throwInvalidAnswer(
       'projectComponentActiveRequired',
       'Select at least one project component that is not crossed out',
     );
   }
 
-  const storedIds = new Set(getLocationAnswer(proposal, location)?.projectComponentIds ?? []);
-  for (const id of selectedIds) {
+  const storedIds = new Set((getLocationAnswer(proposal, location)?.projectComponentIds ?? []).map(String));
+  for (const [id, dataAmount] of amountsById) {
     const component = componentsById.get(id);
     if (!component) {
-      throwInvalidSelection('projectComponentUnknown', `Project component ${id} does not exist`);
+      throwInvalidAnswer('projectComponentUnknown', `Project component ${id} does not exist`);
     }
     if (component.crossedOut && !storedIds.has(id)) {
-      throwInvalidSelection(
-        'projectComponentCrossedOut',
-        `Project component ${id} is crossed out and cannot be selected`,
+      throwInvalidAnswer('projectComponentCrossedOut', `Project component ${id} is crossed out and cannot be selected`);
+    }
+    if (!Number.isInteger(dataAmount) || dataAmount < 1) {
+      throwInvalidAnswer(
+        'projectComponentDataAmountInvalid',
+        `The patient number of project component ${id} must be a whole number of at least 1`,
+      );
+    }
+    if (typeof total === 'number' && dataAmount > total) {
+      throwInvalidAnswer(
+        'projectComponentDataAmountAboveTotal',
+        `The patient number of project component ${id} must not be higher than the data amount ${total}`,
       );
     }
   }
 
-  return components.map((component) => String(component._id)).filter((id) => selectedIds.has(id));
+  const projectComponentIds = components.map((component) => String(component._id)).filter((id) => amountsById.has(id));
+  return {
+    projectComponentIds,
+    projectComponentDataAmounts: projectComponentIds.map((projectComponentId) => ({
+      projectComponentId,
+      dataAmount: amountsById.get(projectComponentId),
+    })),
+  };
 };
 
-/** The CSV cell of a location: the names it ticked in list order, crossed-out entries marked. */
+/**
+ * The CSV cell of a location: the names it ticked in list order, crossed-out entries marked, each followed by its
+ * patient number when the answer has numbers (decision D5): `Alpha (120); Beta (removed) (80)`.
+ */
 export const formatProjectComponentsForCsv = (proposal: ProposalWithProjectComponents, location: string): string => {
-  const tickedIds = new Set(getLocationAnswer(proposal, location)?.projectComponentIds ?? []);
+  const answer = getLocationAnswer(proposal, location);
+  const tickedIds = new Set((answer?.projectComponentIds ?? []).map(String));
+  const amountsById = Array.isArray(answer?.projectComponentDataAmounts)
+    ? new Map(answer.projectComponentDataAmounts.map((entry) => [String(entry.projectComponentId), entry.dataAmount]))
+    : undefined;
 
   return (proposal.projectComponents ?? [])
     .filter((component) => tickedIds.has(String(component._id)))
-    .map((component) => (component.crossedOut ? component.name + PROJECT_COMPONENT_REMOVED_SUFFIX : component.name))
+    .map((component) => {
+      const name = component.crossedOut ? component.name + PROJECT_COMPONENT_REMOVED_SUFFIX : component.name;
+      const dataAmount = amountsById?.get(String(component._id));
+      return dataAmount === undefined ? name : `${name} (${dataAmount})`;
+    })
     .join(PROJECT_COMPONENTS_CSV_SEPARATOR);
 };

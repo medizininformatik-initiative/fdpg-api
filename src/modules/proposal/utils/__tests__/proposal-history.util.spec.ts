@@ -27,6 +27,7 @@ import {
   addHistoryItemForCanceledDelivery,
   addHistoryItemForForwardedDelivery,
   addHistoryItemForDataDeliveryConcluded,
+  addHistoryItemForLocationProjectComponentsChange,
 } from '../proposal-history.util';
 import { DueDateEnum } from '../../enums/due-date.enum';
 import { DeliveryAcceptance } from '../../enums/data-delivery.enum';
@@ -219,6 +220,22 @@ describe('ProposalHistoryUtil', () => {
 
       const expectedType = HistoryEventType.FdpgLocationVoteReverted;
       expect(proposal.history[0].type).toBe(expectedType);
+    });
+  });
+
+  describe('addHistoryItemForLocationProjectComponentsChange', () => {
+    it('adds the event with the location of the DIZ member and no data', () => {
+      const request = getRequest();
+      request.user.singleKnownRole = Role.DizMember;
+      request.user.miiLocation = 'UKT';
+      const proposal = getProposalDocument();
+
+      addHistoryItemForLocationProjectComponentsChange(proposal, request.user);
+
+      expect(proposal.history).toHaveLength(1);
+      expect(proposal.history[0].type).toBe(HistoryEventType.LocationProjectComponentsChange);
+      expect(proposal.history[0].location).toBe('UKT');
+      expect(proposal.history[0].data).toEqual({});
     });
   });
 
