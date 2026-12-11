@@ -79,6 +79,11 @@ export class RegistrationFormCopyService {
       // Legacy DIfE display (PHASE1-RULES decision 2): the old DIfE serial has a unique index. Old DIfE applications
       // cannot be copied, but clearing it keeps a stale serial on any other application from breaking the copy.
       dataSourceLocaleId: undefined,
+      // The final-check statements belong to the hand-ins of the application, not to its registration (FDPG-6).
+      finalCheckConfirmations: undefined,
+      // A registering form takes no configured data source in delivery A (FDPG-26), so it is registered as today:
+      // the API would refuse every save of a copy that held one, and the copy needs no final check (FDPG-6).
+      configuredDataSources: undefined,
       type: ProposalType.RegisteringForm,
       registerInfo: {
         isInternalRegistration: true,

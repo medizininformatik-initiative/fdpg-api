@@ -47,6 +47,7 @@ import { SyncDeliveryInfoCronService } from './cron/sync-delivery-info-cron.serv
 import { RegistrationFormCrudService } from './services/registration-form-crud.service';
 import { RegistrationFormPublicationService } from './services/registration-form-publication.service';
 import { RegistrationFormReportService } from './services/registration-form-report.service';
+import { GuideModule } from '../guide/guide.module';
 @Module({
   imports: [
     LocationModule,
@@ -72,6 +73,7 @@ import { RegistrationFormReportService } from './services/registration-form-repo
     AdminModule,
     ProposalFormModule,
     DataSourceConfigModule,
+    GuideModule,
   ],
   controllers: [
     ProposalCrudController,

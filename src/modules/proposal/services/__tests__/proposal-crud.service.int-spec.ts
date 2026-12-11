@@ -24,6 +24,10 @@ import { BadRequestException } from '@nestjs/common';
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 import { ProposalType } from '../../enums/proposal-type.enum';
 import { LEGACY_DIFE_NOT_OFFERED_MESSAGE, LEGACY_DIFE_READ_ONLY_MESSAGE } from '../../utils/legacy-dife.util';
+import { GuideService } from 'src/modules/guide/guide.service';
+import { GuideVersion, GuideVersionSchema } from 'src/modules/guide/schema/guide-version.schema';
+import { GuideBlockType } from 'src/modules/guide/enum/guide.enum';
+import { ConflictException } from '@nestjs/common';
 
 // Mock services
 const mockEventEngineService = {
@@ -74,6 +78,10 @@ describeWithMongo(
         useFactory: getProposalSchemaFactory,
         inject: [getModelToken(Location.name)],
       },
+      {
+        name: GuideVersion.name,
+        useFactory: () => GuideVersionSchema,
+      },
     ]),
     CacheModule.register(),
     ProposalCrudService,
@@ -88,6 +96,7 @@ describeWithMongo(
     { provide: KeycloakClient, useValue: { obtainToken: jest.fn() } },
     { provide: StorageService, useValue: mockStorageService },
     { provide: DataSourceConfigService, useValue: mockDataSourceConfigService },
+    GuideService,
   ],
   (getContext) => {
     let context: MongoTestContext;
@@ -486,6 +495,148 @@ describeWithMongo(
         expect(stored.selectedDataSources).toEqual([]);
         expect(stored.configuredDataSources[0].answers).toEqual({ q: 'text' });
         expect(stored.dataSourceLocaleId).toBeUndefined();
+      });
+    });
+
+    describe('the hand-in of a configured application on page 9 (FDPG-6)', () => {
+      const configuredParts = [{ key: 'GEMTEX', formVersion: 3, answers: {} }];
+      let guideService: GuideService;
+      let guideVersionModel: Model<GuideVersion>;
+
+      const createConfiguredDraft = async (projectAbbreviation: string) => {
+        const created = await proposalCrudService.create(
+          {
+            projectAbbreviation,
+            status: ProposalStatus.Draft,
+            selectedDataSources: [],
+            configuredDataSources: configuredParts,
+          } as any,
+          mockUser,
+        );
+        return created._id.toString();
+      };
+
+      const handIn = (id: string, finalCheck: unknown, body: Record<string, unknown> = {}) =>
+        proposalCrudService.update(
+          id,
+          { _id: id, status: ProposalStatus.FdpgCheck, selectedDataSources: [], finalCheck, ...body } as any,
+          mockUser,
+        );
+
+      /** Releases one guide version with two statements and returns their ids. */
+      const releaseStatements = async (): Promise<string[]> => {
+        await guideService.saveDraft(
+          {
+            blocks: [{ type: GuideBlockType.Heading, text: { de: 'Leitfaden', en: 'Guide' } }],
+            statements: [
+              { text: { de: '<p>Ja</p>', en: '<p>Yes</p>' } },
+              { text: { de: '<p>Auch</p>', en: '<p>Also</p>' } },
+            ],
+          },
+          { userId: 'admin' },
+        );
+        const released = await guideService.deployDraft({ userId: 'admin' });
+        return released.statements.map((statement) => statement.statementId);
+      };
+
+      beforeEach(async () => {
+        guideService = context.app.get<GuideService>(GuideService);
+        guideVersionModel = context.app.get<Model<GuideVersion>>(getModelToken(GuideVersion.name));
+        await guideVersionModel.deleteMany({});
+      });
+
+      it('stores the confirmed statements with the application when every statement is ticked', async () => {
+        const ids = await releaseStatements();
+        const id = await createConfiguredDraft('CONF-HANDIN-OK');
+
+        const result = await handIn(id, { guideVersion: 1, confirmedStatementIds: ids });
+
+        const stored = await proposalModel.findById(id).lean();
+        expect(stored.status).toBe(ProposalStatus.FdpgCheck);
+        expect(stored.finalCheckConfirmations).toHaveLength(1);
+        expect(stored.finalCheckConfirmations[0]).toEqual(
+          expect.objectContaining({
+            guideVersion: 1,
+            confirmedBy: mockUser.userId,
+            statements: [
+              expect.objectContaining({ statementId: ids[0], text: { de: '<p>Ja</p>', en: '<p>Yes</p>' } }),
+              expect.objectContaining({ statementId: ids[1], text: { de: '<p>Auch</p>', en: '<p>Also</p>' } }),
+            ],
+          }),
+        );
+        expect(stored).not.toHaveProperty('finalCheck');
+        expect(result.finalCheckConfirmations).toHaveLength(1);
+      });
+
+      it('refuses the hand-in while a statement is not ticked, and keeps the draft as it was', async () => {
+        const ids = await releaseStatements();
+        const id = await createConfiguredDraft('CONF-HANDIN-MISSING');
+
+        for (const finalCheck of [undefined, { guideVersion: 1, confirmedStatementIds: [ids[0]] }]) {
+          await expect(handIn(id, finalCheck)).rejects.toThrow();
+        }
+        // Dropping the data source in the same call does not get round the check.
+        await expect(
+          handIn(id, { guideVersion: 1, confirmedStatementIds: [] }, { configuredDataSources: [] }),
+        ).rejects.toThrow(BadRequestException);
+
+        const stored = await proposalModel.findById(id).lean();
+        expect(stored.status).toBe(ProposalStatus.Draft);
+        expect(stored.configuredDataSources).toHaveLength(1);
+        expect(stored.finalCheckConfirmations).toBeUndefined();
+      });
+
+      it('refuses the hand-in with 409 when the statements changed since page 9 was opened', async () => {
+        const ids = await releaseStatements();
+        await releaseStatements();
+        const id = await createConfiguredDraft('CONF-HANDIN-OLD');
+
+        await expect(handIn(id, { guideVersion: 1, confirmedStatementIds: ids })).rejects.toThrow(ConflictException);
+        expect((await proposalModel.findById(id).lean()).status).toBe(ProposalStatus.Draft);
+      });
+
+      it('hands in without a confirmation while no statements are released', async () => {
+        const id = await createConfiguredDraft('CONF-HANDIN-NONE');
+
+        await handIn(id, { confirmedStatementIds: [] });
+
+        const stored = await proposalModel.findById(id).lean();
+        expect(stored.status).toBe(ProposalStatus.FdpgCheck);
+        expect(stored.finalCheckConfirmations).toBeUndefined();
+      });
+
+      it('refuses creating a configured application that is handed in at once, and stores nothing', async () => {
+        await expect(
+          proposalCrudService.create(
+            {
+              projectAbbreviation: 'CONF-SUBMIT-NEW',
+              status: ProposalStatus.FdpgCheck,
+              selectedDataSources: [],
+              configuredDataSources: configuredParts,
+            } as any,
+            mockUser,
+          ),
+        ).rejects.toThrow('on page 9');
+        expect(await proposalModel.countDocuments({ projectAbbreviation: 'CONF-SUBMIT-NEW' })).toBe(0);
+      });
+
+      it('leaves the hand-in of an MII application as today, also with released statements', async () => {
+        await releaseStatements();
+        const created = await proposalCrudService.create(
+          { projectAbbreviation: 'MII-SUBMIT-PUT', status: ProposalStatus.Draft, selectedDataSources: ['MII'] } as any,
+          mockUser,
+        );
+        const id = created._id.toString();
+
+        await proposalCrudService.update(
+          id,
+          { _id: id, status: ProposalStatus.FdpgCheck, selectedDataSources: ['MII'] } as any,
+          mockUser,
+        );
+
+        const stored = await proposalModel.findById(id).lean();
+        expect(stored.status).toBe(ProposalStatus.FdpgCheck);
+        expect(stored.finalCheckConfirmations).toBeUndefined();
       });
     });
   },

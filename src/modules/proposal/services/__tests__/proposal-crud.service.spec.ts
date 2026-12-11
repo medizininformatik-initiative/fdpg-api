@@ -1,4 +1,5 @@
 import { getModelToken } from '@nestjs/mongoose';
+import { GuideService } from 'src/modules/guide/guide.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Model } from 'mongoose';
 import { EventEngineService } from 'src/modules/event-engine/event-engine.service';
@@ -172,6 +173,12 @@ describe('ProposalCrudService', () => {
           provide: DataSourceConfigService,
           useValue: {
             findOfferedFormVersion: jest.fn(),
+          },
+        },
+        {
+          provide: GuideService,
+          useValue: {
+            confirmFinalCheck: jest.fn(),
           },
         },
       ],

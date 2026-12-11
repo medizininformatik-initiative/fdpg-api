@@ -59,6 +59,8 @@ import { DataDeliveryGetDto } from './data-delivery/data-delivery.dto';
 import { ProjectAssigneeDto } from './project-assignee.dto';
 import { ProjectComponentGetDto } from './project-component.dto';
 import { ConfiguredDataSourcePartDto } from './configured-data-source-part.dto';
+import { FinalCheckConfirmationGetDto } from './final-check-confirmation.dto';
+import { FinalCheckHandInDto } from 'src/modules/guide/dto/guide.dto';
 import { UiNested, UiWidget } from 'src/shared/decorators/ui-widget.decorator';
 import { getSubstatus } from '../../utils/map-sub-status.util';
 import { ProjectAssignee } from '../../schema/sub-schema/project-assignee.schema';
@@ -207,6 +209,16 @@ export class ProposalUpdateDto extends ProposalBaseDto {
   @ExposeId()
   @IsValidId()
   _id: string;
+
+  /**
+   * The hand-in of an application to a configured data source (status `FDPG_CHECK`): the final-check statements the
+   * researcher ticked on page 9 (FDPG-6). Not stored as sent; ignored for MII and old DIfE applications.
+   */
+  @Expose()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => FinalCheckHandInDto)
+  finalCheck?: FinalCheckHandInDto;
 }
 
 export class ProposalGetDto extends ProposalBaseDto {
@@ -229,6 +241,23 @@ export class ProposalGetDto extends ProposalBaseDto {
   @Expose()
   @Transform(({ obj }) => getProjectComponentsForOutput(obj))
   projectComponents: ProjectComponentGetDto[];
+
+  /**
+   * The final-check statements confirmed at each hand-in (FDPG-6), written by the API. Absent on MII and DIfE
+   * applications. Printed in the PDF; kept out of MII's form-schema snapshot like `configuredDataSources`.
+   */
+  @Expose()
+  @Type(() => FinalCheckConfirmationGetDto)
+  @Transform(({ value, options }) => {
+    if (
+      options?.groups?.includes(OutputGroup.FormSchemaOnly) ||
+      options?.groups?.includes(OutputGroup.WithFormSchema)
+    ) {
+      return undefined;
+    }
+    return value;
+  })
+  finalCheckConfirmations?: FinalCheckConfirmationGetDto[];
 
   @Expose({ groups: [Role.FdpgMember, Role.DataSourceMember] })
   @Transform((params) => initChecklist(params.obj[params.key]))

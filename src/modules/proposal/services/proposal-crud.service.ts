@@ -23,6 +23,12 @@ import { getProposalFilter } from '../utils/proposal-filter/proposal-filter.util
 import { addHistoryItemForStatus } from '../utils/proposal-history.util';
 import { validateProposalAccess } from '../utils/validate-access.util';
 import { validateStatusChange } from '../utils/validate-status-change.util';
+import {
+  addFinalCheckConfirmation,
+  isConfiguredHandIn,
+  refuseConfiguredHandInOutsidePageNine,
+} from '../utils/final-check.util';
+import { GuideService, IConfirmedFinalCheck } from 'src/modules/guide/guide.service';
 import { isReturnFromFinished } from '../utils/return-from-finished.util';
 import { CheckUniqueProposalDto } from '../dto/check-unique-proposal.dto';
 import { Role } from 'src/shared/enums/role.enum';
@@ -56,12 +62,14 @@ export class ProposalCrudService {
     private proposalSyncService: ProposalSyncService,
     private locationService: LocationService,
     private dataSourceConfigService: DataSourceConfigService,
+    private guideService: GuideService,
   ) {}
 
   async create(createProposalDto: ProposalCreateDto, user: IRequestUser): Promise<ProposalGetDto> {
     refuseNewLegacyDife(createProposalDto);
     const createdProposal = new this.proposalModel(createProposalDto) as ProposalDocument;
     await this.checkConfiguredDataSources(createdProposal);
+    refuseConfiguredHandInOutsidePageNine([createdProposal], null, createdProposal.status);
     this.keepServerOwnedRegisterInfo(createdProposal.registerInfo, false);
     // Only "Register Project" makes a copy, and it does not use create. A proposal made here (also a
     // duplicate of a copied registration) is never linked to an original project.
@@ -232,6 +240,9 @@ export class ProposalCrudService {
 
   async update(proposalId: string, updateProposalDto: ProposalUpdateDto, user: IRequestUser): Promise<ProposalGetDto> {
     validateMatchingId(proposalId, updateProposalDto._id);
+    // The ticked statements are not part of the application; only their confirmation is stored (FDPG-6).
+    const finalCheck = updateProposalDto.finalCheck;
+    delete updateProposalDto.finalCheck;
 
     const toBeUpdated = await this.findDocument(proposalId, user, undefined, true);
     refuseNewLegacyDife(updateProposalDto, toBeUpdated);
@@ -239,9 +250,14 @@ export class ProposalCrudService {
     const oldStatus = toBeUpdated.status;
     const isStatusChange = updateProposalDto.status !== oldStatus;
     const isReturn = isReturnFromFinished(oldStatus, updateProposalDto.status);
+    let confirmedFinalCheck: IConfirmedFinalCheck | undefined;
 
     if (isStatusChange) {
       validateStatusChange(toBeUpdated, updateProposalDto.status, user);
+      // FDPG-6: an application to a configured data source is handed in on page 9 with every statement ticked.
+      if (isConfiguredHandIn([toBeUpdated, updateProposalDto], oldStatus, updateProposalDto.status)) {
+        confirmedFinalCheck = await this.guideService.confirmFinalCheck(finalCheck);
+      }
     }
 
     // Without registerInfo in the body the merge would clear it and turn a copied
@@ -269,6 +285,7 @@ export class ProposalCrudService {
     }
 
     await this.statusChangeService.handleEffects(toBeUpdated, oldStatus, user);
+    addFinalCheckConfirmation(toBeUpdated, confirmedFinalCheck, user);
     addHistoryItemForStatus(toBeUpdated, user, oldStatus);
 
     const saveResult = await toBeUpdated.save();

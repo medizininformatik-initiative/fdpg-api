@@ -80,6 +80,7 @@ import { ProjectAssigneeDto } from '../dto/proposal/project-assignee.dto';
 import { HistoryEventType } from '../enums/history-event.enum';
 import { ProposalSyncService } from './proposal-sync.service';
 import { Logger } from '@nestjs/common';
+import { refuseConfiguredHandInOutsidePageNine } from '../utils/final-check.util';
 
 @Injectable()
 export class ProposalMiscService {
@@ -199,6 +200,9 @@ export class ProposalMiscService {
     }
     validateStatusChange(toBeUpdated, status, user);
     const isReturn = isReturnFromFinished(oldStatus, status);
+    // FDPG-6: this route does not check the content, so an application to a configured data source is handed in on
+    // page 9 through the update route.
+    refuseConfiguredHandInOutsidePageNine([toBeUpdated], oldStatus, status);
 
     if (oldStatus !== ProposalStatus.Draft) {
       // TODO: Implement content validation for non-draft proposals
