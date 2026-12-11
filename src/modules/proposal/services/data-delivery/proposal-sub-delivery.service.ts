@@ -26,6 +26,8 @@ export class ProposalSubDeliveryService {
       {
         $set: {
           'dataDelivery.deliveryInfos.$[outer].subDeliveries.$[inner].status': rating,
+          'dataDelivery.deliveryInfos.$[outer].subDeliveries.$[inner].updatedAt': new Date(),
+          updatedAt: new Date(), // project; update queries skip the pre('save') hook
         },
       },
       {

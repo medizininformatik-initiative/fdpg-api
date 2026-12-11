@@ -108,6 +108,7 @@ describe('SyncDeliveryInfoCronService', () => {
       ];
 
       (crudService.getProposalsWithDeliveriesByStatus as jest.Mock).mockResolvedValue(mockProposals);
+      (syncService.syncSubDeliveryStatusesWithDsf as jest.Mock).mockResolvedValue(true);
 
       // Act
       await service.handleDailyDeliveryInfoUpdateSubDeliveriesSync();
@@ -121,7 +122,8 @@ describe('SyncDeliveryInfoCronService', () => {
 
       // Should call update for d1 ONLY
       expect(crudService.updateDeliveryInfo).toHaveBeenCalledTimes(1);
-      expect(crudService.updateDeliveryInfo).toHaveBeenCalledWith('p1', mockDelivery1);
+      // A sub-status changed -> project updatedAt is touched
+      expect(crudService.updateDeliveryInfo).toHaveBeenCalledWith('p1', mockDelivery1, true);
     });
 
     it('should handle errors for individual deliveries without stopping others', async () => {
@@ -137,7 +139,7 @@ describe('SyncDeliveryInfoCronService', () => {
       // Fail the first one, succeed the second
       (syncService.syncSubDeliveryStatusesWithDsf as jest.Mock)
         .mockRejectedValueOnce(new Error('Sync failed'))
-        .mockResolvedValueOnce(undefined);
+        .mockResolvedValueOnce(false);
 
       // Act
       await service.handleDailyDeliveryInfoUpdateSubDeliveriesSync();
@@ -154,7 +156,8 @@ describe('SyncDeliveryInfoCronService', () => {
       );
 
       // Verify second one succeeded
-      expect(crudService.updateDeliveryInfo).toHaveBeenCalledWith('p1', d2);
+      // Nothing changed for d2 -> project updatedAt is NOT touched
+      expect(crudService.updateDeliveryInfo).toHaveBeenCalledWith('p1', d2, false);
     });
   });
 
