@@ -15,6 +15,7 @@ import { AcptMetaField, AcptProjectDto, AcptResearcherDto, AcptLocationDto } fro
 import { getPublishedProposalStatus } from '../utils/published-proposal-status.util';
 import { SyncResultDto, BulkSyncResultsDto, SyncErrorDto } from '../dto/sync-result.dto';
 import { StorageService } from '../../storage/storage.service';
+import { sanitizeForLog } from 'src/shared/utils/sanitize-for-log.util';
 import { DirectUpload } from '../enums/upload-type.enum';
 import { LocationDto } from 'src/modules/location/dto/location.dto';
 import { BiosampleCode } from '../enums/biosample-code.enum';
@@ -250,7 +251,7 @@ export class ProposalSyncService {
           }
 
           try {
-            this.logger.log(`Copying project logo to public bucket: ${projectLogo.fileName}`);
+            this.logger.log(`Copying project logo to public bucket: ${sanitizeForLog(projectLogo.fileName)}`);
             const targetBlobName = `${projectLogo.blobName}-${projectLogo.fileName}`;
             const publicLogoUrl = await this.storageService.copyToPublicBucketWithName(
               projectLogo.blobName,
@@ -305,7 +306,7 @@ export class ProposalSyncService {
               if (attachment?.blobName) {
                 try {
                   this.logger.log(
-                    `Copying report ${reportIndex + 1} attachment to public bucket: ${attachment.fileName}`,
+                    `Copying report ${reportIndex + 1} attachment to public bucket: ${sanitizeForLog(attachment.fileName)}`,
                   );
                   const targetBlobName = `${attachment.blobName}-${attachment.fileName}`;
                   const publicAttachmentUrl = await this.storageService.copyToPublicBucketWithName(
@@ -320,11 +321,11 @@ export class ProposalSyncService {
                   uploadedIds.push(result.id);
 
                   this.logger.log(
-                    `✓ Uploaded report ${reportIndex + 1} attachment: ${attachment.fileName} (WordPress ID: ${result.id})`,
+                    `✓ Uploaded report ${reportIndex + 1} attachment: ${sanitizeForLog(attachment.fileName)} (WordPress ID: ${result.id})`,
                   );
                 } catch (error) {
                   this.logger.error(
-                    `Failed to upload report ${reportIndex + 1} attachment ${attachment.fileName}: ${error.message}`,
+                    `Failed to upload report ${reportIndex + 1} attachment ${sanitizeForLog(attachment.fileName)}: ${sanitizeForLog(error.message)}`,
                     error.stack,
                   );
                 }

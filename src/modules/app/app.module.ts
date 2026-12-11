@@ -29,6 +29,7 @@ import { DataHolderModule } from '../data-holder/data-holder.module';
 import { FormDefinitionModule } from '../form-definition/form-definition.module';
 import { ConfigReleaseModule } from '../config-release/config-release.module';
 import { DataDictionaryModule } from '../data-dictionary/data-dictionary.module';
+import { AntivirusModule } from '../antivirus/antivirus.module';
 
 @Module({
   imports: [
@@ -96,6 +97,7 @@ import { DataDictionaryModule } from '../data-dictionary/data-dictionary.module'
     ]),
 
     /** Modules */
+    AntivirusModule,
     LocationModule,
     DataSourcesModule,
     DataSourceConfigModule,

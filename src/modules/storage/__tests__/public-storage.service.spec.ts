@@ -21,10 +21,17 @@ const baseConfig = {
   S3_PUBLIC_ACCESSKEY: 'test-access-key',
   S3_PUBLIC_SECRETKEY: 'test-secret-key',
 };
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
+import { UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
+import { VirusDetectedException, VirusScannerUnavailableException } from 'src/exceptions/upload/upload.exception';
 
 describe('PublicStorageService', () => {
   let service: PublicStorageService;
   let configService: ConfigService;
+
+  const antivirusService = {
+    assertFileIsAcceptable: jest.fn().mockResolvedValue(undefined),
+  } as unknown as jest.Mocked<AntivirusService>;
 
   const mockConfigService = {
     get: jest.fn((key: string) => baseConfig[key]),
@@ -34,6 +41,7 @@ describe('PublicStorageService', () => {
     jest.clearAllMocks();
     loadEsmMock.mockResolvedValue({ fileTypeFromBuffer });
     fileTypeFromBuffer.mockResolvedValue(undefined);
+    (antivirusService.assertFileIsAcceptable as jest.Mock).mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -41,6 +49,10 @@ describe('PublicStorageService', () => {
         {
           provide: ConfigService,
           useValue: mockConfigService,
+        },
+        {
+          provide: AntivirusService,
+          useValue: antivirusService,
         },
       ],
     }).compile();
@@ -68,18 +80,74 @@ describe('PublicStorageService', () => {
   });
 
   describe('uploadFile', () => {
-    it('should throw error when upload fails', async () => {
-      const mockFile = {
-        buffer: Buffer.from('test'),
-        size: 4,
-        mimetype: 'text/plain',
-        originalname: 'test.txt',
-      } as Express.Multer.File;
+    const mockFile = {
+      fieldname: 'file',
+      buffer: Buffer.from('test'),
+      size: 4,
+      mimetype: 'text/plain',
+      originalname: 'test.txt',
+    } as Express.Multer.File;
 
+    it('should throw error when upload fails', async () => {
       // Mock the minioClient.putObject to throw an error
       jest.spyOn(service['minioClient'], 'putObject').mockRejectedValue(new Error('Upload failed'));
 
       await expect(service.uploadFile('test.txt', mockFile)).rejects.toThrow();
+    });
+
+    it('scans the file before writing it, keyed on the purpose it carries', async () => {
+      const order: string[] = [];
+      (antivirusService.assertFileIsAcceptable as jest.Mock).mockImplementationOnce(async () => {
+        order.push('scan');
+      });
+      jest.spyOn(service['minioClient'], 'putObject').mockImplementation(async () => {
+        order.push('putObject');
+        return {} as any;
+      });
+
+      await service.uploadFile('test.txt', mockFile, UseCaseUpload.ReportUpload);
+
+      expect(order).toEqual(['scan', 'putObject']);
+      expect(antivirusService.assertFileIsAcceptable).toHaveBeenCalledWith(mockFile, {
+        context: 'test.txt',
+        purpose: UseCaseUpload.ReportUpload,
+      });
+    });
+
+    it('marks an object the gate kept without a scan, so a later scan can find it', async () => {
+      const putObject = jest.spyOn(service['minioClient'], 'putObject').mockResolvedValue({} as any);
+      (antivirusService.assertFileIsAcceptable as jest.Mock).mockResolvedValueOnce({ scanned: false });
+
+      await service.uploadFile('test.txt', mockFile, UseCaseUpload.ReportUpload);
+
+      expect(putObject.mock.calls[0][4]).toEqual(expect.objectContaining({ unscanned: 'true' }));
+    });
+
+    it('leaves the marker off an object that was scanned clean', async () => {
+      const putObject = jest.spyOn(service['minioClient'], 'putObject').mockResolvedValue({} as any);
+      (antivirusService.assertFileIsAcceptable as jest.Mock).mockResolvedValueOnce({ scanned: true });
+
+      await service.uploadFile('test.txt', mockFile, UseCaseUpload.ReportUpload);
+
+      expect(putObject.mock.calls[0][4]).not.toHaveProperty('unscanned');
+    });
+
+    it('writes nothing to the anonymously readable bucket when the file is infected', async () => {
+      const putObject = jest.spyOn(service['minioClient'], 'putObject').mockResolvedValue({} as any);
+      (antivirusService.assertFileIsAcceptable as jest.Mock).mockRejectedValueOnce(new VirusDetectedException());
+
+      await expect(service.uploadFile('test.txt', mockFile)).rejects.toBeInstanceOf(VirusDetectedException);
+      expect(putObject).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing when the scan could not be performed', async () => {
+      const putObject = jest.spyOn(service['minioClient'], 'putObject').mockResolvedValue({} as any);
+      (antivirusService.assertFileIsAcceptable as jest.Mock).mockRejectedValueOnce(
+        new VirusScannerUnavailableException(),
+      );
+
+      await expect(service.uploadFile('test.txt', mockFile)).rejects.toBeInstanceOf(VirusScannerUnavailableException);
+      expect(putObject).not.toHaveBeenCalled();
     });
   });
 
@@ -138,12 +206,14 @@ describe('PublicStorageService', () => {
       expect(debug).not.toHaveBeenCalled();
     });
 
-    it('should skip detection for files copied from the private bucket', async () => {
+    it('should inspect files promoted from the private bucket and tag them as a copy', async () => {
+      fileTypeFromBuffer.mockResolvedValue({ ext: 'png', mime: 'image/png' });
       const putObject = stubPutObject(service);
+      const warn = jest.spyOn(service['logger'], 'warn').mockImplementation();
 
-      await service.uploadFile('blob', uploadedFile, ContentTypeSource.Copy);
+      await service.uploadFile('blob', uploadedFile, undefined, ContentTypeSource.Copy);
 
-      expect(loadEsmMock).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ source: ContentTypeSource.Copy }));
       expect(putObject).toHaveBeenCalledTimes(1);
     });
 

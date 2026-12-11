@@ -25,8 +25,8 @@ export class ProposalUploadService {
     const proposal = await this.proposalCrudService.findDocument(proposalId, user, undefined, true);
 
     const blobName = getBlobName(proposal._id, type);
-    await this.storageService.uploadFile(blobName, file, user, type);
-    const upload = new UploadDto(blobName, file, type, user);
+    const scan = await this.storageService.uploadFile(blobName, file, user, type);
+    const upload = new UploadDto(blobName, file, type, user, scan);
 
     addUpload(proposal, upload);
 

@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import * as minio from 'minio';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { getError } from 'test/get-error';
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
 import { PublicStorageService } from '../public-storage.service';
 
 jest.mock('load-esm', () => ({
@@ -18,9 +19,13 @@ const file = {
 
 const NOT_CONFIGURED = 'PublicStorageService is not configured. Set S3_PUBLIC_* environment variables.';
 
+const antivirusService = {
+  assertFileIsAcceptable: jest.fn().mockResolvedValue(undefined),
+} as unknown as jest.Mocked<AntivirusService>;
+
 const serviceWith = (values: Record<string, string | undefined>): PublicStorageService => {
   const configService = { get: jest.fn((key: string) => values[key]) };
-  return new PublicStorageService(configService as unknown as ConfigService);
+  return new PublicStorageService(configService as unknown as ConfigService, antivirusService);
 };
 
 const fullConfiguration = {

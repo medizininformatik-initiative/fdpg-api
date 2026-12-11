@@ -655,6 +655,33 @@ describe('ProposalContractingService', () => {
       expect(proposalDocument.save).toHaveBeenCalledTimes(1);
     });
 
+    it('should keep the existing draft when the replacement file is rejected', async () => {
+      const contractDraftReplaceId = 'contractDraftReplaceId';
+      const existingUpload = { _id: contractDraftReplaceId, blobName: 'existingBlobName' };
+      const proposalDocument = {
+        ...getProposalDocument(),
+        status: ProposalStatus.Contracting,
+        uploads: [existingUpload],
+      } as any as ProposalDocument;
+
+      const file = { buffer: 'buffer' } as any as Express.Multer.File;
+
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+      proposalUploadService.deleteUpload.mockImplementation(async (proposal: any, uploadId: string) => {
+        proposal.uploads = proposal.uploads.filter((upload: { _id: string }) => upload._id !== uploadId);
+      });
+      storageService.uploadFile.mockRejectedValueOnce(new ForbiddenException('File rejected'));
+
+      await expect(
+        proposalContractingService.updateContractDraft(proposalId, file, contractDraftReplaceId, request.user),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(proposalUploadService.deleteUpload).not.toHaveBeenCalled();
+      expect(proposalDocument.uploads).toEqual([existingUpload]);
+      expect(addUpload).not.toHaveBeenCalled();
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+    });
+
     it('should throw', async () => {
       const proposalDocument = {
         ...getProposalDocument(),

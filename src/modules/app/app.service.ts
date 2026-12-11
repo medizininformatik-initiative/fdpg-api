@@ -14,7 +14,6 @@ export class AppService {
     this.health.releaseTime = this.configService.get('BUILD_TIME');
     this.health.releaseNoOfDate = this.configService.get('BUILD_NO_OF_DATE');
     this.health.env = this.configService.get('ENV');
-    this.health.env = this.configService.get('ENV');
   }
 
   getHealth(): HealthDto {

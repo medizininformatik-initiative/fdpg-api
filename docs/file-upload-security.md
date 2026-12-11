@@ -1,8 +1,11 @@
 # File upload security
 
-This document describes how the API inspects uploaded file content, what it records, and what the
-inspection does and does not establish. It is the detailed reference behind the `File upload
-security` section of the [README](../README.md).
+This document describes how the API inspects uploaded file content, scans it for malware, what it
+records, and what each check does and does not establish. It is the detailed reference behind the
+`File upload security` section of the [README](../README.md).
+
+Two checks run on every upload, in this order: the declared-type check described first, and then
+the malware scan described under [Malware scanning](#malware-scanning).
 
 ## Scope and current behaviour
 
@@ -14,14 +17,14 @@ What happens to a file whose content contradicts its declared type is set by one
 variable, `UPLOAD_TYPE_CHECK_MODE`:
 
 - `observe`, the default: the contradiction is **logged** and the file is written as before. This is
-  what every upload path does today, as the Phase 1 rules require for the paths MII and DIfE use.
+  what every upload path does today, as the Phase 1 rules require for the paths MII uses.
 - `enforce`: the file is **refused** with `400-021` (`UploadContentTypeMismatch`) and not written.
 
 Any value other than `enforce`, in any letter case, observes, so a typo can never make an upload path
 start refusing files. Changing it needs a restart, not a release.
 
 **`enforce` applies to every upload path at once.** There is no per-path setting, so switching it on
-makes the MII and DIfE uploads refuse as well. That is deliberate: refusing on those paths is a
+makes the MII uploads refuse as well. That is deliberate: refusing on those paths is a
 decision, not a configuration detail, and the one-time scan of past uploads is the intended use. The
 earlier `UPLOAD_ALLOW_LEGACY_ENFORCE` guard is gone, because with a single mode it had nothing left
 to guard. A new upload path that must refuse while the rest observe will add its own decision when
@@ -53,8 +56,11 @@ detection existed; nothing was narrowed or widened.
 The full list is frozen rather than derived from `SupportedMimetype`, so adding a type to that enum
 (as `text/csv` was added, for the probe) widens no route.
 
-Every upload route is limited to 24 MB. The Kubernetes ingress accepts 25 MB, so the API's own limit
-strikes first and the client receives the API's error rather than the ingress error page.
+Every upload route is limited to 24 MB (`MAX_UPLOAD_BYTES`). The Kubernetes ingress accepts 25 MB,
+so the API's own limit strikes first and the client receives the API's error rather than the ingress
+error page. `UPLOAD_MAX_FILE_SIZE` overrides the code default per environment; it is the one limit,
+applied by the route interceptors, by the 413 filter and again at the malware scan gate below the
+routes, and it must stay strictly below the scanner daemon's `StreamMaxLength`.
 
 Which types the new upload paths of the configurable data sources should accept, and the
 alternatives the workshops proposed for today's routes, are recorded as open questions in the
@@ -75,8 +81,10 @@ own (`checkUpload`) rather than a private method of the storage service.
 A refusal fails the whole request, including on a route that takes several files at once. Report
 uploads settle their files rather than awaiting them, so a rejected upload would otherwise be left
 out of the report without a word to the caller, and the same file would still be handed to the
-public bucket, which only logs. Files accepted alongside a refused one are already written by then
-and no report references them afterwards, so they stay in the bucket unreferenced.
+public bucket, which only logs what it detects. `rethrowUploadRejection` re-throws both refusals,
+this one and the malware scan's, and leaves every other rejection to the existing tolerance. Files
+accepted alongside a refused one are already written by then and no report references them
+afterwards, so they stay in the bucket unreferenced.
 
 ## Storage paths and declared-MIME validation
 
@@ -163,21 +171,168 @@ The storage object key is **not anonymous**. It normally embeds business identif
 proposal ID, consistent with how it is already logged elsewhere in the service. It should be treated
 as identifying context, not as an opaque token.
 
-## Copy-path limitation
+## Malware scanning
 
-When an object is copied from the private bucket to the public bucket, it is tagged with the `copy`
-source and is **not inspected again**, on the basis that it was already inspected when it entered
-the private bucket.
+Every file a client uploads is streamed to ClamAV before anything is written. An infected file is
+refused and not stored, on every path and in every configuration.
 
-That assumption only holds for objects written through `StorageService.uploadFile` after this
-detection was deployed. Objects ingested before deployment, or written to the bucket outside the
-normal upload flow, are not guaranteed to have been inspected at any point, and copying them will
-not inspect them either.
+### Configuration
 
-In `observe` mode this is a gap in **observability** rather than in enforcement: the affected
-objects are no less controlled than any other, there is simply no detection record for them. In
-`enforce` mode it is also a gap in enforcement, because a copy is never refused whatever its
-content. The refusal applies to a file arriving from a client, not to bytes already held.
+Six variables configure the scanner, plus the shared upload size limit. Names and defaults are the
+contract with deployment tooling.
+
+- `AV_ENABLED` (default `false`) - scanning stays off until an environment turns it on. With it
+  off, nothing is refused and nothing is withheld; files are stored and recorded as not scanned.
+- `AV_HOST` (default `clamav`) - the service name an API container on the same network resolves. An
+  API run on the host reaches the published port as `127.0.0.1` and has to set this.
+- `AV_PORT` (default `3310`) - the clamd TCP port.
+- `AV_TIMEOUT_MS` (default `30000`) - the deadline for one complete scan exchange.
+- `AV_FAIL_OPEN_PROPOSAL_UPLOADS` (default `true`) - what an unreachable scanner does to an upload a
+  researcher or a reviewer makes against a proposal.
+- `AV_FAIL_OPEN_CONFIGURATION_UPLOADS` (default `false`) - the same, for an upload that configures
+  the platform.
+- `UPLOAD_MAX_FILE_SIZE` - the one upload limit, described under
+  [Supported formats](#supported-formats). It is applied again at the scan gate and must stay
+  strictly below the daemon's `StreamMaxLength`.
+
+Parsing is strict. Booleans accept only `true` and `false`, case-insensitively; integers only plain
+decimal, range-checked. A value that is present but unusable fails startup naming the variable,
+rather than falling back to the default. Changing any of them needs a restart, not a release.
+
+At startup the resolved host, port, timeout and size limit are logged, together with one line
+naming the active policy of each group. That line is the only record of which policy a running
+instance is under.
+
+### Where the gate sits
+
+The gate is called inside `StorageService.uploadFile` and `PublicStorageService.uploadFile`, the
+two narrowest points every path to the object store passes through, and it precedes the write. An
+unscanned object therefore never exists, and the presigned URL issued inside the create-report
+response cannot be minted for one.
+
+The alert banner logo never reaches a bucket: it is base64-encoded into the alert configuration
+document. It carries its own gate at the point where it is consumed, before the encoding, exactly
+as its declared-type check does.
+
+`storage-boundary.spec.ts` keeps both shapes honest. It asserts that object writes appear only in
+the two storage services, that each one scans before it writes, and that any other file reading the
+bytes of an uploaded file scans as well. The patterns are textual and deliberately
+over-approximate: a green result means no known shape is left unguarded, not that every ingestion
+path is proven scanned.
+
+### The outage rule, per group of uploads
+
+Every upload purpose belongs to one of two groups, and the group of the purpose is the only thing
+that decides what an unreachable scanner does. The mapping is `UPLOAD_PATH_GROUP` in
+`src/shared/constants/upload-path-group.ts`, an exhaustive record: a purpose added later fails to
+compile until its group is chosen. The group is chosen deliberately for each purpose, and being a
+proposal upload does not by itself earn the fail-open treatment: the listed proposal uploads have
+it because MII already relies on those paths.
+
+- **Proposal uploads** - the appendices, the ethics vote, the project logo, the contract uploads,
+  the cohort file and the report attachments. While the scanner is
+  unreachable the operation completes, the copy into the public bucket included, and each file is
+  recorded as not scanned.
+- **Configuration uploads** - uploads that configure the platform itself; the alert banner logo is
+  today the group's only member. While the scanner is
+  unreachable the upload is refused with `503-001`; whatever the request was saving otherwise stays
+  saved.
+
+Bytes promoted between buckets carry no purpose and count as a proposal upload, because the upload
+that admitted them was one.
+
+Three things hold whatever the group says. An infected file is always refused. A scan that returns
+no usable result at all is refused as firmly as an infection, and counted separately, because
+nothing was detected. And with `AV_ENABLED=false` no path is refused and no file is withheld.
+
+### What is recorded when a file is kept unscanned
+
+A file stored without a completed scan is marked in two places, so a later scan can find it without
+reading every object:
+
+- on the stored object, as the user metadata key `unscanned`, alongside the content type;
+- on the `Upload` sub-document of the proposal, as the optional field `unscanned`.
+
+Both are set only when the file was kept without a completed clean verdict, which happens when the
+scanner could not be reached on a fail-open path, and when scanning is switched off. Absence
+therefore does not prove a file was scanned: nothing is back-filled, and files stored before this
+existed carry no marker either.
+
+The sub-document field is not exposed in any API response. On the public bucket the object
+metadata is returned as a response header, as all object metadata there is, so the marker is
+visible to anyone holding the URL.
+
+Promotion between buckets re-reads and re-scans the bytes, so it re-evaluates the marker on the
+object it writes rather than carrying the source object's marker across.
+
+An unscanned acceptance also emits a warning and increments
+`antivirus_unscanned_acceptances_total`. That counter is the only signal that an outage was
+survived rather than refused, so it has to be scraped wherever telemetry is on.
+
+### Files the API generates itself
+
+The proposal PDF and the feasibility-query export are built by the API, not sent by a client, and
+are not scanned. `getContentTypeSource` already tells them apart by the absence of a Multer
+`fieldname`, and the gate is skipped for that source. Those uploads also happen after the HTTP
+response has gone out, where a refusal would have no caller: under a fail-closed policy a scanner
+outage would silently cost proposals their generated PDF. They carry no unscanned marker, because
+the gate never applied to them.
+
+### Error contract
+
+Upload failures use the project's existing `errors[]` envelope. Four codes sit alongside the
+content-type code `400-021`:
+
+- `422-001` `VirusDetected` - the file is infected, or the scan produced no usable result.
+- `503-001` `VirusScannerUnavailable` - the scan could not be completed on a path that refuses in
+  that case. The message is exactly `Antivirus scan service unavailable`, which monitoring matches
+  as a string.
+- `413-001` `FileTooLarge` - over `UPLOAD_MAX_FILE_SIZE`. Enforced at the gate regardless of
+  `AV_ENABLED`, and by the body parser before any handler runs.
+- `500-001` `InternalUploadError` - the file content could not be read at all.
+
+Upload routes had only ever returned `400-xxx`, so these are additive. No response body carries the
+signature name, the raw daemon reply, the scanner host or port, or exception text; those go to the
+log only.
+
+### Metrics
+
+- `antivirus_scan_outcomes_total`, labelled by outcome: `clean`, `infected`, `unknown_result`,
+  `scanner_failure`, `unreadable`, `disabled`, `rejected_oversize`.
+- `antivirus_unscanned_acceptances_total`.
+- `antivirus_daemon_size_limit_total`, for scans in which the daemon did not read the whole stream.
+  A `StreamMaxLength` below `UPLOAD_MAX_FILE_SIZE` is the usual cause; any non-zero value means
+  that invariant is already violated in the environment.
+
+### Limitations of the scan
+
+- **No quarantine.** A refused file is released from memory and never written. The log line and the
+  counters are the only record; there is no copy to inspect afterwards.
+- **One refused file fails the whole request.** On a multi-file report route the files accepted
+  alongside it are already written by then, and no report references them afterwards, so they stay
+  in the bucket unreferenced.
+- **The daemon's stream limit cannot be read.** The clamd protocol exposes no command for it, so a
+  `StreamMaxLength` below `UPLOAD_MAX_FILE_SIZE` is detected only on the first upload large enough
+  to trigger it.
+- **An unscanned file can reach the public bucket.** During an outage a report attachment of a
+  registering form becomes anonymously readable before it has been scanned. The marker above is the
+  compensating record.
+
+## The copy path
+
+Promotion from the private bucket to the public bucket is a read, a scan and a write, not a
+server-side `copyObject`. Both branches of `copyToPublicBucketWithName` behave the same, whether or
+not `S3_PUBLIC_*` is configured, so the bytes are in memory at that point and are inspected there
+as well. The detection entry carries the `copy` source.
+
+Promotion is therefore no longer a blind spot: an object written to a bucket outside the normal
+upload flow, or ingested before this detection existed, is inspected when it is promoted.
+
+A copy is still **never refused** on a content-type verdict, in either mode. The refusal applies to
+a file arriving from a client, where there is a caller to answer and a declared type the client
+chose; bytes already held have neither. The malware scan does refuse on this path: an infected
+object is never promoted. Promotion carries no upload purpose, so for the outage rule it counts as
+a proposal upload, like the upload that admitted the bytes in the first place.
 
 ## Runtime and smoke check
 
@@ -238,7 +393,9 @@ non-zero if any check fails.
   one, and nothing looks for the macro project. Refusing macros is proposed for the template
   uploads and waits for those routes.
 - **Buffering before refusal.** The content checks run after the file is in memory, bounded by the
-  24 MB route limit.
+  route limit.
+- **No refusal on the copy path.** Promotion to the public bucket is inspected and logged but never
+  refused on a content-type verdict, whatever the mode.
 
 ## Dependencies and licences
 

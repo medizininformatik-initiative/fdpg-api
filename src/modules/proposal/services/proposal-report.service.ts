@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { removeInPlaceAndReturnRemoved } from 'src/shared/utils/array.utils';
@@ -16,6 +16,8 @@ import { validateReportUploads } from '../utils/validate-report.util';
 import { RegistrationFormReportService } from './registration-form-report.service';
 import { ProposalType } from '../enums/proposal-type.enum';
 import { PublicStorageService } from 'src/modules/storage';
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
+import { rethrowUploadRejection } from 'src/shared/utils/rethrow-upload-rejection.util';
 
 @Injectable()
 export class ProposalReportService {
@@ -25,7 +27,20 @@ export class ProposalReportService {
     private storageService: StorageService,
     private publicStorageService: PublicStorageService,
     private registrationFormReportService: RegistrationFormReportService,
+    private antivirusService: AntivirusService,
   ) {}
+
+  /**
+   * The earliest gate on the report paths. It runs before any write, any notification and any blob
+   * deletion, so one infected file in a multi-file request leaves nothing persisted and nothing
+   * destroyed. The storage services scan again at their own write boundary.
+   */
+  private async scanReportFiles(files: Express.Multer.File[], context: string): Promise<void> {
+    await this.antivirusService.assertFilesAreAcceptable(files, {
+      context,
+      purpose: UseCaseUpload.ReportUpload,
+    });
+  }
 
   private readonly projection = {
     projectAbbreviation: 1,
@@ -51,16 +66,19 @@ export class ProposalReportService {
     );
 
     const report = new ReportDto(reportCreateDto);
+
+    await this.scanReportFiles(files, `report ${report._id}`);
+
     const uploadTasks = files.map(async (file) => {
       const uploadType = UseCaseUpload.ReportUpload;
       const blobName = getBlobName(proposal._id, uploadType, report._id);
-      await this.storageService.uploadFile(blobName, file, user, uploadType);
-      const upload = new UploadDto(blobName, file, uploadType, user);
+      const scan = await this.storageService.uploadFile(blobName, file, user, uploadType);
+      const upload = new UploadDto(blobName, file, uploadType, user, scan);
       return upload;
     });
 
     const taskResults = await Promise.allSettled(uploadTasks);
-    this.throwFirstRefusal(taskResults);
+    rethrowUploadRejection(taskResults);
     taskResults.forEach((result) => {
       if (result.status === 'fulfilled') {
         addReportUpload(report, result.value);
@@ -83,27 +101,11 @@ export class ProposalReportService {
 
     const sendNotifications = this.eventEngineService.handleProposalReportCreate(proposal, report);
     const syncRegistration = this.registrationFormReportService.handleReportCreate(proposal, report, files, user);
-    await Promise.allSettled([...downloadTasks, sendNotifications, syncRegistration]);
+    const followUpResults = await Promise.allSettled([...downloadTasks, sendNotifications, syncRegistration]);
+    rethrowUploadRejection(followUpResults);
 
     const plain = structuredClone(report);
     return plainToInstance(ReportGetDto, plain, { strategy: 'excludeAll' });
-  }
-
-  /**
-   * Report uploads are settled rather than awaited, so a rejected one is normally skipped and the
-   * request still succeeds. A file the upload checks refuse must not be lost that way: it would
-   * leave the report without a word to the caller and still be handed to the public bucket, which
-   * only logs what it detects. Infrastructure failures keep the existing behaviour.
-   */
-  private throwFirstRefusal(results: PromiseSettledResult<UploadDto>[]): void {
-    const refusal = results.find(
-      (result): result is PromiseRejectedResult =>
-        result.status === 'rejected' && result.reason instanceof BadRequestException,
-    );
-
-    if (refusal) {
-      throw refusal.reason;
-    }
   }
 
   async getAllReports(proposalId: string, user: IRequestUser): Promise<ReportGetDto[]> {
@@ -179,6 +181,10 @@ export class ProposalReportService {
       throw new NotFoundException('Report not found');
     }
 
+    // Scanned before the removed attachments are dropped: a rejected update must not have already
+    // deleted the blobs the caller is replacing.
+    await this.scanReportFiles(files, `report ${reportId}`);
+
     const conditionToRemove = (upload: Upload) => !keepUploads.includes(upload._id.toString());
     const removedUploads = removeInPlaceAndReturnRemoved(proposal.reports[reportIdx].uploads, conditionToRemove);
 
@@ -193,13 +199,13 @@ export class ProposalReportService {
     const uploadTasks = files.map(async (file) => {
       const uploadType = UseCaseUpload.ReportUpload;
       const blobName = getBlobName(proposal._id, uploadType, reportId);
-      await this.storageService.uploadFile(blobName, file, user, uploadType);
-      const upload = new UploadDto(blobName, file, uploadType, user);
+      const scan = await this.storageService.uploadFile(blobName, file, user, uploadType);
+      const upload = new UploadDto(blobName, file, uploadType, user, scan);
       return upload;
     });
 
     const taskResults = await Promise.allSettled(uploadTasks);
-    this.throwFirstRefusal(taskResults);
+    rethrowUploadRejection(taskResults);
     taskResults.forEach((result) => {
       if (result.status === 'fulfilled') {
         addReportUpload(proposal.reports[reportIdx], result.value);
@@ -239,7 +245,8 @@ export class ProposalReportService {
       files,
       user,
     );
-    await Promise.allSettled([...downloadLinkTasks, syncRegistration]);
+    const followUpResults = await Promise.allSettled([...downloadLinkTasks, syncRegistration]);
+    rethrowUploadRejection(followUpResults);
 
     return plainToInstance(ReportGetDto, plainReport, { strategy: 'excludeAll' });
   }

@@ -1,6 +1,6 @@
 import { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
-import { MAX_UPLOAD_BYTES } from '../constants/upload-types';
+import { getUploadMaxFileSize } from '../constants/upload-types';
 import { UploadPurpose } from '../enums/upload-purpose.enum';
 import { getAllowedMimetypes } from './upload-check.util';
 import { validateMimetype } from './validate-mimetype.util';
@@ -26,7 +26,8 @@ export const createMulterOptions = (purposes: UploadPurpose | UploadPurpose[]): 
 
   return {
     limits: {
-      fileSize: MAX_UPLOAD_BYTES,
+      // The scan gate enforces the same limit again for ingestion paths that have no controller.
+      fileSize: getUploadMaxFileSize(),
     },
     fileFilter: (_req, file, cb) => {
       try {

@@ -7,6 +7,7 @@ import { UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
 import { BadRequestError } from 'src/shared/enums/bad-request-error.enum';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { getError } from 'test/get-error';
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
 import { StorageService } from '../storage.service';
 
 // `file-type` is ESM only and cannot be loaded by the CommonJS Jest runtime.
@@ -53,6 +54,10 @@ describe('StorageService upload checks', () => {
 
   const detectedAs = (mime: string, ext: string) => fileTypeFromBuffer.mockResolvedValue({ mime, ext });
 
+  const antivirusService = {
+    assertFileIsAcceptable: jest.fn().mockResolvedValue(undefined),
+  } as unknown as jest.Mocked<AntivirusService>;
+
   const originalMode = process.env.UPLOAD_TYPE_CHECK_MODE;
 
   beforeEach(() => {
@@ -61,7 +66,7 @@ describe('StorageService upload checks', () => {
     loadEsmMock.mockResolvedValue({ fileTypeFromBuffer });
     fileTypeFromBuffer.mockResolvedValue(undefined);
     jest.spyOn(minio, 'Client').mockReturnValue(clientMock as unknown as minio.Client);
-    storageService = new StorageService(configService as unknown as ConfigService);
+    storageService = new StorageService(configService as unknown as ConfigService, antivirusService);
   });
 
   afterAll(() => {

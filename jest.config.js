@@ -1,5 +1,7 @@
 module.exports = {
   testMatch: ['**/*.spec.ts'],
+  // Integration specs need a real container and are run by their own script, never by default.
+  testPathIgnorePatterns: ['/node_modules/', '\\.int-spec\\.ts$'],
   testEnvironment: 'node',
   transform: {
     '^.+\\.ts$': 'ts-jest',

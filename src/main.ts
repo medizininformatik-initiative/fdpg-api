@@ -22,6 +22,7 @@ import { SecuritySchemeObject } from '@nestjs/swagger/dist/interfaces/open-api-s
 import { useContainer } from 'class-validator';
 import * as mongoose from 'mongoose';
 import { ValidationExceptionFilter } from './exceptions/validation/validation-exception.filter';
+import { PayloadTooLargeExceptionFilter } from './exceptions/upload/payload-too-large-exception.filter';
 import { AppModule } from './modules/app/app.module';
 import { API_PREFIX } from './shared/constants/global.constants';
 import * as promClient from 'prom-client';
@@ -122,7 +123,7 @@ async function bootstrap() {
   app.useBodyParser('urlencoded', { limit: '1mb', extended: true });
 
   app.setGlobalPrefix(API_PREFIX);
-  app.useGlobalFilters(new ValidationExceptionFilter());
+  app.useGlobalFilters(new ValidationExceptionFilter(), new PayloadTooLargeExceptionFilter());
   app.enableVersioning({ type: VersioningType.URI });
 
   configureSwagger(app);

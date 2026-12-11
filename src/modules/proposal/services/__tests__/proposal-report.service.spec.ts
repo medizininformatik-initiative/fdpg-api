@@ -20,6 +20,7 @@ import { NotFoundException } from '@nestjs/common';
 import { ValidationException } from 'src/exceptions/validation/validation.exception';
 import { ValidationErrorInfo } from 'src/shared/dto/validation/validation-error-info.dto';
 import { BadRequestError } from 'src/shared/enums/bad-request-error.enum';
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
 
 jest.mock('../../utils/proposal.utils', () => ({
   addReport: jest.fn(),
@@ -115,6 +116,13 @@ describe('ProposalReportService', () => {
             uploadFile: jest.fn(),
             getPresignedUrl: jest.fn().mockReturnValue('publicDownloadUrl'),
             deleteFile: jest.fn(),
+          },
+        },
+        {
+          provide: AntivirusService,
+          useValue: {
+            assertFileIsAcceptable: jest.fn().mockResolvedValue(undefined),
+            assertFilesAreAcceptable: jest.fn().mockResolvedValue(undefined),
           },
         },
         {

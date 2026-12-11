@@ -7,6 +7,10 @@ import {
   getContentTypeSource,
   logContentTypeDetection,
 } from 'src/shared/utils/detect-content-type.util';
+import { UploadPurpose } from 'src/shared/enums/upload-purpose.enum';
+import { sanitizeForLog } from 'src/shared/utils/sanitize-for-log.util';
+import { AntivirusService, ScanGateResult } from '../antivirus/antivirus.service';
+import { scanMetadata } from './scan-metadata.util';
 
 @Injectable()
 export class PublicStorageService {
@@ -18,7 +22,10 @@ export class PublicStorageService {
   private readonly useSSL: boolean;
   private readonly isConfigured: boolean;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly antivirusService: AntivirusService,
+  ) {
     this.endPoint = this.configService.get('S3_PUBLIC_ENDPOINT');
     this.port = parseInt(this.configService.get('S3_PUBLIC_PORT') || '443');
     this.useSSL = (this.configService.get('S3_PUBLIC_USE_SSL') || '').toLowerCase() === 'true';
@@ -59,33 +66,54 @@ export class PublicStorageService {
   }
 
   /**
-   * @param source - `Copy` skips detection because the file was already inspected when it
-   * entered the private bucket. Defaults to deriving the source from the file itself.
+   * Write a file to the public bucket as publicly readable, once the scan gate has admitted it.
+   * @param blobName
+   * @param file
+   * @param purpose - What the file is being uploaded for. Its group decides the outcome of a
+   * scanner outage. Omitted for bytes promoted from the private bucket, which carry none.
+   * @param source - Tags the detection log entry. `Copy` marks bytes promoted from the private
+   * bucket; they are inspected here as well, because this service rewrites them rather than
+   * asking the object store to copy them. Defaults to deriving the source from the file itself.
+   * @returns What the gate concluded, or undefined for a file the API generated itself.
    */
-  async uploadFile(blobName: string, file: Express.Multer.File, source?: ContentTypeSource): Promise<void> {
+  async uploadFile(
+    blobName: string,
+    file: Express.Multer.File,
+    purpose?: UploadPurpose,
+    source?: ContentTypeSource,
+  ): Promise<ScanGateResult | undefined> {
     if (!this.isConfigured || !this.minioClient) {
       const error = 'PublicStorageService is not configured. Set S3_PUBLIC_* environment variables.';
       this.logger.error(error);
       throw new Error(error);
     }
 
-    this.logger.log(`Attempting to upload file: ${blobName} (${file.size} bytes, ${file.mimetype})`);
+    this.logger.log(`Attempting to upload file: ${sanitizeForLog(blobName)} (${file.size} bytes, ${file.mimetype})`);
 
-    await this.inspectContentType(blobName, file, source ?? getContentTypeSource(file));
+    const resolvedSource = source ?? getContentTypeSource(file);
+    await this.inspectContentType(blobName, file, resolvedSource);
+
+    // The scan gate, on the same terms as the private bucket: one rule, keyed on the group of the
+    // upload's purpose. Files the API builds itself are left out, as they are there.
+    const scan =
+      resolvedSource === ContentTypeSource.Generated
+        ? undefined
+        : await this.antivirusService.assertFileIsAcceptable(file, { context: blobName, purpose });
 
     const metadata: ItemBucketMetadata = {
       'Content-Type': file.mimetype,
       'x-amz-acl': 'public-read', // Make file publicly readable
+      ...scanMetadata(scan),
     };
 
     try {
       await this.minioClient.putObject(this.bucketName, blobName, file.buffer, file.size, metadata);
-      this.logger.log(`Successfully uploaded file: ${blobName}`);
+      this.logger.log(`Successfully uploaded file: ${sanitizeForLog(blobName)}`);
+      return scan;
     } catch (error) {
-      this.logger.error(`Failed to upload file to public bucket: ${blobName}`);
-      this.logger.error(`Error details: ${error.message || error}`);
+      this.logger.error(`Failed to upload file to public bucket: ${sanitizeForLog(blobName)}`);
+      this.logger.error(`Error details: ${sanitizeForLog(error.message || error)}`);
       this.logger.error(`Bucket: ${this.bucketName}, Endpoint: ${this.endPoint}:${this.port}`);
-      this.logger.error(`Metadata: ${JSON.stringify(metadata)}`);
       throw error;
     }
   }
@@ -99,10 +127,6 @@ export class PublicStorageService {
     file: Express.Multer.File,
     source: ContentTypeSource,
   ): Promise<void> {
-    if (source === ContentTypeSource.Copy) {
-      return;
-    }
-
     const detection = await detectContentType(file);
     logContentTypeDetection(this.logger, detection, { blobName, size: file?.size, source });
   }

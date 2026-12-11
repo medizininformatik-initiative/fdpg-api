@@ -1,6 +1,7 @@
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { DirectUpload, UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
 import { ConfigUpload, UploadPurpose } from '../enums/upload-purpose.enum';
+import { parseIntegerEnv } from '../utils/env-parse.util';
 
 /**
  * Every type the upload routes accept.
@@ -63,6 +64,18 @@ export const PDF_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freeze(
  * receive the API's own error instead of the ingress error page.
  */
 export const MAX_UPLOAD_BYTES = 24_000_000;
+
+/**
+ * The one upload size limit, used by the route interceptors, by the 413 filter and again at the
+ * scan gate below the routes. `UPLOAD_MAX_FILE_SIZE` overrides the code default per environment
+ * and must stay strictly below the scanner daemon's StreamMaxLength.
+ *
+ * Read from the environment at call time rather than injected: multer options are built while the
+ * controller decorators are evaluated, before the DI container exists. Parsing is strict, so a
+ * typo fails startup instead of silently widening the limit.
+ */
+export const getUploadMaxFileSize = (): number =>
+  parseIntegerEnv('UPLOAD_MAX_FILE_SIZE', process.env.UPLOAD_MAX_FILE_SIZE, MAX_UPLOAD_BYTES, { min: 1 });
 
 /**
  * The types each upload purpose accepts. The list belongs to the use case, not to the route: one

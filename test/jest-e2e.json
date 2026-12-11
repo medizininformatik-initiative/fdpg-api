@@ -1,6 +1,7 @@
 {
   "moduleFileExtensions": ["js", "json", "ts"],
   "testRegex": ".(e2e|int)-spec.ts$",
+  "testPathIgnorePatterns": ["/node_modules/", "clamav-daemon\\.int-spec\\.ts$"],
   "testEnvironment": "node",
   "testTimeout": 30000,
   "forceExit": true,
