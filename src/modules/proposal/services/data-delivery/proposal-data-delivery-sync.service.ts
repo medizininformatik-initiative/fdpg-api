@@ -20,7 +20,8 @@ export class ProposalDataDeliverySyncService {
 
   private readonly logger = new Logger(ProposalDataDeliverySyncService.name);
 
-  syncSubDeliveryStatusesWithDsf = async (proposalId: string, deliveryInfo: DeliveryInfo): Promise<void> => {
+  /** Returns true if at least one sub-delivery status changed. */
+  syncSubDeliveryStatusesWithDsf = async (proposalId: string, deliveryInfo: DeliveryInfo): Promise<boolean> => {
     if (![DeliveryInfoStatus.PENDING, DeliveryInfoStatus.WAITING_FOR_DATA_SET].includes(deliveryInfo.status)) {
       const message = `DeliveryInfo ${deliveryInfo._id} of proposal ${proposalId} is not in a '${DeliveryInfoStatus.PENDING}' state`;
       this.logger.error(message);
@@ -42,16 +43,21 @@ export class ProposalDataDeliverySyncService {
       )
     ).map((fhirResponse) => fhirResponse['dic-identifier-value']);
 
+    let changed = false;
     (deliveryInfo.subDeliveries || []).forEach((subDel) => {
       if (
         updatedFhirDeliveries.includes(locationLookUpMap[subDel.location]?.uri) &&
         subDel.status !== SubDeliveryStatus.ACCEPTED
       ) {
         subDel.status = SubDeliveryStatus.DELIVERED;
+        // findOneAndUpdate bypasses the schema's pre('save') hook, so set it explicitly
+        subDel.updatedAt = new Date();
+        changed = true;
       }
     });
 
     deliveryInfo.lastSynced = new Date();
+    return changed;
   };
 
   syncDeliveryInfoResultWithDsf = async (proposalId: string, deliveryInfo: DeliveryInfo): Promise<void> => {
