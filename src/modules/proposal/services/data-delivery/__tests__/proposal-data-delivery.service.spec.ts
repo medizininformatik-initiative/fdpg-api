@@ -294,10 +294,14 @@ describe('ProposalDataDeliveryService', () => {
       const mockUpdated = createMockProposal();
       (crudService.updateDeliveryInfo as jest.Mock).mockResolvedValue(mockUpdated);
 
+      (syncService.syncSubDeliveryStatusesWithDsf as jest.Mock).mockResolvedValue(true);
+
       await service.syncDeliveryInfoWithDsf(mockProposalId, { _id: dId } as any, mockUser);
 
       expect(syncService.syncSubDeliveryStatusesWithDsf).toHaveBeenCalledWith(mockProposalId, mockInfo);
       expect(syncService.syncDeliveryInfoResultWithDsf).not.toHaveBeenCalled();
+      // A sub-status changed -> the project updatedAt is touched
+      expect(crudService.updateDeliveryInfo).toHaveBeenCalledWith(mockProposalId, mockInfo, true);
     });
 
     it('should sync result if status is WAITING_FOR_DATA_SET', async () => {

@@ -247,6 +247,19 @@ describe('ProposalDataDeliveryCrudService', () => {
       expect(result).toBe(mockUpdatedDoc);
     });
 
+    it('should also bump the project updatedAt only when touchProject is true', async () => {
+      proposalModel.findOneAndUpdate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: mockProposalId }),
+      });
+
+      await service.updateDeliveryInfo(mockProposalId, mockDeliveryInfo, true);
+      expect(proposalModel.findOneAndUpdate.mock.calls[0][1].$set).toHaveProperty('updatedAt', expect.any(Date));
+
+      proposalModel.findOneAndUpdate.mockClear();
+      await service.updateDeliveryInfo(mockProposalId, mockDeliveryInfo, false);
+      expect(proposalModel.findOneAndUpdate.mock.calls[0][1].$set).not.toHaveProperty('updatedAt');
+    });
+
     it('should throw ForbiddenException if doc not found', async () => {
       proposalModel.findOneAndUpdate.mockReturnValue({
         exec: jest.fn().mockResolvedValue(null),
