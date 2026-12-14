@@ -165,7 +165,17 @@ export class ProposalContractingService {
       throw new ForbiddenException('The location has no approval to change');
     }
 
+    // No change after FDPG has accepted the condition or after the location has signed (decisions D2, D3).
     const answers = getLocationAnswers(toBeUpdated, location);
+    const isConditionAccepted = (toBeUpdated.conditionalApprovals ?? []).some(
+      (approval) => approval.location === location && approval.isAccepted && approval.reviewedAt,
+    );
+    const hasSigned =
+      (toBeUpdated.signedContracts ?? []).includes(location) || answers.some((answer) => answer.isContractSigned);
+    if (isConditionAccepted || hasSigned) {
+      throw new ForbiddenException("The location's answer can no longer be changed");
+    }
+
     const { projectComponentIds, projectComponentDataAmounts } = normaliseProjectComponentAnswer(
       toBeUpdated,
       location,

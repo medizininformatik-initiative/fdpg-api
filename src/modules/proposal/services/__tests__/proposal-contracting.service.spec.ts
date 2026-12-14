@@ -549,20 +549,24 @@ describe('ProposalContractingService', () => {
       entries.map(([projectComponentId, dataAmount]) => ({ projectComponentId, dataAmount }));
     const dto = (...entries: Array<[string, number]>) =>
       ({ projectComponentDataAmounts: amounts(...entries) }) as SetLocationProjectComponentsDto;
+    const getLocationAnswersOf = (proposal: ProposalDocument) => [
+      ...(proposal.conditionalApprovals ?? []).filter((answer) => answer.location === 'UKT'),
+      ...(proposal.uacApprovals ?? []).filter((answer) => answer.location === 'UKT'),
+    ];
 
     const signedAt = new Date('2026-12-01T10:00:00Z');
     const reviewedAt = new Date('2026-11-30T10:00:00Z');
 
-    // UKT answered with a condition that FDPG accepted, and signed: one entry in each array, as signing stores it.
+    // UKT answered with a condition that FDPG has not reviewed yet and has not signed. Only the signature copies a
+    // condition into uacApprovals, and a signed location is refused, so UKT has no uacApprovals entry here. UKHD
+    // signed a plain approval; its entry must stay untouched.
     const getDocument = (overrides: Record<string, unknown> = {}) => {
       const condition = {
         location: 'UKT',
         dataAmount: 100,
-        isAccepted: true,
-        reviewedAt,
+        isAccepted: false,
         conditionReasoning: 'Anonymised only',
-        isContractSigned: true,
-        signedAt,
+        isContractSigned: false,
         projectComponentIds: [ID_A],
         projectComponentDataAmounts: amounts([ID_A, 60]),
       };
@@ -574,8 +578,8 @@ describe('ProposalContractingService', () => {
           { _id: ID_B, name: 'Beta', crossedOut: false },
         ],
         conditionalApprovals: [condition],
-        uacApprovals: [{ ...condition }, { location: 'UKHD', dataAmount: 5, projectComponentIds: [ID_B] }],
-        signedContracts: ['UKT'],
+        uacApprovals: [{ location: 'UKHD', dataAmount: 5, projectComponentIds: [ID_B] }],
+        signedContracts: ['UKHD'],
         uacApprovedLocations: ['UKHD'],
         requestedButExcludedLocations: [],
         totalPromisedDataAmount: 105,
@@ -584,7 +588,7 @@ describe('ProposalContractingService', () => {
     };
 
     it.each([ProposalStatus.LocationCheck, ProposalStatus.Contracting])(
-      'changes the components of every entry of the location in %s',
+      'changes the components of a condition FDPG has not reviewed in %s',
       async (status) => {
         const proposalDocument = getDocument({ status });
         jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
@@ -592,40 +596,65 @@ describe('ProposalContractingService', () => {
         await proposalContractingService.setLocationProjectComponents(proposalId, dto([ID_B, 40], [ID_A, 70]), dizUser);
 
         expect(proposalCrudService.findDocument).toHaveBeenCalledWith(proposalId, dizUser, undefined, true);
-        const ukt = [proposalDocument.conditionalApprovals[0], proposalDocument.uacApprovals[0]];
-        ukt.forEach((answer) => {
-          expect(answer.projectComponentIds).toEqual([ID_A, ID_B]);
-          expect(answer.projectComponentDataAmounts).toEqual(amounts([ID_A, 70], [ID_B, 40]));
-        });
-        expect(proposalDocument.uacApprovals[1].projectComponentIds).toEqual([ID_B]);
+        const condition = proposalDocument.conditionalApprovals[0];
+        expect(condition.projectComponentIds).toEqual([ID_A, ID_B]);
+        expect(condition.projectComponentDataAmounts).toEqual(amounts([ID_A, 70], [ID_B, 40]));
+        expect(proposalDocument.uacApprovals[0].projectComponentIds).toEqual([ID_B]);
         expect(addHistoryItemForLocationProjectComponentsChange).toHaveBeenCalledTimes(1);
         expect(addHistoryItemForLocationProjectComponentsChange).toHaveBeenCalledWith(proposalDocument, dizUser);
         expect(proposalDocument.save).toHaveBeenCalledTimes(1);
       },
     );
 
-    it('leaves the vote, the condition, the acceptance and the signature unchanged', async () => {
+    it('leaves the vote, the condition, the review state and the signatures unchanged', async () => {
       const proposalDocument = getDocument();
       jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
 
       await proposalContractingService.setLocationProjectComponents(proposalId, dto([ID_B, 100]), dizUser);
 
-      expect(proposalDocument.signedContracts).toEqual(['UKT']);
+      expect(proposalDocument.signedContracts).toEqual(['UKHD']);
       expect(proposalDocument.uacApprovedLocations).toEqual(['UKHD']);
       expect(proposalDocument.totalPromisedDataAmount).toBe(105);
-      [proposalDocument.conditionalApprovals[0], proposalDocument.uacApprovals[0]].forEach((answer: any) => {
-        expect(answer.isContractSigned).toBe(true);
-        expect(answer.signedAt).toBe(signedAt);
-        expect(answer.dataAmount).toBe(100);
-      });
-      const condition = proposalDocument.conditionalApprovals[0];
-      expect(condition.isAccepted).toBe(true);
-      expect(condition.reviewedAt).toBe(reviewedAt);
+      const condition = proposalDocument.conditionalApprovals[0] as any;
+      expect(condition.isContractSigned).toBe(false);
+      expect(condition.signedAt).toBeUndefined();
+      expect(condition.dataAmount).toBe(100);
+      expect(condition.isAccepted).toBe(false);
+      expect(condition.reviewedAt).toBeUndefined();
       expect(condition.conditionReasoning).toBe('Anonymised only');
       expect(clearLocationsVotes).not.toHaveBeenCalled();
       expect(addDizConditionApproval).not.toHaveBeenCalled();
       expect(addDizApprovalWithCondition).not.toHaveBeenCalled();
       expect(eventEngineService.handleProposalSecondDizApproval).not.toHaveBeenCalled();
+    });
+
+    it('changes a plain approval (no condition) in CONTRACTING before the location signs', async () => {
+      const proposalDocument = getDocument({
+        conditionalApprovals: [],
+        uacApprovals: [
+          {
+            location: 'UKT',
+            dataAmount: 100,
+            isContractSigned: false,
+            projectComponentIds: [ID_A],
+            projectComponentDataAmounts: amounts([ID_A, 60]),
+          },
+          { location: 'UKHD', dataAmount: 5, projectComponentIds: [ID_B] },
+        ],
+      });
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+
+      await proposalContractingService.setLocationProjectComponents(proposalId, dto([ID_A, 60], [ID_B, 30]), dizUser);
+
+      const [ukt, ukhd] = proposalDocument.uacApprovals as any[];
+      expect(ukt.projectComponentIds).toEqual([ID_A, ID_B]);
+      expect(ukt.projectComponentDataAmounts).toEqual(amounts([ID_A, 60], [ID_B, 30]));
+      expect(ukt.isContractSigned).toBe(false);
+      expect(ukt.dataAmount).toBe(100);
+      expect(ukhd.projectComponentIds).toEqual([ID_B]);
+      expect(proposalDocument.signedContracts).toEqual(['UKHD']);
+      expect(addHistoryItemForLocationProjectComponentsChange).toHaveBeenCalledTimes(1);
+      expect(proposalDocument.save).toHaveBeenCalledTimes(1);
     });
 
     it('adds numbers to an answer that has ticks but no numbers', async () => {
@@ -714,6 +743,69 @@ describe('ProposalContractingService', () => {
       await expect(
         proposalContractingService.setLocationProjectComponents(proposalId, dto([ID_B, 4]), dizUser),
       ).rejects.toThrow(new ForbiddenException('The location has no approval to change'));
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+    });
+
+    // Decisions D2 and D3 (TMF, 14 December 2026): no change after FDPG's acceptance or after the signature.
+    it.each([
+      [
+        'a condition that FDPG accepted',
+        {
+          conditionalApprovals: [{ location: 'UKT', dataAmount: 100, isAccepted: true, reviewedAt }],
+          uacApprovals: [],
+          signedContracts: [],
+        },
+      ],
+      [
+        'a location that signed without condition',
+        {
+          conditionalApprovals: [],
+          uacApprovals: [{ location: 'UKT', dataAmount: 100, isContractSigned: true, signedAt }],
+          signedContracts: ['UKT'],
+        },
+      ],
+      [
+        'a location listed in signedContracts whose answer has no signature flag',
+        {
+          conditionalApprovals: [],
+          uacApprovals: [{ location: 'UKT', dataAmount: 100, isContractSigned: false }],
+          signedContracts: ['UKT'],
+        },
+      ],
+      [
+        'a location whose answer is signed but that is missing from signedContracts',
+        {
+          conditionalApprovals: [],
+          uacApprovals: [{ location: 'UKT', dataAmount: 100, isContractSigned: true, signedAt }],
+          signedContracts: [],
+        },
+      ],
+      [
+        'a location that signed after FDPG accepted its condition',
+        (() => {
+          const condition = {
+            location: 'UKT',
+            dataAmount: 100,
+            isAccepted: true,
+            reviewedAt,
+            isContractSigned: true,
+            signedAt,
+            projectComponentIds: [ID_A],
+            projectComponentDataAmounts: amounts([ID_A, 60]),
+          };
+          return { conditionalApprovals: [condition], uacApprovals: [{ ...condition }], signedContracts: ['UKT'] };
+        })(),
+      ],
+    ])('refuses %s', async (_label, overrides) => {
+      const proposalDocument = getDocument(overrides);
+      const before = JSON.stringify(getLocationAnswersOf(proposalDocument));
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+
+      await expect(
+        proposalContractingService.setLocationProjectComponents(proposalId, dto([ID_B, 4]), dizUser),
+      ).rejects.toThrow(new ForbiddenException("The location's answer can no longer be changed"));
+      expect(JSON.stringify(getLocationAnswersOf(proposalDocument))).toBe(before);
+      expect(addHistoryItemForLocationProjectComponentsChange).not.toHaveBeenCalled();
       expect(proposalDocument.save).not.toHaveBeenCalled();
     });
 

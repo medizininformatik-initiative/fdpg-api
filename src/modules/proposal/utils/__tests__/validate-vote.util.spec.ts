@@ -167,7 +167,7 @@ describe('validateDizConditionApproval', () => {
       baseProposal.signedContracts = [loc];
       baseProposal.uacApprovals = [{ location: loc, isContractSigned: true } as UacApproval];
       expect(() => validateDizConditionApproval(baseProposal, dizUser)).toThrow(
-        new ForbiddenException('The location has signed. Only its project components can be changed'),
+        new ForbiddenException('The location has signed. Its answer can no longer be changed'),
       );
     });
 
