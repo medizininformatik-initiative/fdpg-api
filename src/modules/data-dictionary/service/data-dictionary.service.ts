@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { isValidObjectId, Model, mongo } from 'mongoose';
+import { isValidObjectId, Model } from 'mongoose';
 import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
+import { ConfigReleaseService } from 'src/modules/config-release/config-release.service';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { ConfigRelease, ConfigReleaseDocument } from 'src/modules/config-release/schema/config-release.schema';
 import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
@@ -66,6 +67,7 @@ export class DataDictionaryService {
   constructor(
     @InjectModel(WaveFile.name) private readonly waveFileModel: Model<WaveFileDocument>,
     @InjectModel(ConfigRelease.name) private readonly configReleaseModel: Model<ConfigReleaseDocument>,
+    private readonly configReleaseService: ConfigReleaseService,
     private readonly dataSourceConfigService: DataSourceConfigService,
     private readonly antivirusService: AntivirusService,
   ) {}
@@ -209,26 +211,14 @@ export class DataDictionaryService {
     const released = this.currentReleased(others, file.wave);
     const changes = released ? await this.compareWith(await this.loadVariables(file), released) : undefined;
 
-    let request: ConfigRelease;
-    try {
-      request = (
-        await this.configReleaseModel.create({
-          dataSourceKey: key,
-          kind: ConfigReleaseKind.WaveFile,
-          targetId: String(file._id),
-          wave: file.wave ?? undefined,
-          status: ConfigReleaseStatus.Pending,
-          changeNote: { de: changeNote.de?.trim() || undefined, en: changeNote.en?.trim() || undefined },
-          requestedBy: user.userId,
-          requestedAt: new Date(),
-        })
-      ).toObject();
-    } catch (error) {
-      if (error instanceof mongo.MongoServerError && error.code === 11000) {
-        throw new ConflictException('A file of this wave is already waiting for release');
-      }
-      throw error;
-    }
+    const request = await this.configReleaseService.create({
+      dataSourceKey: key,
+      kind: ConfigReleaseKind.WaveFile,
+      targetId: String(file._id),
+      wave: file.wave ?? undefined,
+      changeNote: { de: changeNote.de?.trim() || undefined, en: changeNote.en?.trim() || undefined },
+      requestedBy: user.userId,
+    });
 
     // A replacement upload may have removed the file in the meantime (no transaction on a single MongoDB node).
     const updated = await this.waveFileModel.findOneAndUpdate(

@@ -1,6 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Expose } from 'class-transformer';
-import { IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  WaveFileChangesDto,
+  WaveFileProblemDto,
+  WaveFileSummaryDto,
+} from 'src/modules/data-dictionary/dto/wave-file.dto';
+import { FormDefinitionGetDto } from 'src/modules/form-definition/dto/form-definition.dto';
 import { LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
 import { ConfigReleaseKind, ConfigReleaseStatus } from '../enum/config-release.enum';
 
@@ -57,4 +63,76 @@ export class ConfigReleaseGetDto {
 
   @ApiPropertyOptional()
   releasedVersion?: number;
+
+  @ApiPropertyOptional({ description: 'The number a release would give now. Form versions and templates only' })
+  nextVersion?: number;
+
+  @ApiPropertyOptional({ description: "A wave file's own version, which a release does not change" })
+  targetVersion?: string;
+
+  @ApiPropertyOptional({ description: 'The file name of a wave file' })
+  targetName?: string;
+
+  @ApiPropertyOptional({ description: 'The number of variables of a wave file' })
+  targetVariables?: number;
+
+  @ApiPropertyOptional({ description: 'The target was discarded or replaced after the request was made' })
+  targetMissing?: boolean;
+
+  @ApiPropertyOptional({ description: 'The check of the target found an error, so it cannot be released' })
+  blocked?: boolean;
+}
+
+/** A wave file as the release review shows it: the file, its check report and its changes. */
+export class ConfigReleaseWaveFileDto {
+  @ApiProperty()
+  _id: string;
+
+  @ApiProperty()
+  readable: boolean;
+
+  @ApiPropertyOptional({ example: '2024', nullable: true })
+  wave: string | null;
+
+  @ApiPropertyOptional({ example: '1.0.0' })
+  version?: string;
+
+  @ApiPropertyOptional()
+  packageTitle?: string;
+
+  @ApiProperty({ type: WaveFileSummaryDto })
+  summary: WaveFileSummaryDto;
+
+  @ApiProperty()
+  fileName: string;
+
+  @ApiProperty()
+  fileSize: number;
+
+  @ApiProperty()
+  uploadedAt: Date;
+
+  @ApiProperty({ type: [WaveFileProblemDto] })
+  problems: WaveFileProblemDto[];
+
+  @ApiPropertyOptional({ type: WaveFileChangesDto })
+  changes?: WaveFileChangesDto;
+}
+
+/** One request with the target Admin reviews. */
+export class ConfigReleaseDetailDto extends ConfigReleaseGetDto {
+  @ApiPropertyOptional({ type: FormDefinitionGetDto, description: 'The form version behind a FORM_VERSION request' })
+  formVersion?: FormDefinitionGetDto;
+
+  @ApiPropertyOptional({ type: ConfigReleaseWaveFileDto, description: 'The file behind a WAVE_FILE request' })
+  waveFile?: ConfigReleaseWaveFileDto;
+}
+
+export class ConfigReleaseSendBackDto {
+  @Expose()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(10000)
+  @ApiProperty({ description: 'Why the request goes back. The DataSourceAdmin reads it with the request' })
+  reason: string;
 }

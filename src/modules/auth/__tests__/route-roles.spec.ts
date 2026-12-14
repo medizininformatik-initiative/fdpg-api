@@ -69,6 +69,7 @@ describe('Route roles and DataSourceAdmin', () => {
       'DataSourceConfigController.',
       'FormDefinitionController.',
       'DataDictionaryController.',
+      'ConfigReleaseController.',
     ];
     const withRole = routes.filter((r) => r.roles.includes(Role.DataSourceAdmin)).map((r) => r.route);
     expect(withRole.length).toBeGreaterThan(0);

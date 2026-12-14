@@ -6,7 +6,9 @@ import { AntivirusConfig } from 'src/modules/antivirus/antivirus.config';
 import { ANTIVIRUS_CONFIG } from 'src/modules/antivirus/antivirus.constants';
 import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
+import { ConfigReleaseService } from 'src/modules/config-release/config-release.service';
 import { ConfigRelease, ConfigReleaseSchema } from 'src/modules/config-release/schema/config-release.schema';
+import { FormVersionService } from 'src/modules/form-definition/form-version.service';
 import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
@@ -49,6 +51,9 @@ describeWithMongo(
       { name: ConfigRelease.name, schema: ConfigReleaseSchema },
     ]),
     DataDictionaryService,
+    ConfigReleaseService,
+    // The create call is the real one; only the form-version side of a decision is out of this test.
+    { provide: FormVersionService, useValue: {} },
     { provide: DataSourceConfigService, useValue: dataSourceConfigService },
     { provide: ANTIVIRUS_CONFIG as never, useValue: antivirusConfig },
     AntivirusService,

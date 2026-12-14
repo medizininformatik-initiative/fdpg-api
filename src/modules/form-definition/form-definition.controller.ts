@@ -1,5 +1,12 @@
 import { Body, Get, HttpCode, Param, Post, Put, Request, UsePipes, ValidationPipe } from '@nestjs/common';
-import { ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam } from '@nestjs/swagger';
+import {
+  ApiConflictResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+} from '@nestjs/swagger';
 import { ApiController } from 'src/shared/decorators/api-controller.decorator';
 import { Auth } from 'src/shared/decorators/auth.decorator';
 import { DataSourceAccess } from 'src/shared/decorators/data-source-access.decorator';
@@ -11,7 +18,9 @@ import {
   FormDraftSaveDto,
   FormValidationResultDto,
 } from './dto/form-definition.dto';
+import { FormVersionReleaseRequestDto } from './dto/form-version.dto';
 import { FormDefinitionService } from './form-definition.service';
+import { FormVersionService } from './form-version.service';
 
 /**
  * The application forms of configured data sources (FDPG-7). Every route with a key refuses MII for
@@ -19,7 +28,10 @@ import { FormDefinitionService } from './form-definition.service';
  */
 @ApiController('form-definitions')
 export class FormDefinitionController {
-  constructor(private readonly formDefinitionService: FormDefinitionService) {}
+  constructor(
+    private readonly formDefinitionService: FormDefinitionService,
+    private readonly formVersionService: FormVersionService,
+  ) {}
 
   @Get('basic-fields')
   @Auth()
@@ -64,5 +76,22 @@ export class FormDefinitionController {
   @ApiNotFoundResponse({ description: 'The data source has no draft' })
   async validateDraft(@Param('key') key: string): Promise<FormValidationResultDto> {
     return this.formDefinitionService.validateDraft(key);
+  }
+
+  @Post(':key/draft/release-request')
+  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({ summary: '"Request release": the draft waits for Admin and a new draft can be started' })
+  @ApiOkResponse({ type: FormDefinitionGetDto })
+  @ApiNotFoundResponse({ description: 'The data source has no draft' })
+  @ApiConflictResponse({ description: 'The check found an error, or a form version already waits' })
+  @ApiForbiddenResponse({ description: 'MII, or a key that is not assigned to the account' })
+  async requestRelease(
+    @Param('key') key: string,
+    @Body() dto: FormVersionReleaseRequestDto,
+    @Request() { user }: FdpgRequest,
+  ): Promise<FormDefinitionGetDto> {
+    return this.formVersionService.requestRelease(key, dto, user);
   }
 }

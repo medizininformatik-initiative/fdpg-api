@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { ConfigReleaseModule } from '../config-release/config-release.module';
 import { ConfigRelease, ConfigReleaseSchema } from '../config-release/schema/config-release.schema';
 import { DataSourceConfigModule } from '../data-source-config/data-source-config.module';
 import { DataDictionaryController } from './data-dictionary.controller';
@@ -11,9 +12,10 @@ import { DataDictionaryService } from './service/data-dictionary.service';
   imports: [
     MongooseModule.forFeature([
       { name: WaveFile.name, schema: WaveFileSchema },
-      // "Request release" writes a WAVE_FILE request; the status of a file is read from its requests.
+      // The status of a file is read from its requests; "Request release" creates one through ConfigReleaseService.
       { name: ConfigRelease.name, schema: ConfigReleaseSchema },
     ]),
+    ConfigReleaseModule,
     DataSourceConfigModule,
   ],
   controllers: [DataDictionaryController],

@@ -1,5 +1,4 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { mongo } from 'mongoose';
 import { VirusScannerUnavailableException } from 'src/exceptions/upload/upload.exception';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
@@ -44,12 +43,14 @@ describe('DataDictionaryService', () => {
     deleteMany: jest.fn(),
     findOneAndUpdate: jest.fn(),
   };
-  const configReleaseModel = { find: jest.fn(), create: jest.fn(), deleteOne: jest.fn() };
+  const configReleaseModel = { find: jest.fn(), deleteOne: jest.fn() };
+  const configReleaseService = { create: jest.fn() };
   const dataSourceConfigService = { findByKey: jest.fn() };
   const antivirusService = { assertFileIsAcceptable: jest.fn() };
   const service = new DataDictionaryService(
     waveFileModel as never,
     configReleaseModel as never,
+    configReleaseService as never,
     dataSourceConfigService as never,
     antivirusService as never,
   );
@@ -177,9 +178,11 @@ describe('DataDictionaryService', () => {
       );
     });
 
-    it('answers 409 when the database refuses a second pending request of the wave', async () => {
+    it('answers 409 when the create call refuses a second pending request of the wave', async () => {
       given([storedFile()]);
-      configReleaseModel.create.mockRejectedValue(new mongo.MongoServerError({ code: 11000, message: 'E11000' }));
+      configReleaseService.create.mockRejectedValue(
+        new ConflictException('A file of this wave is already waiting for release'),
+      );
 
       await expect(service.requestRelease('RKI_PANEL', FILE_ID, { en: 'note' }, USER)).rejects.toThrow(
         'already waiting for release',
@@ -188,13 +191,13 @@ describe('DataDictionaryService', () => {
 
     it('takes the request back when the file was replaced in the meantime', async () => {
       given([storedFile()]);
-      configReleaseModel.create.mockResolvedValue({ toObject: () => ({ _id: 'request' }) });
+      configReleaseService.create.mockResolvedValue({ _id: 'request' });
       waveFileModel.findOneAndUpdate.mockResolvedValue(null);
 
       await expect(service.requestRelease('RKI_PANEL', FILE_ID, { en: ' note ' }, USER)).rejects.toThrow(
         'replaced in the meantime',
       );
-      expect(configReleaseModel.create).toHaveBeenCalledWith(
+      expect(configReleaseService.create).toHaveBeenCalledWith(
         expect.objectContaining({ changeNote: { de: undefined, en: 'note' }, wave: '2024', targetId: FILE_ID }),
       );
       expect(configReleaseModel.deleteOne).toHaveBeenCalledWith({ _id: 'request' });
@@ -202,10 +205,10 @@ describe('DataDictionaryService', () => {
 
     it('passes on any other database error', async () => {
       given([storedFile({ wave: null })]);
-      configReleaseModel.create.mockRejectedValue(new Error('down'));
+      configReleaseService.create.mockRejectedValue(new Error('down'));
 
       await expect(service.requestRelease('RKI_PANEL', FILE_ID, { en: 'note' }, USER)).rejects.toThrow('down');
-      expect(configReleaseModel.create).toHaveBeenCalledWith(expect.objectContaining({ wave: undefined }));
+      expect(configReleaseService.create).toHaveBeenCalledWith(expect.objectContaining({ wave: undefined }));
     });
   });
 
