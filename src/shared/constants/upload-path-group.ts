@@ -9,8 +9,8 @@ import { UploadPathGroup } from '../enums/upload-path-group.enum';
  * The proposal uploads listed here fail open because MII already relies on them and an outage must
  * not take those paths away. That is a fact about these purposes, not a property of proposal
  * uploads in general: the group is chosen deliberately for each purpose, and a proposal upload
- * added later does not earn the fail-open treatment merely by being one. The alert banner logo
- * configures the platform rather than a proposal, so it is refused instead.
+ * added later does not earn the fail-open treatment merely by being one. The alert banner logo and
+ * the data dictionary configure the platform rather than a proposal, so they are refused instead.
  */
 export const UPLOAD_PATH_GROUP: Readonly<Record<UploadPurpose, UploadPathGroup>> = Object.freeze({
   [DirectUpload.GeneralAppendix]: UploadPathGroup.ProposalUploads,
@@ -30,6 +30,7 @@ export const UPLOAD_PATH_GROUP: Readonly<Record<UploadPurpose, UploadPathGroup>>
   [UseCaseUpload.ReportUpload]: UploadPathGroup.ProposalUploads,
 
   [ConfigUpload.AlertBannerLogo]: UploadPathGroup.ConfigurationUploads,
+  [ConfigUpload.DataDictionaryWaveFile]: UploadPathGroup.ConfigurationUploads,
 });
 
 /**

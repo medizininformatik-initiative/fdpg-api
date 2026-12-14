@@ -1,16 +1,20 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model, mongo } from 'mongoose';
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { ConfigRelease, ConfigReleaseDocument } from 'src/modules/config-release/schema/config-release.schema';
 import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 import { normalizeDataSourceKey } from 'src/shared/constants/data-source-key.constants';
 import { hasLocalizedText, LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
+import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
+import { CheckableFile, checkUpload } from 'src/shared/utils/check-upload.util';
 import { WaveFileGetDto, WaveFileReleaseRequestDto, WaveFileReportDto } from '../dto/wave-file.dto';
 import { ProblemCode, ProblemLevel, WaveFileStatus } from '../enum/data-dictionary.enum';
 import { parseWavePackage, ParsedWavePackage } from '../import/data-package.parser';
+import { assertJsonTextFile } from '../import/json-text.check';
 import {
   DictionaryVariable,
   WaveFile,
@@ -19,7 +23,6 @@ import {
   WaveFileProblem,
   WaveFileSummary,
 } from '../schema/wave-file.schema';
-import { UPLOAD_CHECK, UploadCheck, UploadPathType } from '../upload-check/upload-check.seam';
 
 /** A file with the status read from its release requests. */
 type FileWithStatus = WaveFile & { status: WaveFileStatus; releaseRequest?: ConfigRelease };
@@ -29,6 +32,9 @@ const OPEN_STATUSES = [WaveFileStatus.Draft, WaveFileStatus.SentBack];
 
 /** The list leaves the variables out: the RKI Panel's 2024 file has 576. */
 const WITHOUT_VARIABLES = { variables: 0 };
+
+/** Names the wave file in the upload log. Its content is stored in the database, never as an object. */
+const WAVE_FILE_OBJECT_NAME = 'data-source-configs/wave-file';
 
 /** The same JSON for the same content, whatever the order of the keys. */
 const stableJson = (value: unknown): string => {
@@ -55,11 +61,13 @@ const sameWave = (a: string | null | undefined, b: string | null | undefined) =>
  */
 @Injectable()
 export class DataDictionaryService {
+  private readonly logger = new Logger(DataDictionaryService.name);
+
   constructor(
     @InjectModel(WaveFile.name) private readonly waveFileModel: Model<WaveFileDocument>,
     @InjectModel(ConfigRelease.name) private readonly configReleaseModel: Model<ConfigReleaseDocument>,
     private readonly dataSourceConfigService: DataSourceConfigService,
-    @Inject(UPLOAD_CHECK) private readonly uploadCheck: UploadCheck,
+    private readonly antivirusService: AntivirusService,
   ) {}
 
   /** Every file of the data source, newest wave first, then newest upload first. */
@@ -88,14 +96,25 @@ export class DataDictionaryService {
    */
   async upload(
     rawKey: string,
-    file: Pick<Express.Multer.File, 'originalname' | 'buffer' | 'size'> | undefined,
+    file: CheckableFile | undefined,
     user: Pick<IRequestUser, 'userId'>,
   ): Promise<WaveFileReportDto> {
     const key = await this.loadMethodBKey(rawKey);
     if (!file?.buffer) {
       throw new BadRequestException('No file uploaded');
     }
-    await this.uploadCheck.check(file, UploadPathType.New);
+
+    // The file is parsed into the database rather than stored as an object, so the upload policy
+    // has to be applied here: nothing on the storage path ever sees it.
+    await checkUpload(this.logger, file, ConfigUpload.DataDictionaryWaveFile, WAVE_FILE_OBJECT_NAME);
+    assertJsonTextFile(file.originalname, file.buffer);
+
+    // Scanned before anything is read out of the file. The purpose decides what an outage does,
+    // and this one is a new upload path, so the upload is refused rather than kept unscanned.
+    await this.antivirusService.assertFileIsAcceptable(file, {
+      context: WAVE_FILE_OBJECT_NAME,
+      purpose: ConfigUpload.DataDictionaryWaveFile,
+    });
 
     const parsed = parseWavePackage(file.buffer);
     const others = await this.findWithStatus(key);

@@ -59,6 +59,8 @@ export const IMAGE_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freez
 
 export const PDF_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freeze([SupportedMimetype.Pdf]);
 
+export const JSON_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freeze([SupportedMimetype.Json]);
+
 /**
  * The Kubernetes ingress accepts 25 MB, so the API limit has to strike first for the client to
  * receive the API's own error instead of the ingress error page.
@@ -99,4 +101,5 @@ export const UPLOAD_ALLOWED_MIMETYPES: Readonly<Record<UploadPurpose, readonly S
   [UseCaseUpload.ReportUpload]: IMAGE_UPLOAD_MIMETYPES,
 
   [ConfigUpload.AlertBannerLogo]: ALL_UPLOAD_MIMETYPES,
+  [ConfigUpload.DataDictionaryWaveFile]: JSON_UPLOAD_MIMETYPES,
 });

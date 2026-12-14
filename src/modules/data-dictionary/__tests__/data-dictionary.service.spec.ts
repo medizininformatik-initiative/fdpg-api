@@ -1,14 +1,23 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { mongo } from 'mongoose';
+import { VirusScannerUnavailableException } from 'src/exceptions/upload/upload.exception';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
+import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
+import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { WaveFileStatus } from '../enum/data-dictionary.enum';
 import { DataDictionaryService } from '../service/data-dictionary.service';
-import { UploadPathType } from '../upload-check/upload-check.seam';
 import { toBuffer, wavePackageOf } from './wave-package.fixture';
 
 const FILE_ID = '65b000000000000000000001';
 const USER = { userId: 'dsadmin-rki' };
+
+const uploaded = (buffer: Buffer, originalname = 'x.json', mimetype = SupportedMimetype.Json) => ({
+  originalname,
+  mimetype,
+  buffer,
+  size: buffer.length,
+});
 
 const storedFile = (overrides: Record<string, unknown> = {}) => ({
   _id: FILE_ID,
@@ -37,12 +46,12 @@ describe('DataDictionaryService', () => {
   };
   const configReleaseModel = { find: jest.fn(), create: jest.fn(), deleteOne: jest.fn() };
   const dataSourceConfigService = { findByKey: jest.fn() };
-  const uploadCheck = { check: jest.fn() };
+  const antivirusService = { assertFileIsAcceptable: jest.fn() };
   const service = new DataDictionaryService(
     waveFileModel as never,
     configReleaseModel as never,
     dataSourceConfigService as never,
-    uploadCheck,
+    antivirusService as never,
   );
 
   const given = (files: unknown[], requests: unknown[] = []) => {
@@ -53,7 +62,7 @@ describe('DataDictionaryService', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     dataSourceConfigService.findByKey.mockResolvedValue({ key: 'RKI_PANEL', variableMethod: VariableMethod.B });
-    uploadCheck.check.mockResolvedValue(undefined);
+    antivirusService.assertFileIsAcceptable.mockResolvedValue({ scanned: true });
     waveFileModel.create.mockImplementation(async (doc) => ({ toObject: () => ({ _id: 'new', ...doc }) }));
     given([]);
   });
@@ -96,14 +105,25 @@ describe('DataDictionaryService', () => {
       await expect(service.upload('RKI_PANEL', undefined, USER)).rejects.toThrow(BadRequestException);
     });
 
-    it('calls the upload check as a new path before anything is stored, and stops when it refuses', async () => {
-      uploadCheck.check.mockRejectedValue(new BadRequestException('not JSON'));
+    it('scans the file under its own purpose before anything is stored, and stops when the gate refuses', async () => {
+      antivirusService.assertFileIsAcceptable.mockRejectedValue(new VirusScannerUnavailableException());
       const buffer = toBuffer(wavePackageOf('2024'));
 
-      await expect(service.upload('RKI_PANEL', { originalname: 'x.json', buffer, size: 1 }, USER)).rejects.toThrow(
-        'not JSON',
+      await expect(service.upload('RKI_PANEL', uploaded(buffer), USER)).rejects.toThrow(
+        VirusScannerUnavailableException,
       );
-      expect(uploadCheck.check).toHaveBeenCalledWith(expect.objectContaining({ buffer }), UploadPathType.New);
+      expect(antivirusService.assertFileIsAcceptable).toHaveBeenCalledWith(
+        expect.objectContaining({ buffer }),
+        expect.objectContaining({ purpose: ConfigUpload.DataDictionaryWaveFile }),
+      );
+      expect(waveFileModel.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a file that cannot be JSON before it is scanned or stored', async () => {
+      const buffer = toBuffer(wavePackageOf('2024'));
+
+      await expect(service.upload('RKI_PANEL', uploaded(buffer, 'x.xlsx'), USER)).rejects.toThrow(BadRequestException);
+      expect(antivirusService.assertFileIsAcceptable).not.toHaveBeenCalled();
       expect(waveFileModel.create).not.toHaveBeenCalled();
     });
 
@@ -112,7 +132,7 @@ describe('DataDictionaryService', () => {
       given([storedFile({ _id: 'old', updatedAt })]);
       const buffer = toBuffer(wavePackageOf('2024', undefined, { version: '1.1.0' }));
 
-      await service.upload('RKI_PANEL', { originalname: 'x.json', buffer, size: buffer.length }, USER);
+      await service.upload('RKI_PANEL', uploaded(buffer), USER);
 
       expect(waveFileModel.deleteMany).toHaveBeenCalledWith({
         dataSourceKey: 'RKI_PANEL',
@@ -124,7 +144,7 @@ describe('DataDictionaryService', () => {
       given([storedFile({ _id: 'old' })]);
       const buffer = Buffer.from('{ "resources": [');
 
-      const report = await service.upload('RKI_PANEL', { originalname: 'x.json', buffer, size: buffer.length }, USER);
+      const report = await service.upload('RKI_PANEL', uploaded(buffer), USER);
 
       expect(report.readable).toBe(false);
       expect(waveFileModel.deleteMany).not.toHaveBeenCalled();
@@ -137,7 +157,7 @@ describe('DataDictionaryService', () => {
         .mockReturnValueOnce(lean([{ targetId: 'old', status: ConfigReleaseStatus.Pending }]));
       const buffer = toBuffer(wavePackageOf('2024', undefined, { version: '1.1.0' }));
 
-      const report = await service.upload('RKI_PANEL', { originalname: 'x.json', buffer, size: buffer.length }, USER);
+      const report = await service.upload('RKI_PANEL', uploaded(buffer), USER);
 
       expect(report.status).toBe(WaveFileStatus.Draft);
       expect(waveFileModel.deleteMany).not.toHaveBeenCalled();

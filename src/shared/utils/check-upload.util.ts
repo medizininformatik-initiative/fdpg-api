@@ -26,13 +26,16 @@ export interface UploadCheckLogger {
   debug: (message: unknown) => void;
 }
 
+/** The fields the check reads, so a caller holding a file only in part needs no cast. */
+export type CheckableFile = Pick<Express.Multer.File, 'mimetype' | 'originalname' | 'buffer' | 'size'>;
+
 /**
  * @param objectName Identifies the upload in the log. A storage key where the file is stored, and
  * a stable label where it is not.
  */
 export const checkUpload = async (
   logger: UploadCheckLogger,
-  file: Express.Multer.File,
+  file: CheckableFile,
   purpose: UploadPurpose,
   objectName: string,
 ): Promise<void> => {

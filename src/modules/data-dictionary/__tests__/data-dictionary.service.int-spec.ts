@@ -1,21 +1,40 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { getModelToken, MongooseModule } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import { VirusScannerUnavailableException } from 'src/exceptions/upload/upload.exception';
+import { AntivirusConfig } from 'src/modules/antivirus/antivirus.config';
+import { ANTIVIRUS_CONFIG } from 'src/modules/antivirus/antivirus.constants';
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { ConfigRelease, ConfigReleaseSchema } from 'src/modules/config-release/schema/config-release.schema';
 import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
+import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
+import { MAX_UPLOAD_BYTES } from 'src/shared/constants/upload-types';
 import { describeWithMongo, MongoTestContext } from 'src/test/mongo-test.helper';
 import { ProblemCode, WaveFileStatus } from '../enum/data-dictionary.enum';
 import { WaveFile, WaveFileSchema } from '../schema/wave-file.schema';
 import { DataDictionaryService } from '../service/data-dictionary.service';
-import { ALLOW_UNSCANNED_SETTING, LocalJsonUploadCheck, UPLOAD_CHECK } from '../upload-check/upload-check.seam';
 import { ageField, field, toBuffer, wavePackage, wavePackageOf } from './wave-package.fixture';
 
 const methodByKey: Record<string, VariableMethod> = { RKI_PANEL: VariableMethod.B, OTHER_B: VariableMethod.B };
 const dataSourceConfigService = {
   findByKey: jest.fn(async (key: string) => (methodByKey[key] ? { key, variableMethod: methodByKey[key] } : null)),
+};
+
+/**
+ * The real scan gate, with no daemon beside the tests. Scanning stays off for the cases that are
+ * about the wave files themselves; the case that is about an outage turns it on, and the closed
+ * port then makes the scan fail the way an unreachable daemon does.
+ */
+const antivirusConfig: AntivirusConfig = {
+  enabled: false,
+  host: '127.0.0.1',
+  port: 1,
+  timeoutMs: 1000,
+  uploadMaxFileSize: MAX_UPLOAD_BYTES,
+  failOpenProposalUploads: true,
+  failOpenConfigurationUploads: false,
 };
 
 const USER = { userId: 'dsadmin-rki' };
@@ -31,12 +50,8 @@ describeWithMongo(
     ]),
     DataDictionaryService,
     { provide: DataSourceConfigService, useValue: dataSourceConfigService },
-    { provide: UPLOAD_CHECK as never, useClass: LocalJsonUploadCheck },
-    // As on the local stack: no scanner, the dev-only setting lets files through (decision 11).
-    {
-      provide: ConfigService,
-      useValue: { get: (name: string) => (name === ALLOW_UNSCANNED_SETTING ? 'true' : undefined) },
-    },
+    { provide: ANTIVIRUS_CONFIG as never, useValue: antivirusConfig },
+    AntivirusService,
   ],
   (getContext) => {
     let context: MongoTestContext;
@@ -44,9 +59,15 @@ describeWithMongo(
     let waveFileModel: Model<WaveFile>;
     let releaseModel: Model<ConfigRelease>;
 
+    const uploadBytes = (
+      buffer: Buffer,
+      originalname = 'panel.json',
+      mimetype: SupportedMimetype = SupportedMimetype.Json,
+    ) => service.upload('RKI_PANEL', { originalname, mimetype, buffer, size: buffer.length }, USER);
+
     const upload = (json: object | string, key = 'RKI_PANEL', originalname = 'panel.json') => {
       const buffer = toBuffer(json as never);
-      return service.upload(key, { originalname, buffer, size: buffer.length }, USER);
+      return service.upload(key, { originalname, mimetype: SupportedMimetype.Json, buffer, size: buffer.length }, USER);
     };
 
     /** What the minimal release does to a request (Dimitris); the release routes are not built yet. */
@@ -93,6 +114,31 @@ describeWithMongo(
       const stored = await waveFileModel.findById(report._id).lean();
       expect(stored.variables.map((variable) => variable.name)).toEqual(['sex', 'age']);
       expect(stored.uploadedBy).toBe('dsadmin-rki');
+    });
+
+    it('refuses a file that cannot be JSON, and stores nothing', async () => {
+      await expect(upload(wavePackageOf('2024'), 'RKI_PANEL', 'panel.xlsx')).rejects.toThrow(BadRequestException);
+      await expect(uploadBytes(Buffer.from('%PDF-1.7'))).rejects.toThrow('PDF');
+      await expect(uploadBytes(Buffer.from([0x7b, 0xff, 0xfe, 0x7d]))).rejects.toThrow('not UTF-8');
+      await expect(uploadBytes(Buffer.from([0x7b, 0x00, 0x7d]))).rejects.toThrow('binary');
+      expect(await waveFileModel.countDocuments()).toBe(0);
+    });
+
+    it('refuses a file declared as another type, and stores nothing', async () => {
+      const buffer = toBuffer(wavePackageOf('2024'));
+
+      await expect(uploadBytes(buffer, 'panel.json', SupportedMimetype.Pdf)).rejects.toThrow(BadRequestException);
+      expect(await waveFileModel.countDocuments()).toBe(0);
+    });
+
+    it('refuses the upload while the scanner cannot be reached, and stores nothing', async () => {
+      antivirusConfig.enabled = true;
+      try {
+        await expect(upload(wavePackageOf('2024'))).rejects.toThrow(VirusScannerUnavailableException);
+      } finally {
+        antivirusConfig.enabled = false;
+      }
+      expect(await waveFileModel.countDocuments()).toBe(0);
     });
 
     it('keeps a file with errors, and an unreadable one, so the report can be read', async () => {

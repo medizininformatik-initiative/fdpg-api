@@ -3,6 +3,7 @@ import { DirectUpload, UseCaseUpload } from 'src/modules/proposal/enums/upload-t
 /** Uploads that belong to the portal configuration rather than to a proposal. */
 export enum ConfigUpload {
   AlertBannerLogo = 'ALERT_BANNER_LOGO',
+  DataDictionaryWaveFile = 'DATA_DICTIONARY_WAVE_FILE',
 }
 
 /**
