@@ -26,7 +26,10 @@ import { checkOwnQuestions, orderElements } from './utils/own-question-rules.uti
 interface IKnownIdentities {
   fieldIds: Set<string>;
   optionIdsByField: Map<string, Set<string>>;
-  /** Fields a released version contains. A draft may retire them but never leave them out (FDPG-9). */
+  /**
+   * Fields a released version contains, or one that waits for Admin's release and may become one at any time.
+   * A draft may retire them but never leave them out (FDPG-9).
+   */
   releasedFieldIds: Set<string>;
 }
 
@@ -176,7 +179,7 @@ export class FormDefinitionService {
     const dropped = [...known.releasedFieldIds].filter((fieldId) => !kept.has(fieldId));
     if (dropped.length > 0) {
       throw new BadRequestException(
-        `Field ${dropped.join(', ')} is part of a released version; retire it instead of removing it`,
+        `Field ${dropped.join(', ')} is part of a released or waiting version; retire it instead of removing it`,
       );
     }
   }
@@ -195,7 +198,7 @@ export class FormDefinitionService {
     for (const form of forms) {
       for (const element of form.elements ?? []) {
         known.fieldIds.add(element.fieldId);
-        if (form.state === FormDefinitionState.Released) {
+        if (form.state === FormDefinitionState.Released || form.state === FormDefinitionState.Pending) {
           known.releasedFieldIds.add(element.fieldId);
         }
         const optionIds = known.optionIdsByField.get(element.fieldId) ?? new Set<string>();
