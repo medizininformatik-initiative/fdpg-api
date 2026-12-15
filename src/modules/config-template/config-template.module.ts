@@ -25,7 +25,8 @@ import { VariableSelectionController } from './variable-selection.controller';
     // The release of a template is this module's; its request is created in the other. The two call each other.
     forwardRef(() => ConfigReleaseModule),
     DataSourceConfigModule,
-    ProposalModule,
+    // ProposalModule reaches this module through FormDefinitionModule and ConfigReleaseModule.
+    forwardRef(() => ProposalModule),
     StorageModule,
   ],
   controllers: [ConfigTemplateController, OfferedTemplateController, VariableSelectionController],
