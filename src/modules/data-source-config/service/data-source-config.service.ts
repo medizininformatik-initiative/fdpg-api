@@ -29,6 +29,7 @@ import {
 } from '../dto/data-source-config.dto';
 import { DataSourceConfigStatus, ReadinessItem, VariableMethod } from '../enum/data-source-config.enum';
 import { DataSourceConfig, DataSourceConfigDocument } from '../schema/data-source-config.schema';
+import { filterOfferedDataSources, OfferedDataSourceSearch } from '../utils/offered-data-source-search.util';
 
 /** A collection that stores a data source's key in its field `dataSourceKey`. */
 type KeyHolderModel = Model<{ dataSourceKey: string }>;
@@ -318,13 +319,16 @@ export class DataSourceConfigService {
    * Page 1 (FDPG-26): every data source researchers can choose now. "Active" is on and the first form version and,
    * for Method A and B, the template or a wave file are released. The DataSourceAdmin account was checked when Admin
    * switched the data source on; it is not read from Keycloak on every page view.
+   *
+   * The search of page 1 (FDPG-27) narrows that list in memory, after the checks: the search words never reach a
+   * database query, and the search covers exactly the texts researchers see.
    */
-  async findOffered(): Promise<OfferedDataSourceDto[]> {
+  async findOffered(search: OfferedDataSourceSearch = {}): Promise<OfferedDataSourceDto[]> {
     const records = await this.configModel
       .find({ status: DataSourceConfigStatus.Active })
       .sort({ shortName: 1 })
       .lean();
-    return this.toOffered(records);
+    return filterOfferedDataSources(await this.toOffered(records), search);
   }
 
   /**

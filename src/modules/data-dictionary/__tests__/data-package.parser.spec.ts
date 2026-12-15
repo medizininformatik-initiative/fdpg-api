@@ -51,7 +51,7 @@ describe('parseWavePackage', () => {
         level1: 'Alter und Geschlecht',
         level2: 'Alter und Geschlecht',
         instrument: undefined,
-        questionnaire: undefined,
+        questionnaires: undefined,
         derivedFrom: undefined,
         extra: undefined,
       });
@@ -81,9 +81,65 @@ describe('parseWavePackage', () => {
       );
 
       expect(parsed.wave).toBe('2024');
-      expect(parsed.variables[1]).toMatchObject({ questionnaire: 'SD', instrument: 'GAD-7', derivedFrom: ['age'] });
+      expect(parsed.variables[1]).toMatchObject({ questionnaires: ['SD'], instrument: 'GAD-7', derivedFrom: ['age'] });
       expect(parsed.variables[2].derivedFrom).toEqual(['age', 'age5']);
       expect(parsed.problems.map((problem) => problem.code)).toEqual([ProblemCode.NoLevel2]);
+    });
+
+    it('reads the questionnaire as a list: one or more, the core variables all five (TMF/RKI, 14 December 2026)', () => {
+      const level = { subjects: { level_1: 'Alter', level_2: 'Alter' } };
+      const parsed = parseWavePackage(
+        toBuffer(
+          wavePackageOf('2024', [
+            field({ name: 'KHchronbeh1', metadata_fdpg: { ...level, questionnaire: ['A'] } }),
+            field({ name: 'twice', metadata_fdpg: { ...level, questionnaire: ['A', 'B', 'A'] } }),
+            field({ name: 'sex', metadata_fdpg: { ...level, questionnaire: ['A', 'B', 'C', 'D', 'SD'] } }),
+            field({ name: 'empty', metadata_fdpg: { ...level, questionnaire: [] } }),
+            field({ name: 'blank', metadata_fdpg: { ...level, questionnaire: ' ' } }),
+          ]),
+        ),
+      );
+
+      expect(parsed.variables.map((variable) => variable.questionnaires)).toEqual([
+        ['A'],
+        ['A', 'B'],
+        ['A', 'B', 'C', 'D', 'SD'],
+        undefined,
+        undefined,
+      ]);
+      expect(parsed.variables.slice(0, 4).every((variable) => variable.extra === undefined)).toBe(true);
+      expect(parsed.variables[4].extra).toEqual({ metadata_fdpg: { questionnaire: ' ' } });
+      expect(parsed.problems).toEqual([]);
+    });
+
+    it('drops the spaces around a questionnaire name, then the repeats', () => {
+      const level = { subjects: { level_1: 'A', level_2: 'B' } };
+      const parsed = parseWavePackage(
+        toBuffer(
+          wavePackage([
+            field({ metadata_fdpg: { ...level, questionnaire: [' SD', 'A ', 'SD'] } }),
+            ageField({ metadata_fdpg: { ...level, questionnaire: ' C ' } }),
+          ]),
+        ),
+      );
+
+      expect(parsed.variables.map((variable) => variable.questionnaires)).toEqual([['SD', 'A'], ['C']]);
+      expect(parsed.variables.every((variable) => variable.extra === undefined)).toBe(true);
+      expect(parsed.problems).toEqual([]);
+    });
+
+    it('keeps the questionnaire as received when an entry is not a name', () => {
+      const [variable] = parseWavePackage(
+        toBuffer(
+          wavePackage([
+            field({ metadata_fdpg: { subjects: { level_1: 'A', level_2: 'B' }, questionnaire: ['A', 2, null] } }),
+            ageField(),
+          ]),
+        ),
+      ).variables;
+
+      expect(variable.questionnaires).toEqual(['A', '2']);
+      expect(variable.extra).toMatchObject({ metadata_fdpg: { questionnaire: ['A', 2, null] } });
     });
 
     it('keeps derived_from as received when an entry is not a name', () => {

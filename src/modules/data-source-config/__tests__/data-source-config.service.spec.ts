@@ -538,6 +538,34 @@ describe('DataSourceConfigService', () => {
       expect(keycloakService.getUsersByRole).not.toHaveBeenCalled();
     });
 
+    it('narrows the offered list by the search and "titles only" (FDPG-27)', async () => {
+      const otherHolder = '65a000000000000000000002';
+      model.find.mockReturnValue(
+        chain([
+          record('DIFE', { description: { en: 'Nutrition and chronic disease' } }),
+          record('GEMTEX', { dataHolderIds: [HOLDER_ID, otherHolder] }),
+        ]),
+      );
+      dataHolderService.findNames.mockResolvedValue(
+        new Map([
+          [HOLDER_ID, { en: 'Holder' }],
+          [otherHolder, { en: 'Other holder' }],
+        ]),
+      );
+      released({ forms: { DIFE: 1, GEMTEX: 1 } });
+
+      const keysOf = async (search: Record<string, unknown>) =>
+        (await service.findOffered(search)).map((row) => row.key);
+
+      expect(await keysOf({})).toEqual(['DIFE', 'GEMTEX']);
+      expect(await keysOf({ search: 'NUTRITION' })).toEqual(['DIFE']);
+      expect(await keysOf({ search: 'nutrition', titlesOnly: true })).toEqual([]);
+      expect(await keysOf({ search: 'other holder' })).toEqual(['GEMTEX']);
+      expect(await keysOf({ search: 'other holder', titlesOnly: true })).toEqual([]);
+      expect(await keysOf({ search: '.*' })).toEqual([]);
+      expect(model.find).toHaveBeenCalledWith({ status: DataSourceConfigStatus.Active });
+    });
+
     it('answers an empty list without reading releases when nothing is active', async () => {
       model.find.mockReturnValue(chain([]));
       await expect(service.findOffered()).resolves.toEqual([]);

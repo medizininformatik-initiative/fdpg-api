@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Expose, Type } from 'class-transformer';
+import { Expose, Transform, Type } from 'class-transformer';
 import { IsBoolean, IsEnum, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
 import { LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
 import { IsValidId } from 'src/shared/validators/is-valid-id.validator';
 import { DataSourceConfigStatus, VariableMethod } from '../enum/data-source-config.enum';
+import { OFFERED_SEARCH_MAX_LENGTH } from '../utils/offered-data-source-search.util';
 import { DataSourceConfigKeyDto } from './data-source-config-key.dto';
 
 /**
@@ -207,4 +208,26 @@ export class OfferedDataSourceDto {
 
   @ApiPropertyOptional({ type: OfferedHubRecordDto })
   hubRecord?: OfferedHubRecordDto;
+}
+
+/** The search on page 1 (FDPG-27). Both filters are optional; the page applies the data-holder filter itself. */
+export class OfferedDataSourceQueryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(OFFERED_SEARCH_MAX_LENGTH)
+  @ApiPropertyOptional({
+    example: 'nutrition cohort',
+    maxLength: OFFERED_SEARCH_MAX_LENGTH,
+    description:
+      "Plain text, case ignored, ß as ss. Every word must occur in the short name, the name, the Hub record's " +
+      "titles or, without titlesOnly, the description, the Hub record's descriptions, its keywords or the data " +
+      "holders' names.",
+  })
+  search?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value))
+  @IsBoolean()
+  @ApiPropertyOptional({ type: Boolean, description: 'Search the titles only' })
+  titlesOnly?: boolean;
 }

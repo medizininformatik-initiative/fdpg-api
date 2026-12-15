@@ -432,7 +432,7 @@ export class DataDictionaryService {
       level2: new Set(
         variables.filter((variable) => variable.level2).map((variable) => `${variable.level1}\u0000${variable.level2}`),
       ).size,
-      questionnaires: [...new Set(variables.map((variable) => variable.questionnaire).filter(Boolean))].sort(),
+      questionnaires: [...new Set(variables.flatMap((variable) => variable.questionnaires ?? []))].sort(),
       errorCount,
       warningCount: problems.length - errorCount,
     };

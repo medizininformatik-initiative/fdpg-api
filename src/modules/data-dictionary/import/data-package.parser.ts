@@ -367,7 +367,7 @@ const readField = (
   let level1: string | undefined;
   let level2: string | undefined;
   let instrument: string | undefined;
-  let questionnaire: string | undefined;
+  let questionnaires: string[] | undefined;
   let derivedFrom: string[] | undefined;
   const metadataPath = `${path}.${FDPG_METADATA}`;
   if (isObject(metadata)) {
@@ -391,7 +391,16 @@ const readField = (
       metadataExtra.subjects = subjects;
     }
     instrument = text(survey_instrument);
-    questionnaire = text(questionnaireValue);
+    // A list of questionnaires; a single text counts as a list of one (TMF/RKI, 14 December 2026). RKI edits the
+    // file by hand, so a stray space around a name is dropped: " SD" is SD.
+    if (questionnaireValue !== undefined) {
+      const entries = Array.isArray(questionnaireValue) ? questionnaireValue : [questionnaireValue];
+      questionnaires = [...new Set(entries.map((entry) => text(entry)?.trim()).filter(Boolean))];
+      // An entry that is not a name cannot be used: the value is kept as received.
+      if (entries.some((entry) => !text(entry))) {
+        metadataExtra[QUESTIONNAIRE_PROPERTY] = questionnaireValue;
+      }
+    }
     if (Array.isArray(derived_from)) {
       derivedFrom = derived_from.map(text).filter(Boolean);
     } else if (text(derived_from)) {
@@ -434,7 +443,7 @@ const readField = (
     level1,
     level2,
     instrument,
-    questionnaire,
+    questionnaires: questionnaires?.length ? questionnaires : undefined,
     derivedFrom: derivedFrom?.length ? derivedFrom : undefined,
     extra: Object.keys(extra).length ? extra : undefined,
   };

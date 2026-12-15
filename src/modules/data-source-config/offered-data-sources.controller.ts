@@ -1,9 +1,9 @@
-import { Get, Param } from '@nestjs/common';
-import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam } from '@nestjs/swagger';
+import { Get, Param, Query, UsePipes, ValidationPipe } from '@nestjs/common';
+import { ApiBadRequestResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam } from '@nestjs/swagger';
 import { APPLICATION_ROLES } from 'src/shared/constants/role.constants';
 import { ApiController } from 'src/shared/decorators/api-controller.decorator';
 import { Auth } from 'src/shared/decorators/auth.decorator';
-import { OfferedDataSourceDto } from './dto/data-source-config.dto';
+import { OfferedDataSourceDto, OfferedDataSourceQueryDto } from './dto/data-source-config.dto';
 import { DataSourceConfigService } from './service/data-source-config.service';
 
 /**
@@ -17,15 +17,20 @@ export class OfferedDataSourcesController {
 
   @Get()
   @Auth(...APPLICATION_ROLES)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
   @ApiOperation({
     summary: 'Lists the configured data sources researchers can choose on page 1',
     description:
       'Every data source with "Active" on, its first form version released and, for Method A or B, its template or ' +
-      'a wave file released. A paused data source is left out.',
+      'a wave file released. A paused data source is left out. The search and "titles only" narrow the list ' +
+      '(FDPG-27); the page applies the data-holder filter to the answer itself.',
   })
   @ApiOkResponse({ type: OfferedDataSourceDto, isArray: true })
-  async getAll(): Promise<OfferedDataSourceDto[]> {
-    return this.dataSourceConfigService.findOffered();
+  @ApiBadRequestResponse({
+    description: 'A search longer than 200 characters, a malformed filter or another parameter',
+  })
+  async getAll(@Query() query: OfferedDataSourceQueryDto): Promise<OfferedDataSourceDto[]> {
+    return this.dataSourceConfigService.findOffered(query);
   }
 
   @Get(':key')

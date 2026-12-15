@@ -290,6 +290,37 @@ describeWithMongo(
       expect(v2.changes).toMatchObject({ added: [], removed: ['age'], changed: ['sex'] });
     });
 
+    it("stores each variable's questionnaires as a list and sums them up; a changed list is a change", async () => {
+      const level = { subjects: { level_1: 'Alter und Geschlecht', level_2: 'Alter und Geschlecht' } };
+      const core = ['A', 'B', 'C', 'D', 'SD'];
+      const v1 = await upload(
+        wavePackageOf('2024', [
+          field({ metadata_fdpg: { ...level, questionnaire: core } }),
+          ageField({ metadata_fdpg: { ...level, questionnaire: 'C' } }),
+        ]),
+      );
+
+      expect(v1.summary.questionnaires).toEqual(core);
+      const stored = await waveFileModel.findById(v1._id).lean();
+      expect(stored.variables.map((variable) => variable.questionnaires)).toEqual([core, ['C']]);
+
+      await service.requestRelease('RKI_PANEL', v1._id, NOTE, USER);
+      await release(v1._id);
+      const v2 = await upload(
+        wavePackageOf(
+          '2024',
+          [
+            field({ metadata_fdpg: { ...level, questionnaire: core } }),
+            ageField({ metadata_fdpg: { ...level, questionnaire: ['C', 'D'] } }),
+          ],
+          { version: '2.0.0' },
+        ),
+      );
+
+      expect(v2.summary.questionnaires).toEqual(core);
+      expect(v2.changes).toMatchObject({ added: [], removed: [], changed: ['age'] });
+    });
+
     it('VERSION_ALREADY_RELEASED: the same wave and version as a released file', async () => {
       const v1 = await upload(wavePackageOf('2024'));
       await service.requestRelease('RKI_PANEL', v1._id, NOTE, USER);
