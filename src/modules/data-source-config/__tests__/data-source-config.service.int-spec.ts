@@ -99,6 +99,26 @@ describeWithMongo(
       );
     });
 
+    it('searches only what researchers may choose, and takes special characters as text (FDPG-27)', async () => {
+      await record('DIFE', VariableMethod.C);
+      await record('PAUSED', VariableMethod.C, DataSourceConfigStatus.Paused);
+      await form('DIFE', FormDefinitionState.Released, 1);
+      await form('PAUSED', FormDefinitionState.Released, 1);
+      await configModel.updateOne({ key: 'DIFE' }, { description: { en: 'Nutrition (1994) [EPIC] $where .*' } });
+
+      const keysOf = async (search: Record<string, unknown>) =>
+        (await service.findOffered(search)).map((row) => row.key);
+
+      expect(await keysOf({ search: 'cohort' })).toEqual(['DIFE']);
+      expect(await keysOf({ search: 'paused' })).toEqual([]);
+      expect(await keysOf({ search: '(1994) [epic] $where .*' })).toEqual(['DIFE']);
+      expect(await keysOf({ search: '[epic] $where .*', titlesOnly: true })).toEqual([]);
+      expect(await keysOf({ search: '^d' })).toEqual([]);
+      expect(await keysOf({ search: '{"$ne":null}' })).toEqual([]);
+      expect(await keysOf({ search: 'holder' })).toEqual(['DIFE']);
+      expect(await keysOf({ search: 'holder', titlesOnly: true })).toEqual([]);
+    });
+
     it('refuses to switch on until the account, the template and the first form are there', async () => {
       await record('GEMTEX', VariableMethod.A, DataSourceConfigStatus.InSetup);
 

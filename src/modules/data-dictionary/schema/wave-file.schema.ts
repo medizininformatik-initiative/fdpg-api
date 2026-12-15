@@ -84,9 +84,13 @@ export class DictionaryVariable {
   @Prop({ type: String })
   instrument?: string;
 
-  /** The questionnaire (A to D, SD, ...): a filter, never a level of the tree (TMF/RKI, question 7). */
-  @Prop({ type: String })
-  questionnaire?: string;
+  /**
+   * `metadata_fdpg.questionnaire`: the questionnaires the variable belongs to, in file order, for example `['A']`;
+   * the RKI Panel's core variables list all five, `['A', 'B', 'C', 'D', 'SD']` (TMF/RKI, 14 December 2026). A
+   * filter, never a level of the tree (TMF/RKI, question 7).
+   */
+  @Prop({ type: [String], default: undefined })
+  questionnaires?: string[];
 
   /** `metadata_fdpg.derived_from`: the original variable or variables (TMF/RKI, question 13). */
   @Prop({ type: [String], default: undefined })
@@ -132,6 +136,7 @@ export class WaveFileSummary {
   @Prop({ type: Number, required: true })
   level2: number;
 
+  /** Every questionnaire any variable lists, sorted. */
   @Prop({ type: [String], default: [] })
   questionnaires: string[];
 

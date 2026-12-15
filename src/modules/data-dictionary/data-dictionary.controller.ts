@@ -38,9 +38,10 @@ const FORMAT_DESCRIPTION =
   'One Frictionless Data Package (v2) per wave, in one JSON file. Variables are the fields of every resource with an ' +
   "inline table schema. FDPG's own properties sit under metadata_fdpg: on the package the wave id (metadata_fdpg.wave; " +
   'absent for a data source without waves); on each field subjects.level_1 (required), subjects.level_2, ' +
-  'survey_instrument, questionnaire and derived_from (a name or a list of names). The package needs a version. ' +
-  'PROVISIONAL: the pilot file is not final and TMF has not approved this format; the names metadata_fdpg.wave and ' +
-  'metadata_fdpg.questionnaire are proposals until RKI names them.';
+  'survey_instrument (a name), and questionnaire and derived_from (each a name or a list of names). The package ' +
+  'needs a version. Every Method B data source uses this format (FDPG-31); the full description, with the checks, is ' +
+  'docs/data-dictionary-format.md in this repository. ' +
+  'PROVISIONAL: the pilot file is not final and TMF has not approved this format.';
 
 /**
  * Method B wave files of a data dictionary (F3, FDPG-30), on `/ds/variables`. A DataSourceAdmin with the key, or

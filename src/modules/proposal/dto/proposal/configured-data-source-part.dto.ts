@@ -1,5 +1,6 @@
-import { Expose, Transform } from 'class-transformer';
-import { IsInt, IsObject, IsOptional, IsString, Min } from 'class-validator';
+import { Expose, Transform, Type } from 'class-transformer';
+import { IsArray, IsInt, IsObject, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
+import { WaveSelectionDto } from './wave-selection.dto';
 
 /**
  * The part of an application that belongs to one configured data source (FDPG-7). Owner: the form track.
@@ -24,4 +25,12 @@ export class ConfiguredDataSourcePartDto {
   @IsOptional()
   @IsObject()
   answers?: Record<string, unknown>;
+
+  /** Method B only: the variables chosen per wave (FDPG-32). The server checks them against the released files. */
+  @Expose()
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => WaveSelectionDto)
+  waveSelections?: WaveSelectionDto[];
 }

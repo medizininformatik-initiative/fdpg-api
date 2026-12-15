@@ -4,10 +4,12 @@ import { ConfigReleaseModule } from '../config-release/config-release.module';
 import { ConfigRelease, ConfigReleaseSchema } from '../config-release/schema/config-release.schema';
 import { DataSourceConfigModule } from '../data-source-config/data-source-config.module';
 import { DataDictionaryController } from './data-dictionary.controller';
+import { ResearcherDictionaryController } from './researcher-dictionary.controller';
 import { WaveFile, WaveFileSchema } from './schema/wave-file.schema';
 import { DataDictionaryService } from './service/data-dictionary.service';
+import { ResearcherDictionaryService } from './service/researcher-dictionary.service';
 
-/** Method B data dictionaries (F3, FDPG-30). */
+/** Method B data dictionaries (F3, FDPG-30), and what researchers choose from them (FDPG-32). */
 @Module({
   imports: [
     MongooseModule.forFeature([
@@ -18,7 +20,8 @@ import { DataDictionaryService } from './service/data-dictionary.service';
     ConfigReleaseModule,
     DataSourceConfigModule,
   ],
-  controllers: [DataDictionaryController],
-  providers: [DataDictionaryService],
+  controllers: [DataDictionaryController, ResearcherDictionaryController],
+  providers: [DataDictionaryService, ResearcherDictionaryService],
+  exports: [ResearcherDictionaryService],
 })
 export class DataDictionaryModule {}

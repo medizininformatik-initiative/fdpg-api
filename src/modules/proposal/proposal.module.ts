@@ -49,6 +49,7 @@ import { RegistrationFormPublicationService } from './services/registration-form
 import { RegistrationFormReportService } from './services/registration-form-report.service';
 import { GuideModule } from '../guide/guide.module';
 import { FormDefinitionModule } from '../form-definition/form-definition.module';
+import { DataDictionaryModule } from '../data-dictionary/data-dictionary.module';
 @Module({
   imports: [
     LocationModule,
@@ -77,6 +78,7 @@ import { FormDefinitionModule } from '../form-definition/form-definition.module'
     GuideModule,
     // The answers of a configured data source are checked against its form version (FDPG-7, FDPG-10).
     FormDefinitionModule,
+    DataDictionaryModule,
   ],
   controllers: [
     ProposalCrudController,

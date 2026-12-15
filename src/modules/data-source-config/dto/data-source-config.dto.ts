@@ -1,10 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Expose, Type } from 'class-transformer';
+import { Expose, Transform, Type } from 'class-transformer';
 import { IsBoolean, IsEnum, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
 import { LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
 import { IsValidId } from 'src/shared/validators/is-valid-id.validator';
 import { DataSourceConfigStatus, VariableMethod } from '../enum/data-source-config.enum';
+import { OFFERED_SEARCH_MAX_LENGTH } from '../utils/offered-data-source-search.util';
 import { DataSourceConfigKeyDto } from './data-source-config-key.dto';
+
+/** The longest questionnaire name Admin can enter for `questionnaireAnsweredByAll`. */
+export const QUESTIONNAIRE_NAME_MAX_LENGTH = 50;
 
 /**
  * A configured data source as the API returns it. For a DataSourceAdmin whose key has no record yet,
@@ -32,6 +36,12 @@ export class DataSourceConfigGetDto extends DataSourceConfigKeyDto {
   @ApiPropertyOptional({ type: String, isArray: true })
   dataHolderIds?: string[];
 
+  @ApiPropertyOptional({
+    example: 'SD',
+    description: 'Method B: the questionnaire every participant answered; the questionnaire warning leaves it out',
+  })
+  questionnaireAnsweredByAll?: string;
+
   @ApiPropertyOptional({ enum: DataSourceConfigStatus })
   status?: DataSourceConfigStatus;
 
@@ -43,7 +53,10 @@ export class DataSourceConfigGetDto extends DataSourceConfigKeyDto {
   hubWithdrawnAt?: Date;
 }
 
-/** Body of `PATCH /data-source-configs/{key}`: Admin edits the names and the description (F1). */
+/**
+ * Body of `PATCH /data-source-configs/{key}`: Admin edits the names and the description (F1) and, for Method B, the
+ * questionnaire every participant answered (FDPG-31).
+ */
 export class DataSourceConfigUpdateDto {
   @Expose()
   @IsOptional()
@@ -65,6 +78,18 @@ export class DataSourceConfigUpdateDto {
   @Type(() => LocalizedTextDto)
   @ApiPropertyOptional({ type: LocalizedTextDto, description: 'Both languages empty removes the description' })
   description?: LocalizedTextDto;
+
+  @Expose()
+  @IsOptional()
+  @IsString()
+  @MaxLength(QUESTIONNAIRE_NAME_MAX_LENGTH)
+  @ApiPropertyOptional({
+    example: 'SD',
+    maxLength: QUESTIONNAIRE_NAME_MAX_LENGTH,
+    description:
+      'Method B only: the questionnaire of the data dictionary every participant answered. An empty text removes it',
+  })
+  questionnaireAnsweredByAll?: string;
 }
 
 /** Body of `PATCH /data-source-configs/{key}/key` (F1). */
@@ -207,4 +232,26 @@ export class OfferedDataSourceDto {
 
   @ApiPropertyOptional({ type: OfferedHubRecordDto })
   hubRecord?: OfferedHubRecordDto;
+}
+
+/** The search on page 1 (FDPG-27). Both filters are optional; the page applies the data-holder filter itself. */
+export class OfferedDataSourceQueryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(OFFERED_SEARCH_MAX_LENGTH)
+  @ApiPropertyOptional({
+    example: 'nutrition cohort',
+    maxLength: OFFERED_SEARCH_MAX_LENGTH,
+    description:
+      "Plain text, case ignored, ß as ss. Every word must occur in the short name, the name, the Hub record's " +
+      "titles or, without titlesOnly, the description, the Hub record's descriptions, its keywords or the data " +
+      "holders' names.",
+  })
+  search?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value))
+  @IsBoolean()
+  @ApiPropertyOptional({ type: Boolean, description: 'Search the titles only' })
+  titlesOnly?: boolean;
 }

@@ -2,18 +2,20 @@
  * The accepted structure of a Method B wave file: one Frictionless Data Package (v2) per wave, with FDPG's own
  * properties under `metadata_fdpg`, as the RKI Panel's example file of 10 December 2026 has them.
  *
- * PROVISIONAL (FDPG-31): the pilot file is not final and TMF has not approved this format. RKI has not yet named
- * the properties of the wave id and of the questionnaire; FDPG reads the names below until it does. Change them
- * here and nowhere else.
+ * PROVISIONAL (FDPG-31): the pilot file is not final and TMF has not approved this format. RKI confirmed the names
+ * of the wave id and of the questionnaire on 14 December 2026; they are defined here and nowhere else.
  */
 
 /** FDPG's own object, on the package and on each field. */
 export const FDPG_METADATA = 'metadata_fdpg';
 
-/** The wave id, on the package's `metadata_fdpg`. Our proposed name; RKI has not named it yet. */
+/** The wave id, on the package's `metadata_fdpg`, for example `"2024"` (TMF/RKI, 14 December 2026). */
 export const WAVE_PROPERTY = 'wave';
 
-/** The questionnaire of a variable, on the field's `metadata_fdpg`. Our proposed name; RKI has not named it yet. */
+/**
+ * The questionnaires of a variable, on the field's `metadata_fdpg`: a list such as `["A"]`, or a single text read as
+ * a list of one. The RKI Panel's core variables list all five, `["A", "B", "C", "D", "SD"]` (TMF/RKI, 14 December 2026).
+ */
 export const QUESTIONNAIRE_PROPERTY = 'questionnaire';
 
 /** The field types Frictionless Data Package v2 knows. A field without `type` is `any`. */

@@ -6,7 +6,15 @@ describe('OfferedDataSourcesController', () => {
 
   it('lists the data sources researchers can choose on page 1', async () => {
     service.findOffered.mockResolvedValue([{ key: 'DIFE' }]);
-    await expect(controller.getAll()).resolves.toEqual([{ key: 'DIFE' }]);
+    await expect(controller.getAll({})).resolves.toEqual([{ key: 'DIFE' }]);
+    expect(service.findOffered).toHaveBeenCalledWith({});
+  });
+
+  it('passes the search and "titles only" on (FDPG-27)', async () => {
+    service.findOffered.mockResolvedValue([]);
+    const query = { search: 'nutrition', titlesOnly: true };
+    await expect(controller.getAll(query)).resolves.toEqual([]);
+    expect(service.findOffered).toHaveBeenCalledWith(query);
   });
 
   it('answers one data source by its key', async () => {
