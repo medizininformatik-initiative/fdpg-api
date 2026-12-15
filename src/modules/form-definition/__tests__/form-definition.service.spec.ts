@@ -76,10 +76,11 @@ describe('FormDefinitionService', () => {
   describe('saveDraft', () => {
     it('keeps the field id it was given and generates one for a new element and option', async () => {
       const saved = await service.saveDraft('gemtex', draft(), user);
-      expect(saved.elements[0].fieldId).toBe(KEPT_ID);
-      expect(saved.elements[0].options[0].optionId).toMatch(UUID);
-      expect(saved.elements[1].fieldId).toMatch(UUID);
-      expect(saved.elements[1].fieldId).not.toBe(KEPT_ID);
+      const [cohort, aim] = saved.elements.filter((element) => !element.basicField);
+      expect(cohort.fieldId).toBe(KEPT_ID);
+      expect(cohort.options[0].optionId).toMatch(UUID);
+      expect(aim.fieldId).toMatch(UUID);
+      expect(aim.fieldId).not.toBe(KEPT_ID);
     });
 
     it('creates the draft as the open draft of the upper-case key', async () => {
@@ -144,7 +145,19 @@ describe('FormDefinitionService', () => {
           state: FormDefinitionState.Draft,
           basicFields: normalizeBasicFields(),
           elements: [
-            { fieldId: KEPT_ID, page: 5, order: 0, type: FormElementType.ShortText, label: { de: 'Ziel', en: 'Aim' } },
+            {
+              fieldId: '2f6d1c3b-8a4e-4d7f-9b2a-5c0e1f3a7d96',
+              basicField: 'typeOfUse',
+              page: 5,
+              order: 0,
+              type: FormElementType.MultipleChoice,
+              label: { de: 'Art der Nutzung', en: 'Type of use' },
+              options: [
+                { optionId: 'o1', label: { de: 'Plattform', en: 'Platform' } },
+                { optionId: 'o2', label: { de: 'Auszug', en: 'Extract' } },
+              ],
+            },
+            { fieldId: KEPT_ID, page: 5, order: 1, type: FormElementType.ShortText, label: { de: 'Ziel', en: 'Aim' } },
           ],
         }),
       );
