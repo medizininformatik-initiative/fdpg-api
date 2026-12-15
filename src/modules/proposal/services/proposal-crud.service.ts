@@ -34,6 +34,7 @@ import { CheckUniqueProposalDto } from '../dto/check-unique-proposal.dto';
 import { Role } from 'src/shared/enums/role.enum';
 import { ProposalFormService } from 'src/modules/proposal-form/proposal-form.service';
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
+import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
 import { normalizeDataSourceKey } from 'src/shared/constants/data-source-key.constants';
 import { ConfiguredDataSourcePart } from '../schema/sub-schema/configured-data-source-part.schema';
 import { refuseNewLegacyDife, refuseWriteToLegacyDife } from '../utils/legacy-dife.util';
@@ -63,6 +64,7 @@ export class ProposalCrudService {
     private locationService: LocationService,
     private dataSourceConfigService: DataSourceConfigService,
     private guideService: GuideService,
+    private formDefinitionService: FormDefinitionService,
   ) {}
 
   async create(createProposalDto: ProposalCreateDto, user: IRequestUser): Promise<ProposalGetDto> {
@@ -70,6 +72,7 @@ export class ProposalCrudService {
     const createdProposal = new this.proposalModel(createProposalDto) as ProposalDocument;
     await this.checkConfiguredDataSources(createdProposal);
     refuseConfiguredHandInOutsidePageNine([createdProposal], null, createdProposal.status);
+    await this.checkConfiguredAnswers(createdProposal, false);
     this.keepServerOwnedRegisterInfo(createdProposal.registerInfo, false);
     // Only "Register Project" makes a copy, and it does not use create. A proposal made here (also a
     // duplicate of a copied registration) is never linked to an original project.
@@ -140,6 +143,21 @@ export class ProposalCrudService {
       throw new BadRequestException(`The data source ${part.key} cannot be chosen for a new application`);
     }
     part.formVersion = formVersion;
+  }
+
+  /**
+   * The answers of the configured data-source part, checked on the server against the form version the part
+   * holds (FDPG-7, FDPG-10, NF-A18). Every save checks their shape; the hand-in on page 9 also requires every
+   * required question and drops the answers of hidden follow-up questions (FDPG-11).
+   * @param requireComplete true for the hand-in
+   */
+  private async checkConfiguredAnswers(proposal: ProposalDocument, requireComplete: boolean): Promise<void> {
+    for (const part of proposal.configuredDataSources ?? []) {
+      const answers = await this.formDefinitionService.checkConfiguredAnswers(part, { requireComplete });
+      if (requireComplete) {
+        part.answers = answers;
+      }
+    }
   }
 
   // Only RegistrationFormCopyService marks a registration as copied, so the
@@ -271,6 +289,7 @@ export class ProposalCrudService {
     );
     mergeProposal(toBeUpdated, updateProposalDto);
     await this.checkConfiguredDataSources(toBeUpdated, storedConfiguredParts);
+    await this.checkConfiguredAnswers(toBeUpdated, confirmedFinalCheck !== undefined);
 
     // If FDPG edits a Published registering form that was Synced, mark it as OutOfSync
     const isFdpg = user.roles.includes(Role.FdpgMember) || user.roles.includes(Role.DataSourceMember);

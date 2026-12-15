@@ -34,6 +34,32 @@ export class FormElementOptionDto {
   @Type(() => LocalizedTextDto)
   @ApiProperty({ type: LocalizedTextDto })
   label: LocalizedTextDto;
+
+  @Expose()
+  @IsOptional()
+  @IsBoolean()
+  @ApiPropertyOptional({
+    description: '"Other, please specify": choosing it opens a short text. At most one per question.',
+  })
+  specify?: boolean;
+}
+
+export class FormElementConditionDto {
+  @Expose()
+  @IsUUID()
+  @ApiProperty({ description: 'Field id of the trigger: a single choice, multiple choice or dropdown question' })
+  fieldId: string;
+
+  @Expose()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsUUID('all', { each: true })
+  @ApiProperty({
+    type: String,
+    isArray: true,
+    description: 'Option ids of the trigger; the follow-up shows while any of them is chosen',
+  })
+  optionIds: string[];
 }
 
 export class FormElementDto {
@@ -71,15 +97,39 @@ export class FormElementDto {
   @IsOptional()
   @ValidateNested()
   @Type(() => LocalizedTextDto)
-  @ApiPropertyOptional({ type: LocalizedTextDto })
+  @ApiPropertyOptional({
+    type: LocalizedTextDto,
+    description: 'Help text behind the "?" of an answerable question (FDPG-24). Empty in both languages: no "?".',
+  })
   help?: LocalizedTextDto;
 
   @Expose()
   @IsOptional()
   @ValidateNested()
   @Type(() => LocalizedTextDto)
-  @ApiPropertyOptional({ type: LocalizedTextDto })
+  @ApiPropertyOptional({
+    type: LocalizedTextDto,
+    description: 'INFO only (FDPG-12): the information text, plain text with line breaks',
+  })
+  text?: LocalizedTextDto;
+
+  @Expose()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LocalizedTextDto)
+  @ApiPropertyOptional({ type: LocalizedTextDto, description: 'Text questions only; up to 5,000 characters' })
   example?: LocalizedTextDto;
+
+  @Expose()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  @ApiPropertyOptional({
+    description:
+      'Answer limit of a text question: short text 1 to 500 (default 500), long text 5,000 to 10,000 (default 10,000)',
+  })
+  maxLength?: number;
 
   @Expose()
   @IsOptional()
@@ -95,6 +145,16 @@ export class FormElementDto {
   @Type(() => FormElementOptionDto)
   @ApiPropertyOptional({ type: FormElementOptionDto, isArray: true })
   options?: FormElementOptionDto[];
+
+  @Expose()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => FormElementConditionDto)
+  @ApiPropertyOptional({
+    type: FormElementConditionDto,
+    description: 'Follow-up question (FDPG-11): shown only while the trigger has one of the options. One level deep.',
+  })
+  condition?: FormElementConditionDto;
 
   @Expose()
   @IsOptional()
@@ -220,7 +280,7 @@ export class BasicFieldDto {
 }
 
 export class FormProblemDto {
-  @ApiProperty({ example: 'CHOICE_WITHOUT_OPTIONS', description: 'Web app text key: formEditor.problem.<code>' })
+  @ApiProperty({ example: 'CHOICE_TOO_FEW_OPTIONS', description: 'Web app text key: admin.formProblem_<code>' })
   code: string;
 
   @ApiPropertyOptional()

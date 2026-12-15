@@ -1,4 +1,4 @@
-import { Body, Get, HttpCode, Param, Post, Put, Request, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Get, HttpCode, Param, ParseIntPipe, Post, Put, Request, UsePipes, ValidationPipe } from '@nestjs/common';
 import {
   ApiConflictResponse,
   ApiForbiddenResponse,
@@ -39,6 +39,24 @@ export class FormDefinitionController {
   @ApiOkResponse({ type: BasicFieldDto, isArray: true })
   getBasicFields(): BasicFieldDto[] {
     return this.formDefinitionService.getBasicFields();
+  }
+
+  /**
+   * The form version an application was started with (FDPG-7): the wizard, the details pages and the preview
+   * read it. A released version is the form researchers fill in, so every signed-in role may read it.
+   */
+  @Get(':key/versions/:version')
+  @Auth()
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiParam({ name: 'version', example: 1 })
+  @ApiOperation({ summary: "Reads one released version of a data source's form" })
+  @ApiOkResponse({ type: FormDefinitionGetDto })
+  @ApiNotFoundResponse({ description: 'The data source has no released version with this number' })
+  async getReleasedVersion(
+    @Param('key') key: string,
+    @Param('version', ParseIntPipe) version: number,
+  ): Promise<FormDefinitionGetDto> {
+    return this.formDefinitionService.getReleasedVersion(key, version);
   }
 
   @Get(':key/draft')

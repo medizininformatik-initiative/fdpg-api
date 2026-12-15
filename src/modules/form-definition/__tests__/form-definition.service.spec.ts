@@ -9,6 +9,7 @@ import {
   FormElementType,
 } from '../enum/form-definition.enum';
 import { FormDefinitionService } from '../form-definition.service';
+import { normalizeBasicFields } from '../utils/basic-field-rules.util';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const KEPT_ID = '0b7c3d3e-3d0f-4b8e-9a51-1d6f2b9f6c11';
@@ -37,13 +38,15 @@ describe('FormDefinitionService', () => {
     lean: jest.fn().mockResolvedValue(result),
     exec: jest.fn().mockResolvedValue(result),
   });
-  const model = { findOne: jest.fn(), findOneAndUpdate: jest.fn() };
+  const model = { find: jest.fn(), findOne: jest.fn(), findOneAndUpdate: jest.fn() };
   const dataSourceConfigService = { getByKey: jest.fn() };
   const service = new FormDefinitionService(model as never, dataSourceConfigService as never);
 
   beforeEach(() => {
     jest.resetAllMocks();
     model.findOne.mockReturnValue(query(null));
+    // An earlier draft gave out KEPT_ID, so a save may keep it (field identity).
+    model.find.mockReturnValue(query([{ elements: [{ fieldId: KEPT_ID, options: [] }] }]));
     model.findOneAndUpdate.mockImplementation((_filter, update) =>
       query({ _id: 'f1', ...update.$setOnInsert, ...update.$set }),
     );
@@ -133,9 +136,106 @@ describe('FormDefinitionService', () => {
       await expect(service.validateDraft('GEMTEX')).rejects.toThrow(NotFoundException);
     });
 
-    it('finds no problems yet in an existing draft', async () => {
-      model.findOne.mockReturnValue(query({ _id: 'f1', dataSourceKey: 'GEMTEX', state: FormDefinitionState.Draft }));
+    it('finds no problems in a draft that keeps the rules and has an own question', async () => {
+      model.findOne.mockReturnValue(
+        query({
+          _id: 'f1',
+          dataSourceKey: 'GEMTEX',
+          state: FormDefinitionState.Draft,
+          basicFields: normalizeBasicFields(),
+          elements: [
+            { fieldId: KEPT_ID, page: 5, order: 0, type: FormElementType.ShortText, label: { de: 'Ziel', en: 'Aim' } },
+          ],
+        }),
+      );
       await expect(service.validateDraft('GEMTEX')).resolves.toEqual({ errors: [], warnings: [] });
+    });
+  });
+  describe('getReleasedVersion and checkConfiguredAnswers', () => {
+    const released = {
+      _id: 'f2',
+      dataSourceKey: 'GEMTEX',
+      state: FormDefinitionState.Released,
+      version: 2,
+      basicFields: normalizeBasicFields(),
+      elements: [
+        {
+          fieldId: KEPT_ID,
+          page: 4,
+          order: 0,
+          type: FormElementType.ShortText,
+          label: { de: 'Ziel', en: 'Aim' },
+          required: true,
+          maxLength: 10,
+        },
+      ],
+    };
+
+    it('reads only the released version asked for, under the upper-case key', async () => {
+      model.findOne.mockReturnValue(query(released));
+      const form = await service.getReleasedVersion(' gemtex ', 2);
+      expect(model.findOne).toHaveBeenCalledWith({
+        dataSourceKey: 'GEMTEX',
+        state: FormDefinitionState.Released,
+        version: 2,
+      });
+      expect(form.version).toBe(2);
+    });
+
+    it('answers 404 when that version was never released', async () => {
+      await expect(service.getReleasedVersion('GEMTEX', 9)).rejects.toThrow(NotFoundException);
+    });
+
+    it('accepts an unfinished part while the application is saved', async () => {
+      model.findOne.mockReturnValue(query(released));
+      await expect(service.checkConfiguredAnswers({ key: 'GEMTEX', formVersion: 2, answers: {} })).resolves.toEqual({});
+    });
+
+    it('refuses a missing required answer at hand-in and lists the problems', async () => {
+      model.findOne.mockReturnValue(query(released));
+      const error = await service
+        .checkConfiguredAnswers({ key: 'GEMTEX', formVersion: 2 }, { requireComplete: true })
+        .catch((caught) => caught);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(error.getResponse().problems.map((problem) => problem.code)).toEqual(['ANSWER_REQUIRED']);
+    });
+
+    it('drops the answers of a hidden follow-up at hand-in, but not on a save (FDPG-11)', async () => {
+      const TRIGGER = '3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+      const YES = '4d2e3f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a';
+      const NO = '5e3f4a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b';
+      model.findOne.mockReturnValue(
+        query({
+          ...released,
+          elements: [
+            {
+              fieldId: TRIGGER,
+              page: 4,
+              order: 0,
+              type: FormElementType.SingleChoice,
+              label: { en: 'Thesis?' },
+              options: [
+                { optionId: YES, label: { en: 'Yes' } },
+                { optionId: NO, label: { en: 'No' } },
+              ],
+            },
+            { ...released.elements[0], order: 1, condition: { fieldId: TRIGGER, optionIds: [YES] } },
+          ],
+        }),
+      );
+      const part = { key: 'GEMTEX', formVersion: 2, answers: { [TRIGGER]: NO, [KEPT_ID]: 'PhD' } };
+
+      await expect(service.checkConfiguredAnswers(part)).resolves.toEqual(part.answers);
+      await expect(service.checkConfiguredAnswers(part, { requireComplete: true })).resolves.toEqual({
+        [TRIGGER]: NO,
+      });
+    });
+
+    it('refuses an answer that does not fit the form, also while saving', async () => {
+      model.findOne.mockReturnValue(query(released));
+      await expect(
+        service.checkConfiguredAnswers({ key: 'GEMTEX', formVersion: 2, answers: { [KEPT_ID]: 'far too long here' } }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

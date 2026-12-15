@@ -15,13 +15,26 @@ import {
 } from './dto/form-definition.dto';
 import { FormDefinitionState } from './enum/form-definition.enum';
 import { FormDefinition, FormDefinitionDocument, FormElement } from './schema/form-definition.schema';
+import { checkAnswers, ConfiguredAnswers, IAnswerCheckOptions } from './utils/answer-rules.util';
+import { checkBasicFields, normalizeBasicFields } from './utils/basic-field-rules.util';
+import { checkConditions, withoutHiddenAnswers } from './utils/condition-rules.util';
+import { checkElementTypes, normalizeElementType } from './utils/element-type-rules.util';
+import { checkOwnQuestions, orderElements } from './utils/own-question-rules.util';
+
+/** The field and option ids a data source's earlier drafts and versions gave out (field identity). */
+interface IKnownIdentities {
+  fieldIds: Set<string>;
+  optionIdsByField: Map<string, Set<string>>;
+  /** Fields a released version contains. A draft may retire them but never leave them out (FDPG-9). */
+  releasedFieldIds: Set<string>;
+}
 
 /**
  * Drafts and versions of a configured data source's application form (FDPG-7).
  *
- * Skeleton of 9 December 2026: stores the draft, keeps field identity and answers "Check for problems"
- * with no problems yet. The switch rules, the element rules and the release belong to FDPG-7, FDPG-9,
- * FDPG-10 and the minimal release.
+ * Skeleton of 9 December 2026: stores the draft and keeps field identity. FDPG-7 adds the basic-field rules,
+ * FDPG-9 the order and retiring of own questions and their checks, FDPG-10 the element-type rules (with the
+ * example texts of FDPG-23). The release (minimal release) follows.
  */
 @Injectable()
 export class FormDefinitionService {
@@ -51,6 +64,47 @@ export class FormDefinitionService {
   }
 
   /**
+   * One released version of the data source's form (FDPG-7). An application keeps the version it started
+   * with, so this is what its wizard and details pages show. Pending and sent-back versions are not released.
+   */
+  async getReleasedVersion(rawKey: string, version: number): Promise<FormDefinitionGetDto> {
+    const key = normalizeDataSourceKey(rawKey);
+    const form = await this.formModel
+      .findOne({ dataSourceKey: key, state: FormDefinitionState.Released, version })
+      .lean();
+    if (!form) {
+      throw new NotFoundException(`Data source ${key} has no released form version ${version}`);
+    }
+    return this.toDto(form);
+  }
+
+  /**
+   * Checks the answers of an application's configured data-source part against the form version it holds
+   * (FDPG-7, FDPG-10, NF-A18). A saved application may leave questions empty; at hand-in every required
+   * question must be answered. Answers that do not fit the form are refused with their problems.
+   * At hand-in the answers of hidden follow-up questions are dropped first (FDPG-11).
+   *
+   * @returns the answers to store: unchanged on a save, without the hidden ones at hand-in
+   */
+  async checkConfiguredAnswers(
+    part: { key: string; formVersion: number; answers?: ConfiguredAnswers },
+    options: IAnswerCheckOptions = {},
+  ): Promise<ConfiguredAnswers> {
+    const form = await this.getReleasedVersion(part.key, part.formVersion);
+    const answers = options.requireComplete
+      ? withoutHiddenAnswers(form.elements, part.answers ?? {})
+      : (part.answers ?? {});
+    const problems = checkAnswers(form.elements, answers, options);
+    if (problems.length > 0) {
+      throw new BadRequestException({
+        message: `The answers for ${form.dataSourceKey} do not fit its form version ${form.version}`,
+        problems,
+      });
+    }
+    return answers;
+  }
+
+  /**
    * Creates the draft or replaces its content. A new draft records the newest released version it follows.
    * Answers 404 when the key has no data-source record: a form belongs to a data source the Admin has created (F1).
    */
@@ -58,7 +112,10 @@ export class FormDefinitionService {
     const key = normalizeDataSourceKey(rawKey);
     await this.dataSourceConfigService.getByKey(key);
     this.checkBasicFieldKeys(dto);
-    const elements = this.withIdentity(dto.elements ?? []);
+    const known = await this.knownIdentities(key);
+    const elements = orderElements(this.withIdentity((dto.elements ?? []).map(normalizeElementType), known));
+    this.checkReleasedFieldsKept(elements, known);
+    const basicFields = normalizeBasicFields(dto.basicFields);
 
     const latestReleased = await this.formModel
       .findOne({ dataSourceKey: key, state: FormDefinitionState.Released })
@@ -71,7 +128,7 @@ export class FormDefinitionService {
         { openDraftOf: key },
         {
           $set: {
-            basicFields: dto.basicFields,
+            basicFields,
             elements,
             variables: dto.variables ?? {},
             updatedBy: user.userId,
@@ -91,8 +148,57 @@ export class FormDefinitionService {
 
   /** "Check for problems" (FDPG-13). Errors block "Request release"; warnings do not. */
   async validateDraft(rawKey: string): Promise<FormValidationResultDto> {
-    await this.getDraft(rawKey);
-    return { errors: [], warnings: [] };
+    const draft = await this.getDraft(rawKey);
+    const ownQuestions = checkOwnQuestions(draft.elements, draft.basicFields, draft.basedOnVersion != null);
+    const elementTypes = checkElementTypes(draft.elements);
+    return {
+      errors: [
+        ...checkBasicFields(draft.basicFields),
+        ...ownQuestions.errors,
+        ...elementTypes.errors,
+        ...checkConditions(draft.elements),
+      ],
+      warnings: [...ownQuestions.warnings, ...elementTypes.warnings],
+    };
+  }
+
+  /**
+   * A question researchers saw in a released version is never deleted: "Remove from the next version"
+   * retires it (FA-14). A draft that leaves such a question out is refused.
+   */
+  private checkReleasedFieldsKept(elements: FormElement[], known: IKnownIdentities): void {
+    const kept = new Set(elements.map((element) => element.fieldId));
+    const dropped = [...known.releasedFieldIds].filter((fieldId) => !kept.has(fieldId));
+    if (dropped.length > 0) {
+      throw new BadRequestException(
+        `Field ${dropped.join(', ')} is part of a released version; retire it instead of removing it`,
+      );
+    }
+  }
+
+  /**
+   * Every field and option id the data source's drafts and versions hold. A save may keep these ids and
+   * get new ones from the API; it may not bring an id of its own (INTERFACES section 4).
+   */
+  private async knownIdentities(key: string): Promise<IKnownIdentities> {
+    const forms = await this.formModel
+      .find({ dataSourceKey: key })
+      .select({ state: 1, 'elements.fieldId': 1, 'elements.options.optionId': 1 })
+      .lean();
+
+    const known: IKnownIdentities = { fieldIds: new Set(), optionIdsByField: new Map(), releasedFieldIds: new Set() };
+    for (const form of forms) {
+      for (const element of form.elements ?? []) {
+        known.fieldIds.add(element.fieldId);
+        if (form.state === FormDefinitionState.Released) {
+          known.releasedFieldIds.add(element.fieldId);
+        }
+        const optionIds = known.optionIdsByField.get(element.fieldId) ?? new Set<string>();
+        (element.options ?? []).forEach((option) => optionIds.add(option.optionId));
+        known.optionIdsByField.set(element.fieldId, optionIds);
+      }
+    }
+    return known;
   }
 
   private checkBasicFieldKeys(dto: FormDraftSaveDto): void {
@@ -108,24 +214,34 @@ export class FormDefinitionService {
     }
   }
 
-  /** Gives every new element and option its id and keeps the ids already given. */
-  private withIdentity(elements: FormElementDto[]): FormElement[] {
+  /**
+   * Gives every new element and option its id and keeps the ids already given. An id the data source
+   * never gave out is refused, so a client cannot invent or copy one.
+   */
+  private withIdentity(elements: FormElementDto[], known: IKnownIdentities): FormElement[] {
     const fieldIds = new Set<string>();
     return elements.map((element) => {
+      if (element.fieldId && !known.fieldIds.has(element.fieldId)) {
+        throw new BadRequestException(`Field ${element.fieldId} is not a field of this data source`);
+      }
       const fieldId = element.fieldId ?? randomUUID();
       if (fieldIds.has(fieldId)) {
         throw new BadRequestException(`Field ${fieldId} appears twice`);
       }
       fieldIds.add(fieldId);
 
+      const knownOptionIds = known.optionIdsByField.get(fieldId) ?? new Set<string>();
       const optionIds = new Set<string>();
       const options = element.options?.map((option) => {
+        if (option.optionId && !knownOptionIds.has(option.optionId)) {
+          throw new BadRequestException(`Option ${option.optionId} is not an option of field ${fieldId}`);
+        }
         const optionId = option.optionId ?? randomUUID();
         if (optionIds.has(optionId)) {
           throw new BadRequestException(`Option ${optionId} appears twice in field ${fieldId}`);
         }
         optionIds.add(optionId);
-        return { optionId, label: option.label };
+        return option.specify ? { optionId, label: option.label, specify: true } : { optionId, label: option.label };
       });
 
       return {
@@ -135,9 +251,14 @@ export class FormDefinitionService {
         type: element.type,
         label: element.label,
         help: element.help,
+        text: element.text,
         example: element.example,
+        maxLength: element.maxLength,
         required: element.required ?? false,
         options,
+        condition: element.condition
+          ? { fieldId: element.condition.fieldId, optionIds: [...new Set(element.condition.optionIds ?? [])] }
+          : undefined,
         retired: element.retired ?? false,
       };
     });
