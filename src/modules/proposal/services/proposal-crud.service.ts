@@ -35,6 +35,7 @@ import { Role } from 'src/shared/enums/role.enum';
 import { ProposalFormService } from 'src/modules/proposal-form/proposal-form.service';
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
+import { VariablesSettingsService } from 'src/modules/form-definition/variables-settings.service';
 import { normalizeDataSourceKey } from 'src/shared/constants/data-source-key.constants';
 import { ConfiguredDataSourcePart } from '../schema/sub-schema/configured-data-source-part.schema';
 import { refuseNewLegacyDife, refuseWriteToLegacyDife } from '../utils/legacy-dife.util';
@@ -66,6 +67,7 @@ export class ProposalCrudService {
     private dataSourceConfigService: DataSourceConfigService,
     private guideService: GuideService,
     private formDefinitionService: FormDefinitionService,
+    private variablesSettingsService: VariablesSettingsService,
     private researcherDictionaryService: ResearcherDictionaryService,
   ) {}
 
@@ -174,7 +176,8 @@ export class ProposalCrudService {
    * The answers of the configured data-source part, checked on the server against the form version the part
    * holds (FDPG-7, FDPG-10, NF-A18). Every save checks their shape; the hand-in on page 9 also requires every
    * required question, every basic field the data source made required, and drops the answers of hidden
-   * follow-up questions (FDPG-11).
+   * follow-up questions (FDPG-11). The free-text answer of page 3 is checked with them: its length on every
+   * save, and at the hand-in that it is there when the data source asks for it.
    * @param requireComplete true for the hand-in
    * @param isDuplicate true for a duplicate: it takes the newest form version, so the original's answers that this
    *   version no longer takes are left out
@@ -193,6 +196,7 @@ export class ProposalCrudService {
       if (requireComplete || isDuplicate) {
         part.answers = answers;
       }
+      part.variableText = await this.variablesSettingsService.checkText(part, requireComplete);
     }
   }
 

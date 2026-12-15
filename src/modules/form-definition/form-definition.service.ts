@@ -147,7 +147,8 @@ export class FormDefinitionService {
           $set: {
             basicFields,
             elements,
-            variables: dto.variables ?? {},
+            // The page-3 settings have their own endpoint. A save that does not mention them keeps the stored block.
+            ...(dto.variables === undefined ? {} : { variables: dto.variables }),
             updatedBy: user.userId,
           },
           $setOnInsert: {

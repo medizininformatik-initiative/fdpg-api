@@ -26,6 +26,15 @@ export class ConfiguredDataSourcePartDto {
   @IsObject()
   answers?: Record<string, unknown>;
 
+  /**
+   * The free-text answer of page 3. Sent with the application like an answer; the server trims it, checks its
+   * length and, at the hand-in, that it is there when the data source asks for it.
+   */
+  @Expose()
+  @IsOptional()
+  @IsString()
+  variableText?: string;
+
   /** Method B only: the variables chosen per wave (FDPG-32). The server checks them against the released files. */
   @Expose()
   @IsOptional()

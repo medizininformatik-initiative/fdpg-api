@@ -77,6 +77,13 @@ export class ConfiguredDataSourcePart {
   @Prop({ type: ConfiguredVariableFileSchema })
   variableFile?: ConfiguredVariableFile;
 
+  /**
+   * The free-text answer of page 3. Method C always asks for it; Method A and B ask for it as well, and the
+   * form version says whether it has to be answered. Absent while the researcher has written nothing.
+   */
+  @Prop({ type: String })
+  variableText?: string;
+
   /** Method B only: the variables chosen per wave (FDPG-32). Absent on other data sources and on old applications. */
   @Prop({ type: [WaveSelectionSchema], default: undefined })
   waveSelections?: WaveSelection[];

@@ -1,6 +1,7 @@
 import { getModelToken } from '@nestjs/mongoose';
 import { GuideService } from 'src/modules/guide/guide.service';
 import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
+import { VariablesSettingsService } from 'src/modules/form-definition/variables-settings.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Model } from 'mongoose';
 import { EventEngineService } from 'src/modules/event-engine/event-engine.service';
@@ -107,6 +108,7 @@ describe('ProposalCrudService', () => {
   let proposalSyncService: jest.Mocked<ProposalSyncService>;
   let locationService: jest.Mocked<LocationService>;
   let researcherDictionaryService: jest.Mocked<ResearcherDictionaryService>;
+  let variablesSettingsService: jest.Mocked<VariablesSettingsService>;
 
   const request = {
     user: {
@@ -191,6 +193,12 @@ describe('ProposalCrudService', () => {
           },
         },
         {
+          provide: VariablesSettingsService,
+          useValue: {
+            checkText: jest.fn(async (part) => part.variableText?.trim() || undefined),
+          },
+        },
+        {
           provide: ResearcherDictionaryService,
           useValue: {
             checkSelections: jest.fn(async (_key, selections) => selections),
@@ -210,6 +218,7 @@ describe('ProposalCrudService', () => {
     proposalSyncService = module.get<ProposalSyncService>(ProposalSyncService) as jest.Mocked<ProposalSyncService>;
     locationService = module.get<LocationService>(LocationService) as jest.Mocked<LocationService>;
     researcherDictionaryService = module.get(ResearcherDictionaryService) as jest.Mocked<ResearcherDictionaryService>;
+    variablesSettingsService = module.get(VariablesSettingsService) as jest.Mocked<VariablesSettingsService>;
   });
 
   it('should be defined', () => {
@@ -659,6 +668,76 @@ describe('ProposalCrudService', () => {
         );
 
         expect(researcherDictionaryService.checkSelections).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('the free-text answer of page 3', () => {
+      const part = { key: 'DIFE', formVersion: 1, answers: {} };
+
+      const updateConfigured = async (status: ProposalStatus, variableText?: string) => {
+        const toBeUpdated = {
+          _id: 'proposalId',
+          status: ProposalStatus.Draft,
+          selectedDataSources: [],
+          configuredDataSources: [{ ...part }],
+          save: jest.fn().mockReturnValue({ toObject: jest.fn().mockReturnValue({}) }),
+        } as any as ProposalDocument;
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(toBeUpdated);
+        // The merge is mocked in this file: apply the sent part the way the real merge replaces it.
+        (mergeProposal as jest.Mock).mockImplementationOnce((target, source) => {
+          target.configuredDataSources = source.configuredDataSources;
+        });
+        await proposalCrudService.update(
+          'proposalId',
+          {
+            _id: 'proposalId',
+            status,
+            selectedDataSources: [],
+            configuredDataSources: [{ ...part, variableText }],
+          } as any as ProposalUpdateDto,
+          request.user,
+        );
+        return toBeUpdated;
+      };
+
+      it('stores the text the check gives back, as a draft save', async () => {
+        const updated = await updateConfigured(ProposalStatus.Draft, '  Blood counts  ');
+
+        expect(variablesSettingsService.checkText).toHaveBeenCalledWith(
+          expect.objectContaining({ key: 'DIFE', formVersion: 1 }),
+          false,
+        );
+        expect(updated.configuredDataSources[0].variableText).toBe('Blood counts');
+      });
+
+      it('checks it as a hand-in when the application moves to the FDPG office', async () => {
+        await updateConfigured(ProposalStatus.FdpgCheck, 'Blood counts');
+
+        expect(variablesSettingsService.checkText).toHaveBeenCalledWith(expect.anything(), true);
+      });
+
+      it('does not save an application whose text the check refused', async () => {
+        variablesSettingsService.checkText.mockRejectedValueOnce(new BadRequestException('missing'));
+
+        await expect(updateConfigured(ProposalStatus.FdpgCheck)).rejects.toThrow(BadRequestException);
+      });
+
+      it('never checks an MII application', async () => {
+        const toBeUpdated = {
+          _id: 'proposalId',
+          status: ProposalStatus.Draft,
+          selectedDataSources: ['MII'],
+          save: jest.fn().mockReturnValue({ toObject: jest.fn().mockReturnValue({}) }),
+        } as any as ProposalDocument;
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(toBeUpdated);
+
+        await proposalCrudService.update(
+          'proposalId',
+          { _id: 'proposalId', status: ProposalStatus.FdpgCheck, selectedDataSources: ['MII'] } as any,
+          request.user,
+        );
+
+        expect(variablesSettingsService.checkText).not.toHaveBeenCalled();
       });
     });
 

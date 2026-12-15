@@ -6,6 +6,8 @@ import { FormDefinitionController } from './form-definition.controller';
 import { FormDefinitionService } from './form-definition.service';
 import { FormVersionService } from './form-version.service';
 import { FormDefinition, FormDefinitionSchema } from './schema/form-definition.schema';
+import { VariablesSettingsController } from './variables-settings.controller';
+import { VariablesSettingsService } from './variables-settings.service';
 
 @Module({
   imports: [
@@ -14,8 +16,8 @@ import { FormDefinition, FormDefinitionSchema } from './schema/form-definition.s
     // "Request release" creates the request there; the release of a form version comes back here.
     forwardRef(() => ConfigReleaseModule),
   ],
-  controllers: [FormDefinitionController],
-  providers: [FormDefinitionService, FormVersionService],
-  exports: [FormDefinitionService, FormVersionService],
+  controllers: [FormDefinitionController, VariablesSettingsController],
+  providers: [FormDefinitionService, FormVersionService, VariablesSettingsService],
+  exports: [FormDefinitionService, FormVersionService, VariablesSettingsService],
 })
 export class FormDefinitionModule {}

@@ -51,6 +51,17 @@ describe('configuredDataSources on the proposal', () => {
     expect(dto.configuredDataSources?.[0]).not.toHaveProperty('variableFile');
   });
 
+  it('keeps the free-text answer of page 3, which the researcher sends with the application', () => {
+    const withText = {
+      ...body,
+      configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: {}, variableText: 'Blood counts' }],
+    };
+
+    const dto = plainToClass(ProposalUpdateDto, withText, { excludeExtraneousValues: true });
+
+    expect(dto.configuredDataSources?.[0].variableText).toBe('Blood counts');
+  });
+
   it("is left out of MII's form-schema output", () => {
     const dto = plainToClass(ProposalUpdateDto, body, { excludeExtraneousValues: true });
     const plain = instanceToPlain(dto, { groups: [OutputGroup.FormSchemaOnly], excludeExtraneousValues: true });

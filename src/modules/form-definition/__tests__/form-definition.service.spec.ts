@@ -129,6 +129,20 @@ describe('FormDefinitionService', () => {
         service.saveDraft('GEMTEX', draft({ elements: [element, { ...element, order: 1 }] }), user),
       ).rejects.toThrow('twice');
     });
+
+    it('leaves the stored page-3 settings alone when the save does not mention them', async () => {
+      await service.saveDraft('GEMTEX', draft(), user);
+      const update = model.findOneAndUpdate.mock.calls[0][1];
+      expect(update.$set).not.toHaveProperty('variables');
+      expect(update.$setOnInsert).not.toHaveProperty('variables');
+    });
+
+    it('writes the page-3 settings when the save carries them', async () => {
+      const variables = { freeTextRequired: true };
+      await service.saveDraft('GEMTEX', draft({ variables }), user);
+      const update = model.findOneAndUpdate.mock.calls[0][1];
+      expect(update.$set.variables).toEqual(variables);
+    });
   });
 
   describe('getDraft and validateDraft', () => {
