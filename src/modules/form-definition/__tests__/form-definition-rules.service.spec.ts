@@ -214,6 +214,22 @@ describe('FormDefinitionService rules', () => {
       expect(model.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
+    it('refuses a draft that leaves out a question of a version waiting for release', async () => {
+      model.find.mockReturnValue(
+        query([{ state: FormDefinitionState.Pending, elements: [{ fieldId: RELEASED, options: [] }] }]),
+      );
+      await expect(save({ elements: [element(undefined, 5, 0)] })).rejects.toThrow('retire it instead of removing it');
+      expect(model.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('lets a draft delete a question of a version Admin sent back', async () => {
+      model.find.mockReturnValue(
+        query([{ state: FormDefinitionState.SentBack, elements: [{ fieldId: FIELD, options: [] }] }]),
+      );
+      const saved = await save({ elements: [] });
+      expect(saved.elements).toEqual([]);
+    });
+
     it('keeps a retired question of a released version, marked retired', async () => {
       const saved = await save({ elements: [element(RELEASED, 5, 0, true)] });
       expect(saved.elements).toEqual([expect.objectContaining({ fieldId: RELEASED, retired: true })]);
