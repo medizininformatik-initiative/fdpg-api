@@ -16,6 +16,7 @@ import {
 import { FormDefinitionState } from './enum/form-definition.enum';
 import { FormDefinition, FormDefinitionDocument, FormElement } from './schema/form-definition.schema';
 import { checkAnswers, ConfiguredAnswers, IAnswerCheckOptions } from './utils/answer-rules.util';
+import { checkRequiredBasicFields } from './utils/basic-field-answers.util';
 import { checkBasicFields, normalizeBasicFields } from './utils/basic-field-rules.util';
 import { checkConditions, withoutHiddenAnswers } from './utils/condition-rules.util';
 import { checkElementTypes, normalizeElementType } from './utils/element-type-rules.util';
@@ -82,7 +83,8 @@ export class FormDefinitionService {
    * Checks the answers of an application's configured data-source part against the form version it holds
    * (FDPG-7, FDPG-10, NF-A18). A saved application may leave questions empty; at hand-in every required
    * question must be answered. Answers that do not fit the form are refused with their problems.
-   * At hand-in the answers of hidden follow-up questions are dropped first (FDPG-11).
+   * At hand-in the answers of hidden follow-up questions are dropped first (FDPG-11), and the basic fields the
+   * data source made required must be filled in the application (`options.application`, FDPG-7).
    *
    * @returns the answers to store: unchanged on a save, without the hidden ones at hand-in
    */
@@ -95,6 +97,9 @@ export class FormDefinitionService {
       ? withoutHiddenAnswers(form.elements, part.answers ?? {})
       : (part.answers ?? {});
     const problems = checkAnswers(form.elements, answers, options);
+    if (options.requireComplete && options.application) {
+      problems.push(...checkRequiredBasicFields(form.basicFields, options.application));
+    }
     if (problems.length > 0) {
       throw new BadRequestException({
         message: `The answers for ${form.dataSourceKey} do not fit its form version ${form.version}`,

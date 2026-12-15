@@ -200,6 +200,30 @@ describe('FormDefinitionService', () => {
       expect(error.getResponse().problems.map((problem) => problem.code)).toEqual(['ANSWER_REQUIRED']);
     });
 
+    it('also refuses an empty basic field the data source made required, at hand-in only', async () => {
+      model.findOne.mockReturnValue(
+        query({
+          ...released,
+          basicFields: normalizeBasicFields().map((row) =>
+            row.key === 'keywords' ? { ...row, enabled: true, required: true } : row,
+          ),
+        }),
+      );
+      const part = { key: 'GEMTEX', formVersion: 2, answers: { [KEPT_ID]: 'Aim' } };
+      const application = {
+        userProject: { generalProjectInformation: { projectTitle: 'T', keywords: [] } },
+        applicant: { researcher: { firstName: 'N' }, institute: { name: 'U' } },
+      };
+
+      await expect(service.checkConfiguredAnswers(part, { application })).resolves.toEqual(part.answers);
+      const error = await service
+        .checkConfiguredAnswers(part, { requireComplete: true, application })
+        .catch((caught) => caught);
+      expect(error.getResponse().problems).toEqual([
+        expect.objectContaining({ code: 'BASIC_FIELD_REQUIRED', params: { key: 'keywords' } }),
+      ]);
+    });
+
     it('drops the answers of a hidden follow-up at hand-in, but not on a save (FDPG-11)', async () => {
       const TRIGGER = '3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
       const YES = '4d2e3f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a';
