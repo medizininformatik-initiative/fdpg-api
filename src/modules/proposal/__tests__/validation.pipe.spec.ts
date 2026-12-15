@@ -149,6 +149,29 @@ describe('ProposalValidationPipe', () => {
       expect(groups).not.toContain(ProposalValidation.IsDIFEDataSource);
     });
 
+    it('should include IsConfiguredDataSource for an application to a configured data source (FDPG-7)', () => {
+      const proposal = new ProposalBaseDto();
+      proposal.status = ProposalStatus.FdpgCheck;
+      proposal.selectedDataSources = [];
+      (proposal as any).configuredDataSources = [{ key: 'GEMTEX', formVersion: 1, answers: {} }];
+
+      const groups = (pipe as any).getValidationGroups(proposal);
+
+      expect(groups).toContain(ProposalValidation.IsConfiguredDataSource);
+      expect(groups).not.toContain(ProposalValidation.IsMiiDataSource);
+    });
+
+    it('should never give IsConfiguredDataSource to an MII application, so MII keeps its rules (FDPG-7)', () => {
+      const proposal = new ProposalBaseDto();
+      proposal.status = ProposalStatus.FdpgCheck;
+      proposal.selectedDataSources = [PlatformIdentifier.Mii];
+
+      const groups = (pipe as any).getValidationGroups(proposal);
+
+      expect(groups).not.toContain(ProposalValidation.IsConfiguredDataSource);
+      expect(groups).toContain(ProposalValidation.IsMiiDataSource);
+    });
+
     it('should include IsMiiDataSource when MII is selected', () => {
       const proposal = new ProposalBaseDto();
       proposal.status = ProposalStatus.Published;
