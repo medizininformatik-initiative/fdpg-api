@@ -15,12 +15,13 @@ import {
 } from './dto/form-definition.dto';
 import { FormDefinitionState } from './enum/form-definition.enum';
 import { FormDefinition, FormDefinitionDocument, FormElement } from './schema/form-definition.schema';
-import { checkAnswers, ConfiguredAnswers, IAnswerCheckOptions } from './utils/answer-rules.util';
+import { checkAnswers, ConfiguredAnswers, IAnswerCheckOptions, withoutUnfitAnswers } from './utils/answer-rules.util';
 import { checkRequiredBasicFields } from './utils/basic-field-answers.util';
 import { checkBasicFields, normalizeBasicFields } from './utils/basic-field-rules.util';
 import { checkConditions, withoutHiddenAnswers } from './utils/condition-rules.util';
 import { checkElementTypes, normalizeElementType } from './utils/element-type-rules.util';
 import { checkOwnQuestions, orderElements } from './utils/own-question-rules.util';
+import { checkTypeOfUse, inSentOrder, isTypeOfUse, withTypeOfUse } from './utils/type-of-use.util';
 
 /** The field and option ids a data source's earlier drafts and versions gave out (field identity). */
 interface IKnownIdentities {
@@ -31,6 +32,8 @@ interface IKnownIdentities {
    * A draft may retire them but never leave them out (FDPG-9).
    */
   releasedFieldIds: Set<string>;
+  /** The "Type of use" question of the open draft, else of the newest version that has one (FDPG-7). */
+  typeOfUse?: FormElement;
 }
 
 /**
@@ -89,16 +92,21 @@ export class FormDefinitionService {
    * At hand-in the answers of hidden follow-up questions are dropped first (FDPG-11), and the basic fields the
    * data source made required must be filled in the application (`options.application`, FDPG-7).
    *
-   * @returns the answers to store: unchanged on a save, without the hidden ones at hand-in
+   * @returns the answers to store: unchanged on a save, without the hidden ones at hand-in, and for a duplicate
+   *   (`options.dropUnfit`) without those this version no longer takes
    */
   async checkConfiguredAnswers(
     part: { key: string; formVersion: number; answers?: ConfiguredAnswers },
     options: IAnswerCheckOptions = {},
   ): Promise<ConfiguredAnswers> {
     const form = await this.getReleasedVersion(part.key, part.formVersion);
-    const answers = options.requireComplete
-      ? withoutHiddenAnswers(form.elements, part.answers ?? {})
-      : (part.answers ?? {});
+    let answers = part.answers ?? {};
+    if (options.dropUnfit) {
+      answers = withoutUnfitAnswers(form.elements, answers);
+    }
+    if (options.requireComplete) {
+      answers = withoutHiddenAnswers(form.elements, answers);
+    }
     const problems = checkAnswers(form.elements, answers, options);
     if (options.requireComplete && options.application) {
       problems.push(...checkRequiredBasicFields(form.basicFields, options.application));
@@ -121,7 +129,8 @@ export class FormDefinitionService {
     await this.dataSourceConfigService.getByKey(key);
     this.checkBasicFieldKeys(dto);
     const known = await this.knownIdentities(key);
-    const elements = orderElements(this.withIdentity((dto.elements ?? []).map(normalizeElementType), known));
+    const sent = withTypeOfUse(dto.elements ?? [], known.typeOfUse);
+    const elements = orderElements(this.withIdentity(sent.map(normalizeElementType), known));
     this.checkReleasedFieldsKept(elements, known);
     const basicFields = normalizeBasicFields(dto.basicFields);
 
@@ -151,7 +160,8 @@ export class FormDefinitionService {
         { upsert: true, new: true, lean: true },
       )
       .exec();
-    return this.toDto(saved);
+    const draft = this.toDto(saved);
+    return { ...draft, elements: inSentOrder(draft.elements, orderElements(dto.elements ?? [])) };
   }
 
   /** "Check for problems" (FDPG-13). Errors block "Request release"; warnings do not. */
@@ -162,6 +172,7 @@ export class FormDefinitionService {
     return {
       errors: [
         ...checkBasicFields(draft.basicFields),
+        ...checkTypeOfUse(draft.elements, draft.basicFields),
         ...ownQuestions.errors,
         ...elementTypes.errors,
         ...checkConditions(draft.elements),
@@ -191,7 +202,15 @@ export class FormDefinitionService {
   private async knownIdentities(key: string): Promise<IKnownIdentities> {
     const forms = await this.formModel
       .find({ dataSourceKey: key })
-      .select({ state: 1, 'elements.fieldId': 1, 'elements.options.optionId': 1 })
+      .select({
+        state: 1,
+        openDraftOf: 1,
+        updatedAt: 1,
+        'elements.fieldId': 1,
+        'elements.basicField': 1,
+        'elements.help': 1,
+        'elements.options': 1,
+      })
       .lean();
 
     const known: IKnownIdentities = { fieldIds: new Set(), optionIdsByField: new Map(), releasedFieldIds: new Set() };
@@ -206,6 +225,14 @@ export class FormDefinitionService {
         known.optionIdsByField.set(element.fieldId, optionIds);
       }
     }
+    known.typeOfUse = [...forms]
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.openDraftOf)) - Number(Boolean(a.openDraftOf)) ||
+          Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0),
+      )
+      .flatMap((form) => form.elements ?? [])
+      .find(isTypeOfUse);
     return known;
   }
 
@@ -254,6 +281,7 @@ export class FormDefinitionService {
 
       return {
         fieldId,
+        basicField: element.basicField,
         page: element.page,
         order: element.order,
         type: element.type,

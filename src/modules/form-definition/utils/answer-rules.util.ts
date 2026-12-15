@@ -39,6 +39,11 @@ export interface IAnswerCheckOptions {
    * checked in today's storage too (FDPG-7).
    */
   application?: unknown;
+  /**
+   * A duplicate only: it takes the newest form version, so answers of its original that this version no longer
+   * takes are left out instead of refusing the copy.
+   */
+  dropUnfit?: boolean;
 }
 
 type AnsweredElement = Pick<
@@ -115,6 +120,25 @@ export const checkAnswers = (
   }
 
   return problems;
+};
+
+/**
+ * The answers without those the form does not take, for example an option a newer version no longer has. A
+ * question loses its whole answer, so the researcher answers it again; a "please specify" text alone goes when
+ * only that does not fit.
+ */
+export const withoutUnfitAnswers = (
+  elements: AnsweredElement[] = [],
+  answers: ConfiguredAnswers = {},
+): ConfiguredAnswers => {
+  const kept = { ...answers };
+  for (const { code, fieldId } of checkAnswers(elements, answers)) {
+    if (code !== AnswerProblemCode.SpecifyNotAllowed) {
+      delete kept[fieldId];
+    }
+    delete kept[specifyAnswerKey(fieldId)];
+  }
+  return kept;
 };
 
 const checkValue = (element: AnsweredElement, value: unknown): FormProblemDto[] => {

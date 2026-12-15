@@ -89,6 +89,11 @@ export class ProposalValidationPipe implements PipeTransform<any> {
       groups.push(ProposalValidation.IsDIFEDataSource);
     }
 
+    // FDPG-7: the switchable basic fields follow the configured data source's settings, not today's rules.
+    if (object.configuredDataSources?.length) {
+      groups.push(ProposalValidation.IsConfiguredDataSource);
+    }
+
     // If MII is selected, add MII validation group
     if (object.selectedDataSources?.includes(PlatformIdentifier.Mii)) {
       groups.push(ProposalValidation.IsMiiDataSource);

@@ -28,8 +28,8 @@ const hasContent = (value: unknown): boolean => {
 
 /**
  * The basic fields a configured data source switched on and made required, checked in today's storage of the
- * application at hand-in (FDPG-7, NF-A18). A field the catalogue keeps without `storage` (type of use, project
- * details) is not checked here: today's validation of a handed-in application covers it.
+ * application at hand-in (FDPG-7, NF-A18). A field the catalogue keeps without `storage` is not checked here:
+ * type of use is a required question of the form itself, and today's validation covers the project details.
  *
  * @param settings the basic-field rows of the form version the application holds
  * @param application the application as it will be stored

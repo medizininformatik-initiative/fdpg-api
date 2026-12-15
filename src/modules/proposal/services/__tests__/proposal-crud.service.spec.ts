@@ -575,6 +575,19 @@ describe('ProposalCrudService', () => {
         });
       });
 
+      it('stores for a duplicate only the answers its form version takes', async () => {
+        const proposal = { configuredDataSources: [{ ...part, answers: { field: 'value', gone: 'x' } }] };
+        formDefinitionService.checkConfiguredAnswers.mockResolvedValueOnce({ field: 'value' });
+
+        await proposalCrudService['checkConfiguredAnswers'](proposal as any as ProposalDocument, false, true);
+
+        expect(formDefinitionService.checkConfiguredAnswers).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ requireComplete: false, dropUnfit: true }),
+        );
+        expect(proposal.configuredDataSources[0].answers).toEqual({ field: 'value' });
+      });
+
       it('does not save an application whose answers do not fit the form', async () => {
         const stored = storedApplication();
         jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(stored);

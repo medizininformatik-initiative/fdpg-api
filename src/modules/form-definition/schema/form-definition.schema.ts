@@ -47,6 +47,13 @@ export class FormElement {
   @Prop({ type: String, required: true })
   fieldId: string;
 
+  /**
+   * Set when the element is a basic field the data source fills with its own options: `typeOfUse`, the
+   * "Type of use" question (FDPG-7). Unset for the data source's own questions.
+   */
+  @Prop({ type: String })
+  basicField?: string;
+
   /** Wizard page 3 to 8. */
   @Prop({ type: Number, required: true })
   page: number;

@@ -5,6 +5,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -68,6 +69,17 @@ export class FormElementDto {
   @IsUUID()
   @ApiPropertyOptional({ description: 'Field identity. Leave empty for a new element; the API generates it.' })
   fieldId?: string;
+
+  @Expose()
+  @IsOptional()
+  @IsIn(['typeOfUse'])
+  @ApiPropertyOptional({
+    enum: ['typeOfUse'],
+    description:
+      'Marks the "Type of use" question (FDPG-7). The API adds it to every form and fixes its page, type, label and ' +
+      '"Required"; the data source sets its options and help text.',
+  })
+  basicField?: string;
 
   @Expose()
   @IsInt()

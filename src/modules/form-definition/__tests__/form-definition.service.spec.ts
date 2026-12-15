@@ -76,10 +76,11 @@ describe('FormDefinitionService', () => {
   describe('saveDraft', () => {
     it('keeps the field id it was given and generates one for a new element and option', async () => {
       const saved = await service.saveDraft('gemtex', draft(), user);
-      expect(saved.elements[0].fieldId).toBe(KEPT_ID);
-      expect(saved.elements[0].options[0].optionId).toMatch(UUID);
-      expect(saved.elements[1].fieldId).toMatch(UUID);
-      expect(saved.elements[1].fieldId).not.toBe(KEPT_ID);
+      const [cohort, aim] = saved.elements.filter((element) => !element.basicField);
+      expect(cohort.fieldId).toBe(KEPT_ID);
+      expect(cohort.options[0].optionId).toMatch(UUID);
+      expect(aim.fieldId).toMatch(UUID);
+      expect(aim.fieldId).not.toBe(KEPT_ID);
     });
 
     it('creates the draft as the open draft of the upper-case key', async () => {
@@ -144,7 +145,19 @@ describe('FormDefinitionService', () => {
           state: FormDefinitionState.Draft,
           basicFields: normalizeBasicFields(),
           elements: [
-            { fieldId: KEPT_ID, page: 5, order: 0, type: FormElementType.ShortText, label: { de: 'Ziel', en: 'Aim' } },
+            {
+              fieldId: '2f6d1c3b-8a4e-4d7f-9b2a-5c0e1f3a7d96',
+              basicField: 'typeOfUse',
+              page: 5,
+              order: 0,
+              type: FormElementType.MultipleChoice,
+              label: { de: 'Art der Nutzung', en: 'Type of use' },
+              options: [
+                { optionId: 'o1', label: { de: 'Plattform', en: 'Platform' } },
+                { optionId: 'o2', label: { de: 'Auszug', en: 'Extract' } },
+              ],
+            },
+            { fieldId: KEPT_ID, page: 5, order: 1, type: FormElementType.ShortText, label: { de: 'Ziel', en: 'Aim' } },
           ],
         }),
       );
@@ -252,6 +265,37 @@ describe('FormDefinitionService', () => {
       await expect(service.checkConfiguredAnswers(part)).resolves.toEqual(part.answers);
       await expect(service.checkConfiguredAnswers(part, { requireComplete: true })).resolves.toEqual({
         [TRIGGER]: NO,
+      });
+    });
+
+    it('leaves out the answers a duplicate can no longer give, and keeps the others (FDPG-7)', async () => {
+      const CHOICE = '3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+      const KEPT = '4d2e3f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a';
+      const choice = { page: 4, order: 1, type: FormElementType.SingleChoice, label: { en: 'Cohort' } };
+      model.findOne.mockReturnValue(
+        query({
+          ...released,
+          elements: [
+            released.elements[0],
+            { ...choice, fieldId: CHOICE, options: [{ optionId: 'a', label: { en: 'A' } }] },
+            { ...choice, fieldId: KEPT, options: [{ optionId: 'other', label: { en: 'Other' } }] },
+          ],
+        }),
+      );
+      const answers = {
+        [KEPT_ID]: 'Aim',
+        [CHOICE]: 'removed-option',
+        [`${CHOICE}.specify`]: 'its text',
+        [KEPT]: 'other',
+        [`${KEPT}.specify`]: 'no longer asked for',
+        'a-removed-field': 'x',
+      };
+      const part = { key: 'GEMTEX', formVersion: 2, answers };
+
+      await expect(service.checkConfiguredAnswers(part)).rejects.toThrow(BadRequestException);
+      await expect(service.checkConfiguredAnswers(part, { dropUnfit: true })).resolves.toEqual({
+        [KEPT_ID]: 'Aim',
+        [KEPT]: 'other',
       });
     });
 
