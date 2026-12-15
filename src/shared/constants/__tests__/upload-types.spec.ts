@@ -1,10 +1,12 @@
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { DirectUpload, UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
-import { ConfigUpload, UploadPurpose } from '../../enums/upload-purpose.enum';
+import { ApplicationUpload, ConfigUpload, UploadPurpose } from '../../enums/upload-purpose.enum';
 import {
   ALL_UPLOAD_MIMETYPES,
   IMAGE_UPLOAD_MIMETYPES,
+  MARKED_TEMPLATE_UPLOAD_MIMETYPES,
   PDF_UPLOAD_MIMETYPES,
+  TEMPLATE_UPLOAD_MIMETYPES,
   UPLOAD_ALLOWED_MIMETYPES,
 } from '../upload-types';
 
@@ -12,6 +14,7 @@ const allPurposes: UploadPurpose[] = [
   ...Object.values(DirectUpload),
   ...Object.values(UseCaseUpload),
   ...Object.values(ConfigUpload),
+  ...Object.values(ApplicationUpload),
 ];
 
 describe('upload types', () => {
@@ -46,5 +49,37 @@ describe('upload types', () => {
 
   it('gives the alert banner logo the full list', () => {
     expect(UPLOAD_ALLOWED_MIMETYPES[ConfigUpload.AlertBannerLogo]).toBe(ALL_UPLOAD_MIMETYPES);
+  });
+
+  describe('the Method A template', () => {
+    it('takes a workbook and a delimited text file, and never a macro workbook', () => {
+      expect(TEMPLATE_UPLOAD_MIMETYPES).toEqual([
+        SupportedMimetype.MsExcelX,
+        SupportedMimetype.Csv,
+        SupportedMimetype.MsExcelLegacy,
+      ]);
+      expect(TEMPLATE_UPLOAD_MIMETYPES).not.toContain(SupportedMimetype.MsExcel);
+    });
+
+    // Windows reports Excel's own type for a .csv when Excel is installed, so the type cannot tell a .csv
+    // from a .xls; the template reader refuses the .xls by its content.
+    it("takes Excel's type for the text file Windows declares that way", () => {
+      for (const list of [TEMPLATE_UPLOAD_MIMETYPES, MARKED_TEMPLATE_UPLOAD_MIMETYPES]) {
+        expect(list).toContain(SupportedMimetype.MsExcelLegacy);
+      }
+      expect(ALL_UPLOAD_MIMETYPES).not.toContain(SupportedMimetype.MsExcelLegacy);
+    });
+
+    it("takes OpenDocument as well for the researcher's marked file", () => {
+      expect(MARKED_TEMPLATE_UPLOAD_MIMETYPES).toContain(SupportedMimetype.OpendocumentSpreadsheet);
+      expect(UPLOAD_ALLOWED_MIMETYPES[ApplicationUpload.VariableSelectionFile]).toBe(MARKED_TEMPLATE_UPLOAD_MIMETYPES);
+    });
+
+    it('accepts text/csv, which no upload route took before', () => {
+      expect(ALL_UPLOAD_MIMETYPES).not.toContain(SupportedMimetype.Csv);
+      for (const list of [TEMPLATE_UPLOAD_MIMETYPES, MARKED_TEMPLATE_UPLOAD_MIMETYPES]) {
+        expect(list).toContain(SupportedMimetype.Csv);
+      }
+    });
   });
 });

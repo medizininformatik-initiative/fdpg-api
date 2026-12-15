@@ -6,6 +6,7 @@ import {
   WaveFileProblemDto,
   WaveFileSummaryDto,
 } from 'src/modules/data-dictionary/dto/wave-file.dto';
+import { ConfigTemplateGetDto } from 'src/modules/config-template/dto/config-template.dto';
 import { FormDefinitionGetDto } from 'src/modules/form-definition/dto/form-definition.dto';
 import { LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
 import { ConfigReleaseKind, ConfigReleaseStatus } from '../enum/config-release.enum';
@@ -126,6 +127,9 @@ export class ConfigReleaseDetailDto extends ConfigReleaseGetDto {
 
   @ApiPropertyOptional({ type: ConfigReleaseWaveFileDto, description: 'The file behind a WAVE_FILE request' })
   waveFile?: ConfigReleaseWaveFileDto;
+
+  @ApiPropertyOptional({ type: ConfigTemplateGetDto, description: 'The template behind a TEMPLATE request' })
+  template?: ConfigTemplateGetDto;
 }
 
 export class ConfigReleaseSendBackDto {

@@ -26,6 +26,31 @@ describe('configuredDataSources on the proposal', () => {
     expect(dto.configuredDataSources).toBeUndefined();
   });
 
+  it('drops a marked template a client tries to set, because only the upload route writes it', () => {
+    const forged = {
+      ...body,
+      configuredDataSources: [
+        {
+          key: 'GEMTEX',
+          formVersion: 1,
+          answers: {},
+          variableFile: {
+            fileName: 'forged.xlsx',
+            fileSize: 1,
+            mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            blobName: 'proposal/other/VARIABLE_SELECTION_FILE/abc',
+            templateVersion: 99,
+            uploadedAt: new Date().toISOString(),
+          },
+        },
+      ],
+    };
+
+    const dto = plainToClass(ProposalUpdateDto, forged, { excludeExtraneousValues: true });
+
+    expect(dto.configuredDataSources?.[0]).not.toHaveProperty('variableFile');
+  });
+
   it("is left out of MII's form-schema output", () => {
     const dto = plainToClass(ProposalUpdateDto, body, { excludeExtraneousValues: true });
     const plain = instanceToPlain(dto, { groups: [OutputGroup.FormSchemaOnly], excludeExtraneousValues: true });

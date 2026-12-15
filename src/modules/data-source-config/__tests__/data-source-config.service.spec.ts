@@ -35,6 +35,8 @@ describe('DataSourceConfigService', () => {
   const formDefinitionModel = { updateMany: jest.fn(), aggregate: jest.fn() };
   const configReleaseModel = { updateMany: jest.fn(), find: jest.fn() };
   const waveFileModel = { updateMany: jest.fn() };
+  const configTemplateModel = { updateMany: jest.fn() };
+  const variableGuidanceModel = { updateMany: jest.fn() };
   const dataHolderService = { exists: jest.fn(), findNames: jest.fn() };
   const dataSourceService = {
     getByExternalIdentifier: jest.fn(),
@@ -47,6 +49,8 @@ describe('DataSourceConfigService', () => {
     formDefinitionModel as never,
     configReleaseModel as never,
     waveFileModel as never,
+    configTemplateModel as never,
+    variableGuidanceModel as never,
     dataHolderService as never,
     dataSourceService as never,
     keycloakService as never,

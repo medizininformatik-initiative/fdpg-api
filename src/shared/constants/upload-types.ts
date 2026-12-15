@@ -1,6 +1,6 @@
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { DirectUpload, UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
-import { ConfigUpload, UploadPurpose } from '../enums/upload-purpose.enum';
+import { ApplicationUpload, ConfigUpload, UploadPurpose } from '../enums/upload-purpose.enum';
 import { parseIntegerEnv } from '../utils/env-parse.util';
 
 /**
@@ -62,6 +62,30 @@ export const PDF_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freeze(
 export const JSON_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freeze([SupportedMimetype.Json]);
 
 /**
+ * A Method A data source uploads its template as a spreadsheet or a delimited text file. `.xlsm` is not in
+ * the list, so a macro workbook is refused by its type; one saved under an .xlsx name is refused by the
+ * template reader, which looks at the file itself. `application/vnd.ms-excel` is in the list because Windows
+ * reports it for a .csv when Excel is installed; it is also what a .xls carries, which the reader refuses by
+ * content.
+ */
+export const TEMPLATE_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freeze([
+  SupportedMimetype.MsExcelX,
+  SupportedMimetype.Csv,
+  SupportedMimetype.MsExcelLegacy,
+]);
+
+/** A researcher may mark the template in OpenDocument as well, which the data source's own upload does not take. */
+export const MARKED_TEMPLATE_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freeze([
+  SupportedMimetype.MsExcelX,
+  SupportedMimetype.OpendocumentSpreadsheet,
+  SupportedMimetype.Csv,
+  SupportedMimetype.MsExcelLegacy,
+]);
+
+/** The largest marked template a researcher may upload on page 3. */
+export const MAX_VARIABLE_FILE_BYTES = 10_000_000;
+
+/**
  * The Kubernetes ingress accepts 25 MB, so the API limit has to strike first for the client to
  * receive the API's own error instead of the ingress error page.
  */
@@ -102,4 +126,7 @@ export const UPLOAD_ALLOWED_MIMETYPES: Readonly<Record<UploadPurpose, readonly S
 
   [ConfigUpload.AlertBannerLogo]: ALL_UPLOAD_MIMETYPES,
   [ConfigUpload.DataDictionaryWaveFile]: JSON_UPLOAD_MIMETYPES,
+  [ConfigUpload.VariableTemplate]: TEMPLATE_UPLOAD_MIMETYPES,
+
+  [ApplicationUpload.VariableSelectionFile]: MARKED_TEMPLATE_UPLOAD_MIMETYPES,
 });

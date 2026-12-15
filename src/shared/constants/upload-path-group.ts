@@ -1,5 +1,5 @@
 import { DirectUpload, UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
-import { ConfigUpload, UploadPurpose } from '../enums/upload-purpose.enum';
+import { ApplicationUpload, ConfigUpload, UploadPurpose } from '../enums/upload-purpose.enum';
 import { UploadPathGroup } from '../enums/upload-path-group.enum';
 
 /**
@@ -31,6 +31,11 @@ export const UPLOAD_PATH_GROUP: Readonly<Record<UploadPurpose, UploadPathGroup>>
 
   [ConfigUpload.AlertBannerLogo]: UploadPathGroup.ConfigurationUploads,
   [ConfigUpload.DataDictionaryWaveFile]: UploadPathGroup.ConfigurationUploads,
+  [ConfigUpload.VariableTemplate]: UploadPathGroup.ConfigurationUploads,
+
+  // A researcher's marked template belongs to an application, but no application relies on this path yet, so a
+  // file that could not be scanned is refused rather than kept.
+  [ApplicationUpload.VariableSelectionFile]: UploadPathGroup.ConfigurationUploads,
 });
 
 /**

@@ -151,7 +151,10 @@ export class ProposalCrudService {
     const stored = storedParts.find((storedPart) => storedPart.key === part.key);
     if (stored) {
       part.formVersion = stored.formVersion;
+      // Server-owned, written by the page-3 upload route alone: a saved application never carries it.
+      part.variableFile = stored.variableFile;
     } else {
+      part.variableFile = undefined;
       const formVersion = await this.dataSourceConfigService.findOfferedFormVersion(part.key);
       if (formVersion === undefined) {
         throw new BadRequestException(`The data source ${part.key} cannot be chosen for a new application`);
@@ -370,7 +373,7 @@ export class ProposalCrudService {
     const document = await this.findDocument(
       proposalId,
       user,
-      { uploads: 1, reports: 1, owner: 1, status: 1, registerInfo: 1, type: 1 },
+      { uploads: 1, reports: 1, owner: 1, status: 1, registerInfo: 1, type: 1, configuredDataSources: 1 },
       true,
       ModificationContext.Delete,
     );

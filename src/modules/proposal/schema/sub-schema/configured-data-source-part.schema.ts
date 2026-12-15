@@ -1,6 +1,35 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Schema as MongooseSchema } from 'mongoose';
+import { SupportedMimetype } from '../../enums/supported-mime-type.enum';
 import { WaveSelection, WaveSelectionSchema } from './wave-selection.schema';
+
+/**
+ * The template a researcher marked and uploaded on page 3 of a Method A data source. Server-owned:
+ * it is written by the upload route alone and never taken from a saved application.
+ */
+@Schema({ _id: false })
+export class ConfiguredVariableFile {
+  @Prop({ type: String, required: true })
+  fileName: string;
+
+  @Prop({ type: Number, required: true })
+  fileSize: number;
+
+  @Prop({ type: String, required: true })
+  mimetype: SupportedMimetype;
+
+  @Prop({ type: String, required: true })
+  blobName: string;
+
+  /** The released template version the file was made from. A later release only warns; it never refuses. */
+  @Prop({ type: Number, required: true })
+  templateVersion: number;
+
+  @Prop({ type: Date, required: true })
+  uploadedAt: Date;
+}
+
+export const ConfiguredVariableFileSchema = SchemaFactory.createForClass(ConfiguredVariableFile);
 
 /**
  * The part of an application that belongs to one configured data source (FDPG-7). Optional: MII and DIfE
@@ -20,6 +49,10 @@ export class ConfiguredDataSourcePart {
   /** Answers by field id (`FormElement.fieldId`). */
   @Prop({ type: MongooseSchema.Types.Mixed, default: () => ({}) })
   answers: Record<string, unknown>;
+
+  /** Method A: the marked template. Absent until the researcher has uploaded one. */
+  @Prop({ type: ConfiguredVariableFileSchema })
+  variableFile?: ConfiguredVariableFile;
 
   /** Method B only: the variables chosen per wave (FDPG-32). Absent on other data sources and on old applications. */
   @Prop({ type: [WaveSelectionSchema], default: undefined })

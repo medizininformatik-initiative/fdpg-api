@@ -70,13 +70,27 @@ describe('ConfigReleaseService', () => {
     findNextVersions: jest.fn(),
     findExistingTargets: jest.fn(),
   };
-  const service = new ConfigReleaseService(releaseModel as never, waveFileModel as never, formVersionService as never);
+  const configTemplateService = {
+    release: jest.fn(),
+    findTarget: jest.fn(),
+    findByIds: jest.fn(),
+    findNextVersions: jest.fn(),
+  };
+  const service = new ConfigReleaseService(
+    releaseModel as never,
+    waveFileModel as never,
+    formVersionService as never,
+    configTemplateService as never,
+  );
 
   /** The list and the review read the targets; by default the form document is there and no wave file is. */
   const noTargets = () => {
     waveFileModel.find.mockReturnValue(query([]));
     formVersionService.findNextVersions.mockResolvedValue(new Map());
     formVersionService.findExistingTargets.mockResolvedValue(new Set(['form-1']));
+    configTemplateService.findNextVersions.mockResolvedValue(new Map());
+    configTemplateService.findByIds.mockResolvedValue(new Map());
+    configTemplateService.findTarget.mockResolvedValue(undefined);
   };
 
   beforeEach(() => {
@@ -319,6 +333,46 @@ describe('ConfigReleaseService', () => {
       expect(releaseModel.create).toHaveBeenCalledTimes(2);
     });
 
+    // A template request whose template is gone can never be decided, so it must not keep the data source
+    // from asking again once it has uploaded a new file.
+    it('drops a pending request whose template is gone and stores the new one', async () => {
+      const templateRequest = { ...request(), kind: ConfigReleaseKind.Template };
+      releaseModel.create
+        .mockRejectedValueOnce(alreadyPending())
+        .mockResolvedValueOnce({ toObject: () => templateRequest });
+      releaseModel.findOne.mockReturnValue(query(templateRequest));
+      configTemplateService.findTarget.mockResolvedValue(undefined);
+
+      await expect(
+        service.create({
+          dataSourceKey: 'GEMTEX',
+          kind: ConfigReleaseKind.Template,
+          targetId: FILE_ID,
+          requestedBy: 'dsadmin-gemtex',
+        }),
+      ).resolves.toEqual(templateRequest);
+
+      expect(releaseModel.deleteOne).toHaveBeenCalledWith({ _id: ID });
+    });
+
+    it('keeps a pending request whose template is still there', async () => {
+      const templateRequest = { ...request(), kind: ConfigReleaseKind.Template };
+      releaseModel.create.mockRejectedValue(alreadyPending());
+      releaseModel.findOne.mockReturnValue(query(templateRequest));
+      configTemplateService.findTarget.mockResolvedValue({ _id: FILE_ID });
+
+      await expect(
+        service.create({
+          dataSourceKey: 'GEMTEX',
+          kind: ConfigReleaseKind.Template,
+          targetId: FILE_ID,
+          requestedBy: 'dsadmin-gemtex',
+        }),
+      ).rejects.toThrow('already waiting for release');
+
+      expect(releaseModel.deleteOne).not.toHaveBeenCalled();
+    });
+
     it('looks for a request to drop among the pending ones only, so a decided one is never deleted', async () => {
       releaseModel.create.mockRejectedValue(alreadyPending());
       releaseModel.findOne.mockReturnValue(query(null));
@@ -444,16 +498,25 @@ describe('ConfigReleaseService', () => {
       expect(releaseModel.updateOne).not.toHaveBeenCalled();
     });
 
-    it('counts templates 1, 2, 3 per data source', async () => {
+    it('lets the template module give the number and records it', async () => {
       releaseModel.findById
         .mockReturnValueOnce(query(request({ kind: ConfigReleaseKind.Template, targetId: 'tpl' })))
         .mockReturnValueOnce(query(request({ kind: ConfigReleaseKind.Template, targetId: 'tpl' })));
       claim(request({ kind: ConfigReleaseKind.Template, status: ConfigReleaseStatus.Released }));
-      releaseModel.findOne.mockReturnValue(query({ releasedVersion: 2 }));
+      configTemplateService.findTarget.mockResolvedValue({ _id: 'tpl', fileName: 'variables.xlsx' });
+      configTemplateService.release.mockResolvedValue(3);
 
       await service.release(ID, admin);
 
       expect(releaseModel.updateOne).toHaveBeenCalledWith({ _id: ID }, { $set: { releasedVersion: 3 } });
+    });
+
+    it('refuses to release a template that is no longer there', async () => {
+      releaseModel.findById.mockReturnValue(query(request({ kind: ConfigReleaseKind.Template, targetId: 'tpl' })));
+      configTemplateService.findTarget.mockResolvedValue(undefined);
+
+      await expect(service.release(ID, admin)).rejects.toThrow(ConflictException);
+      expect(configTemplateService.release).not.toHaveBeenCalled();
     });
 
     it('gives the claim back when the target cannot follow', async () => {

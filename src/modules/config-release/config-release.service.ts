@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, isValidObjectId, Model, mongo } from 'mongoose';
+import { ConfigTemplateService } from 'src/modules/config-template/service/config-template.service';
 import { WaveFile, WaveFileDocument } from 'src/modules/data-dictionary/schema/wave-file.schema';
 import { EDITABLE_FORM_STATES } from 'src/modules/form-definition/enum/form-definition.enum';
 import { FormVersionService } from 'src/modules/form-definition/form-version.service';
@@ -60,6 +61,7 @@ export class ConfigReleaseService {
     @InjectModel(ConfigRelease.name) private readonly releaseModel: Model<ConfigReleaseDocument>,
     @InjectModel(WaveFile.name) private readonly waveFileModel: Model<WaveFileDocument>,
     @Inject(forwardRef(() => FormVersionService)) private readonly formVersionService: FormVersionService,
+    @Inject(forwardRef(() => ConfigTemplateService)) private readonly configTemplateService: ConfigTemplateService,
   ) {}
 
   /**
@@ -129,6 +131,8 @@ export class ConfigReleaseService {
       detail.formVersion = await this.formVersionService.findTarget(request);
     } else if (request.kind === ConfigReleaseKind.WaveFile) {
       detail.waveFile = await this.findWaveFileTarget(request);
+    } else if (request.kind === ConfigReleaseKind.Template) {
+      detail.template = await this.configTemplateService.findTarget(request);
     }
     return detail;
   }
@@ -181,7 +185,7 @@ export class ConfigReleaseService {
       case ConfigReleaseKind.FormVersion:
         return this.formVersionService.release(request, user);
       case ConfigReleaseKind.Template:
-        return this.nextTemplateVersion(request.dataSourceKey);
+        return this.configTemplateService.release(request);
       case ConfigReleaseKind.WaveFile:
         // A wave file keeps the version its package names; the release only records the decision.
         return undefined;
@@ -205,6 +209,12 @@ export class ConfigReleaseService {
 
   /** Refuses a target that cannot go live: a failed check, or a target that is no longer there. */
   private async assertTargetReleasable(request: ConfigRelease): Promise<void> {
+    if (request.kind === ConfigReleaseKind.Template) {
+      if (!(await this.configTemplateService.findTarget(request))) {
+        throw new ConflictException('The template of this request no longer exists');
+      }
+      return;
+    }
     if (request.kind !== ConfigReleaseKind.WaveFile) {
       return;
     }
@@ -215,16 +225,6 @@ export class ConfigReleaseService {
     if (!file.readable || (file.summary?.errorCount ?? 0) > 0) {
       throw new ConflictException('Blocked: the check found an error. Send the request back instead.');
     }
-  }
-
-  /** Templates count 1, 2, 3 per data source. They have no document of their own until FDPG-28 builds one. */
-  private async nextTemplateVersion(key: string): Promise<number> {
-    const latest = await this.releaseModel
-      .findOne({ dataSourceKey: key, kind: ConfigReleaseKind.Template, status: ConfigReleaseStatus.Released })
-      .sort({ releasedVersion: -1 })
-      .select({ releasedVersion: 1 })
-      .lean();
-    return (latest?.releasedVersion ?? 0) + 1;
   }
 
   /** Takes the request out of PENDING in one step, so two Admins cannot decide the same request. */
@@ -271,7 +271,7 @@ export class ConfigReleaseService {
 
   /** Removes the pending request that stands in the way, if it is an orphan. Says whether it did. */
   private async dropOrphanedPending(key: string, kind: ConfigReleaseKind): Promise<boolean> {
-    if (kind !== ConfigReleaseKind.FormVersion) {
+    if (kind === ConfigReleaseKind.WaveFile) {
       return false;
     }
     const blocking = await this.releaseModel
@@ -304,14 +304,18 @@ export class ConfigReleaseService {
    * editable. The other is a request whose form document is gone, which nothing can move to RELEASED or
    * SENT_BACK. Both block the data source from asking again, so both are withdrawn where they are met.
    *
-   * Only a form version can reach either state; the other kinds keep no status of their own and their request
-   * is the whole record of the release.
+   * A template reaches only the second shape: its file is deleted with the template, so a request whose
+   * template is gone can never be decided either. A wave file keeps no status of its own and is protected
+   * from deletion while its request waits, so its request is the whole record of the release.
    *
    * This is asked only of a request that is pending or was just claimed out of PENDING. A decided request is
    * never tested and never deleted, however missing its target is: it is the record of what was decided, and
    * the list and the review show it as replaced.
    */
   private async isOrphaned(request: ConfigRelease): Promise<boolean> {
+    if (request.kind === ConfigReleaseKind.Template) {
+      return (await this.configTemplateService.findTarget(request)) === undefined;
+    }
     if (request.kind !== ConfigReleaseKind.FormVersion) {
       return false;
     }
@@ -362,6 +366,11 @@ export class ConfigReleaseService {
     const waveFiles = await this.findWaveFiles(
       rows.filter((row) => row.kind === ConfigReleaseKind.WaveFile).map((row) => row.targetId),
     );
+    const templateRows = rows.filter((row) => row.kind === ConfigReleaseKind.Template);
+    const nextTemplateVersions = await this.configTemplateService.findNextVersions(
+      templateRows.filter((row) => row.status === ConfigReleaseStatus.Pending).map((row) => row.dataSourceKey),
+    );
+    const templates = await this.configTemplateService.findByIds(templateRows.map((row) => row.targetId));
 
     for (const row of rows) {
       if (row.kind === ConfigReleaseKind.FormVersion) {
@@ -371,6 +380,19 @@ export class ConfigReleaseService {
         if (!formTargets.has(row.targetId)) {
           row.targetMissing = true;
         }
+        continue;
+      }
+      if (row.kind === ConfigReleaseKind.Template) {
+        if (row.status === ConfigReleaseStatus.Pending) {
+          row.nextVersion = nextTemplateVersions.get(row.dataSourceKey);
+        }
+        const template = templates.get(row.targetId);
+        if (!template) {
+          row.targetMissing = true;
+          continue;
+        }
+        row.targetVersion = template.version === undefined ? undefined : String(template.version);
+        row.targetName = template.fileName;
         continue;
       }
       if (row.kind !== ConfigReleaseKind.WaveFile) {

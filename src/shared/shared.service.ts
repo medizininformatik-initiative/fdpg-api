@@ -28,7 +28,13 @@ export class SharedService {
       return acc;
     }, [] as string[]);
 
-    const allBlobs = [...uploadBlobs, ...reportUploadBlobs];
+    // A configured data source keeps the marked template file on its part of the application; it goes with
+    // the application, like every other file the researcher uploaded.
+    const variableFileBlobs = (proposal.configuredDataSources ?? [])
+      .map((part) => part.variableFile?.blobName)
+      .filter((blobName): blobName is string => !!blobName);
+
+    const allBlobs = [...uploadBlobs, ...reportUploadBlobs, ...variableFileBlobs];
 
     if (allBlobs && allBlobs.length > 0) {
       await this.storageService.deleteManyBlobs(allBlobs);

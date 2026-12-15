@@ -4,6 +4,11 @@ import { Model, mongo } from 'mongoose';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { ConfigRelease, ConfigReleaseDocument } from 'src/modules/config-release/schema/config-release.schema';
+import { ConfigTemplate, ConfigTemplateDocument } from 'src/modules/config-template/schema/config-template.schema';
+import {
+  VariableGuidance,
+  VariableGuidanceDocument,
+} from 'src/modules/config-template/schema/variable-guidance.schema';
 import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
 import { WaveFile, WaveFileDocument } from 'src/modules/data-dictionary/schema/wave-file.schema';
 import { DataSourceStatus } from 'src/modules/data-source/enum/data-source-status.enum';
@@ -57,6 +62,8 @@ export class DataSourceConfigService {
     @InjectModel(FormDefinition.name) private readonly formDefinitionModel: Model<FormDefinitionDocument>,
     @InjectModel(ConfigRelease.name) private readonly configReleaseModel: Model<ConfigReleaseDocument>,
     @InjectModel(WaveFile.name) private readonly waveFileModel: Model<WaveFileDocument>,
+    @InjectModel(ConfigTemplate.name) private readonly configTemplateModel: Model<ConfigTemplateDocument>,
+    @InjectModel(VariableGuidance.name) private readonly variableGuidanceModel: Model<VariableGuidanceDocument>,
     private readonly dataHolderService: DataHolderService,
     private readonly dataSourceService: DataSourceService,
     private readonly keycloakService: KeycloakService,
@@ -65,6 +72,8 @@ export class DataSourceConfigService {
       { collection: 'form-definitions', model: this.formDefinitionModel as unknown as KeyHolderModel },
       { collection: 'config-releases', model: this.configReleaseModel as unknown as KeyHolderModel },
       { collection: 'wave-files', model: this.waveFileModel as unknown as KeyHolderModel },
+      { collection: 'config-templates', model: this.configTemplateModel as unknown as KeyHolderModel },
+      { collection: 'variable-guidance', model: this.variableGuidanceModel as unknown as KeyHolderModel },
     ];
   }
 

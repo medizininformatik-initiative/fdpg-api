@@ -28,6 +28,7 @@ import { DataSourceConfigModule } from '../data-source-config/data-source-config
 import { DataHolderModule } from '../data-holder/data-holder.module';
 import { FormDefinitionModule } from '../form-definition/form-definition.module';
 import { ConfigReleaseModule } from '../config-release/config-release.module';
+import { ConfigTemplateModule } from '../config-template/config-template.module';
 import { DataDictionaryModule } from '../data-dictionary/data-dictionary.module';
 import { AntivirusModule } from '../antivirus/antivirus.module';
 
@@ -115,6 +116,7 @@ import { AntivirusModule } from '../antivirus/antivirus.module';
     DataHolderModule,
     FormDefinitionModule,
     ConfigReleaseModule,
+    ConfigTemplateModule,
     DataDictionaryModule,
   ],
   controllers: [AppController],
