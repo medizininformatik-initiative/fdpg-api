@@ -118,6 +118,9 @@ export class OfferedTemplateDto {
   @ApiProperty({ description: "True when the template carries FDPG's columns" })
   fdpgFormat: boolean;
 
+  @ApiProperty({ type: [String], description: 'The header row the template carries, as the upload read it' })
+  columns: string[];
+
   @ApiProperty({ description: 'When Admin released this version' })
   releasedAt: Date;
 

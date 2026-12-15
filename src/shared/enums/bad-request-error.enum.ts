@@ -20,4 +20,7 @@ export enum BadRequestError {
   ProjectComponentsInvalid = '400-019',
   ProjectComponentSelectionInvalid = '400-020',
   UploadContentTypeMismatch = '400-021',
+  VariableFileHasMacros = '400-022',
+  VariableFileColumnsDoNotMatch = '400-023',
+  VariableFileNothingMarked = '400-024',
 }

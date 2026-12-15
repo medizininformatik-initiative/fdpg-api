@@ -1,30 +1,54 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ValidationException } from 'src/exceptions/validation/validation.exception';
 import { ProposalStatus } from 'src/modules/proposal/enums/proposal-status.enum';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
+import { BadRequestError } from 'src/shared/enums/bad-request-error.enum';
 import { ApplicationUpload } from 'src/shared/enums/upload-purpose.enum';
+import { FDPG_TEMPLATE_COLUMNS } from '../import/template-format';
 import { VariableSelectionService } from '../service/variable-selection.service';
+import { csvWith, workbookWith } from './template-fixture';
 
 const PROPOSAL_ID = '65d000000000000000000001';
 const USER = { userId: 'researcher' } as never;
 
-const uploaded = () =>
+const COLUMNS = [...FDPG_TEMPLATE_COLUMNS];
+const MARKED_CSV = csvWith(COLUMNS, [
+  ['Age', 'Years at the time of the visit', 'x'],
+  ['Sex', 'Administrative sex', ''],
+]);
+
+const uploaded = (buffer: Buffer = MARKED_CSV, originalname = 'marked.csv') =>
   ({
     fieldname: 'file',
-    originalname: 'marked.xlsx',
-    mimetype: SupportedMimetype.MsExcelX,
-    buffer: Buffer.from('x'),
-    size: 1,
+    originalname,
+    mimetype: originalname.endsWith('.csv') ? SupportedMimetype.Csv : SupportedMimetype.MsExcelX,
+    buffer,
+    size: buffer.length,
   }) as Express.Multer.File;
 
-const releasedTemplate = (version = 2) => ({
+const releasedTemplate = (version = 2, fdpgFormat = true) => ({
   dataSourceKey: 'GEMTEX',
   version,
   fileName: 'variables.xlsx',
   fileSize: 2048,
   mimetype: SupportedMimetype.MsExcelX,
-  fdpgFormat: true,
+  fdpgFormat,
+  columns: fdpgFormat ? COLUMNS : ['Variable', 'Comment'],
   releasedAt: new Date('2026-12-15T08:00:00Z'),
 });
+
+/** The code a refusal carries, which is what page 3 turns into its own message. */
+const codeOf = (error: unknown): string | undefined =>
+  error instanceof ValidationException ? error.validationErrors[0]?.code : undefined;
+
+const refusalOf = async (promise: Promise<unknown>): Promise<string | undefined> => {
+  try {
+    await promise;
+    return undefined;
+  } catch (error) {
+    return codeOf(error);
+  }
+};
 
 const markedFile = (templateVersion = 2) => ({
   fileName: 'marked.xlsx',
@@ -97,6 +121,91 @@ describe('VariableSelectionService', () => {
       proposalCrudService.findDocument.mockResolvedValue(proposal({ variableFile: markedFile() }));
       await service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(), USER);
       expect(storageService.deleteBlob).toHaveBeenCalledWith('proposal/p/VARIABLE_SELECTION_FILE/old');
+    });
+
+    it('keeps how many rows the file marks and the rows themselves', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+
+      const page = await service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(), USER);
+
+      expect(page.file?.markedCount).toBe(1);
+      expect(page.file?.markedRows).toEqual([{ item: 'Age', description: 'Years at the time of the visit' }]);
+    });
+
+    it('reads a workbook as well as a text file', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+      const workbook = await workbookWith(COLUMNS, [
+        ['Age', 'Years', 'x'],
+        ['Sex', 'Sex', 'x'],
+      ]);
+
+      const page = await service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(workbook, 'marked.xlsx'), USER);
+
+      expect(page.file?.markedCount).toBe(2);
+    });
+
+    // The data source's own template is opened on upload; the researcher's was not, so a macro workbook
+    // renamed to .xlsx reached the application.
+    it('refuses a workbook with macros and stores nothing', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+      const macros = await workbookWith(COLUMNS, [['Age', 'Years', 'x']], { macros: true });
+
+      const code = await refusalOf(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(macros, 'marked.xlsx'), USER));
+
+      expect(code).toBe(BadRequestError.VariableFileHasMacros);
+      expect(storageService.uploadFile).not.toHaveBeenCalled();
+    });
+
+    it('refuses a file whose columns do not match the released template', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+      const own = csvWith(['Variable', 'Comment'], [['age', 'years']]);
+
+      const code = await refusalOf(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(own), USER));
+
+      expect(code).toBe(BadRequestError.VariableFileColumnsDoNotMatch);
+      expect(storageService.uploadFile).not.toHaveBeenCalled();
+    });
+
+    it('takes a file that carries the template columns and more', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+      const wider = csvWith([...COLUMNS, 'Note'], [['Age', 'Years', 'x', 'from the chart']]);
+
+      await expect(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(wider), USER)).resolves.toMatchObject({
+        file: { markedCount: 1 },
+      });
+    });
+
+    it('refuses a file in the template format that marks nothing', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+      const nothing = csvWith(COLUMNS, [['Age', 'Years', '  ']]);
+
+      const code = await refusalOf(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(nothing), USER));
+
+      expect(code).toBe(BadRequestError.VariableFileNothingMarked);
+      expect(storageService.uploadFile).not.toHaveBeenCalled();
+    });
+
+    // A template in the data source's own layout says nothing about what a marked file should look like.
+    it('checks neither the columns nor the marks against a template in the data source own layout', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+      configTemplateService.findReleased.mockResolvedValue(releasedTemplate(2, false));
+      const anything = csvWith(['Whatever'], [['something']]);
+
+      const page = await service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(anything), USER);
+
+      expect([page.file?.markedCount, page.file?.markedRows]).toEqual([undefined, undefined]);
+      expect(storageService.uploadFile).toHaveBeenCalled();
+    });
+
+    // An unreadable container has passed the malware scan; the only thing FDPG could not do is read it.
+    it('keeps a file it could read no header row in, with no count', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+      const empty = uploaded(Buffer.from('\n\n'));
+
+      const page = await service.upload(PROPOSAL_ID, 'GEMTEX', empty, USER);
+
+      expect(page.file?.markedCount).toBeUndefined();
+      expect(storageService.uploadFile).toHaveBeenCalled();
     });
 
     it('is refused while the data source has no released template', async () => {

@@ -3,6 +3,18 @@ import { Schema as MongooseSchema } from 'mongoose';
 import { SupportedMimetype } from '../../enums/supported-mime-type.enum';
 import { WaveSelection, WaveSelectionSchema } from './wave-selection.schema';
 
+/** One row a researcher marked, as the uploaded file spelled it. */
+@Schema({ _id: false })
+export class ConfiguredMarkedRow {
+  @Prop({ type: String, required: true })
+  item: string;
+
+  @Prop({ type: String, default: '' })
+  description: string;
+}
+
+export const ConfiguredMarkedRowSchema = SchemaFactory.createForClass(ConfiguredMarkedRow);
+
 /**
  * The template a researcher marked and uploaded on page 3 of a Method A data source. Server-owned:
  * it is written by the upload route alone and never taken from a saved application.
@@ -27,6 +39,17 @@ export class ConfiguredVariableFile {
 
   @Prop({ type: Date, required: true })
   uploadedAt: Date;
+
+  /**
+   * How many rows the file marks. Absent for a file whose template is in the data source's own layout, or
+   * whose header row could not be read: nothing was counted there, and no count must be shown.
+   */
+  @Prop({ type: Number })
+  markedCount?: number;
+
+  /** The marked rows themselves, capped while they are read, so one application cannot grow without bound. */
+  @Prop({ type: [ConfiguredMarkedRowSchema], default: undefined })
+  markedRows?: ConfiguredMarkedRow[];
 }
 
 export const ConfiguredVariableFileSchema = SchemaFactory.createForClass(ConfiguredVariableFile);

@@ -314,6 +314,7 @@ export class ConfigTemplateService {
       fileSize: released.fileSize,
       mimetype: released.mimetype,
       fdpgFormat: released.fdpgFormat,
+      columns: released.columns ?? [],
       releasedAt: request?.decidedAt ?? released.updatedAt ?? released.uploadedAt,
       guidance: this.toGuidanceDto(guidance),
     };

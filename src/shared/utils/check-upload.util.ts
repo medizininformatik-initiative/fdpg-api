@@ -9,7 +9,7 @@ import {
   detectContentType,
   logContentTypeDetection,
 } from './detect-content-type.util';
-import { decideUpload, getAllowedMimetypes, resolveUploadCheckMode, UploadDecision } from './upload-check.util';
+import { decideUpload, getAllowedMimetypes, resolveUploadCheckModeFor, UploadDecision } from './upload-check.util';
 import { validateMimetype } from './validate-mimetype.util';
 
 /**
@@ -52,7 +52,7 @@ export const checkUpload = async (
     detection.verdict === ContentTypeVerdict.Inconclusive && isProbeable(file?.mimetype)
       ? await probeContent(file?.mimetype, file?.buffer)
       : undefined;
-  const outcome = decideUpload(resolveUploadCheckMode(), detection, probe);
+  const outcome = decideUpload(resolveUploadCheckModeFor(purpose), detection, probe);
 
   if (outcome.decision === UploadDecision.Accept) {
     if (outcome.observedOnly) {

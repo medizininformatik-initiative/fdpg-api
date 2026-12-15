@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
+import { ApplicationUpload, ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { ALL_UPLOAD_MIMETYPES, IMAGE_UPLOAD_MIMETYPES } from 'src/shared/constants/upload-types';
 import { ContentProbeResult, ProbeVerdict } from '../content-probe.util';
 import { ContentTypeDetectionResult, ContentTypeVerdict } from '../detect-content-type.util';
@@ -7,6 +8,7 @@ import {
   decideUpload,
   getAllowedMimetypes,
   resolveUploadCheckMode,
+  resolveUploadCheckModeFor,
   UploadCheckMode,
   UploadDecision,
 } from '../upload-check.util';
@@ -33,6 +35,24 @@ describe('resolveUploadCheckMode', () => {
 
   it('observes on a value it does not know, so a typo never starts refusing files', () => {
     expect(resolveUploadCheckMode({ UPLOAD_TYPE_CHECK_MODE: 'enforced' })).toBe(UploadCheckMode.Observe);
+  });
+});
+
+describe('resolveUploadCheckModeFor', () => {
+  // The Method A spreadsheets are read by the API, so a file that is not what it claims to be is read wrongly.
+  it.each([ConfigUpload.VariableTemplate, ApplicationUpload.VariableSelectionFile])(
+    'enforces for %s whatever the environment says',
+    (purpose) => {
+      expect(resolveUploadCheckModeFor(purpose, {})).toBe(UploadCheckMode.Enforce);
+      expect(resolveUploadCheckModeFor(purpose, { UPLOAD_TYPE_CHECK_MODE: 'observe' })).toBe(UploadCheckMode.Enforce);
+    },
+  );
+
+  it('leaves every other purpose with the configured mode', () => {
+    expect(resolveUploadCheckModeFor(UseCaseUpload.ContractDraft, {})).toBe(UploadCheckMode.Observe);
+    expect(resolveUploadCheckModeFor(UseCaseUpload.ContractDraft, { UPLOAD_TYPE_CHECK_MODE: 'enforce' })).toBe(
+      UploadCheckMode.Enforce,
+    );
   });
 });
 

@@ -16,8 +16,13 @@ import { ProposalStatus } from 'src/modules/proposal/enums/proposal-status.enum'
 import { ProposalDocument } from 'src/modules/proposal/schema/proposal.schema';
 import { ProposalCrudService } from 'src/modules/proposal/services/proposal-crud.service';
 import { StorageService } from 'src/modules/storage/storage.service';
+import { ValidationException } from 'src/exceptions/validation/validation.exception';
+import { ValidationErrorInfo } from 'src/shared/dto/validation/validation-error-info.dto';
+import { BadRequestError } from 'src/shared/enums/bad-request-error.enum';
 import { OfferedTemplateDto } from '../dto/config-template.dto';
-import { assertNotLegacyWorkbook } from '../import/template-format';
+import { MarkedFileContent, readMarkedFile } from '../import/marked-file';
+import { assertNotLegacyWorkbook, FDPG_TEMPLATE_COLUMNS } from '../import/template-format';
+import { normalizeHeading } from '../import/spreadsheet-source';
 import { VariableFileDto, VariableSelectionDto } from '../dto/variable-file.dto';
 import { ConfigTemplateService, TemplateDownload } from './config-template.service';
 
@@ -28,12 +33,17 @@ const VARIABLE_FILE_PREFIX = (proposalId: string) => `proposal/${proposalId}/VAR
  * with, because removing it deletes the stored file for good. */
 const EDITABLE_STATUSES: readonly ProposalStatus[] = [ProposalStatus.Draft, ProposalStatus.Rework];
 
+/** The column a researcher ticks, named in the refusal so they know where to look. */
+const NEEDED_COLUMN = FDPG_TEMPLATE_COLUMNS[2];
+
 /**
  * Page 3's Method A part of an application: what the researcher downloads, the marked file they upload again,
- * and the template version the application keeps.
+ * what FDPG read in it, and the template version the application keeps.
  *
- * The marks themselves are not read. Whether a row was ticked is page 4's question; this service only keeps the
- * file and the version it was made from.
+ * A file is read before it is stored, and a file FDPG cannot use is refused with a code of its own rather than
+ * kept. The checks that compare the file with the template run only where there is something to compare with:
+ * a template in the data source's own layout, and a file whose header row could not be read, are taken as they
+ * are, as the template upload takes a workbook it cannot open.
  */
 @Injectable()
 export class VariableSelectionService {
@@ -53,10 +63,8 @@ export class VariableSelectionService {
   }
 
   /**
-   * Stores the marked template on the application and records the template version it was made from. The shared
-   * upload check and the malware scan run before anything is kept.
-   *
-   * The file itself is not read here: whether the right rows are marked is checked elsewhere.
+   * Reads the marked template, refuses what FDPG cannot use, and stores the rest with the template version it
+   * was made from. The shared upload check and the malware scan run before anything is kept.
    */
   async upload(
     proposalId: string,
@@ -70,13 +78,14 @@ export class VariableSelectionService {
     if (!file?.buffer) {
       throw new BadRequestException('No file uploaded');
     }
-    // The marked file is not read, but the format still has to be one the ticket allows, and Windows gives a
-    // .csv and a .xls the same type.
+    // Windows gives a .csv and a .xls the same type, so the old binary workbook is refused by its own bytes.
     assertNotLegacyWorkbook(file.buffer);
     const template = await this.configTemplateService.findReleased(part.key);
     if (!template) {
       throw new ConflictException(`${part.key} has no released template to mark`);
     }
+    const content = await readMarkedFile(file.buffer);
+    const counted = this.assertUsable(content, template);
 
     const blobName = `${VARIABLE_FILE_PREFIX(proposalId)}/${uuidv4()}`;
     await this.storageService.uploadFile(blobName, file, user, ApplicationUpload.VariableSelectionFile);
@@ -89,6 +98,8 @@ export class VariableSelectionService {
       blobName,
       templateVersion: template.version,
       uploadedAt: new Date(),
+      markedCount: counted ? content.markedCount : undefined,
+      markedRows: counted ? content.markedRows : undefined,
     };
     proposal.markModified('configuredDataSources');
     try {
@@ -131,6 +142,49 @@ export class VariableSelectionService {
     return this.toDto(part);
   }
 
+  /**
+   * Refuses what FDPG cannot use and says whether the marks were counted.
+   *
+   * A file FDPG could not read a header row in is kept as it is: it has nothing to compare with the template,
+   * exactly as a workbook the template upload cannot open is kept with no columns.
+   */
+  private assertUsable(content: MarkedFileContent, template: OfferedTemplateDto): boolean {
+    if (content.macros) {
+      this.refuse(
+        BadRequestError.VariableFileHasMacros,
+        'Files with macros are not accepted. Save the file again as .xlsx without macros and upload it.',
+      );
+    }
+    if (!template.fdpgFormat || content.columns.length === 0) {
+      return false;
+    }
+    const present = new Set(content.columns.map(normalizeHeading));
+    if (!template.columns.every((column) => present.has(normalizeHeading(column)))) {
+      this.refuse(
+        BadRequestError.VariableFileColumnsDoNotMatch,
+        `The columns of this file do not match template version ${template.version}. Download the template ` +
+          'again, mark what you need and upload that file.',
+      );
+    }
+    // A file the reader stopped short in may carry marks it never saw, so only a file read to its end can be
+    // said to hold none.
+    if (content.markedCount === 0 && !content.truncated) {
+      this.refuse(
+        BadRequestError.VariableFileNothingMarked,
+        `No row of this file is marked in the column "${NEEDED_COLUMN}". Mark the rows you need and upload ` +
+          'the file again.',
+      );
+    }
+    return true;
+  }
+
+  /** A refusal the web app can tell apart by its code rather than by the HTTP status. */
+  private refuse(code: BadRequestError, message: string): never {
+    throw new ValidationException([
+      new ValidationErrorInfo({ constraint: 'markedVariableFile', message, property: 'file', code }),
+    ]);
+  }
+
   /** An application that has been handed in is read on page 3, never written. */
   private assertEditable(proposal: ProposalDocument): void {
     if (!EDITABLE_STATUSES.includes(proposal.status)) {
@@ -171,6 +225,8 @@ export class VariableSelectionService {
           mimetype: part.variableFile.mimetype,
           templateVersion: part.variableFile.templateVersion,
           uploadedAt: part.variableFile.uploadedAt,
+          markedCount: part.variableFile.markedCount,
+          markedRows: part.variableFile.markedRows,
         }
       : undefined;
     return {

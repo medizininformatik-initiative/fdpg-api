@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { UPLOAD_ALLOWED_MIMETYPES } from '../constants/upload-types';
-import { UploadPurpose } from '../enums/upload-purpose.enum';
+import { ApplicationUpload, ConfigUpload, UploadPurpose } from '../enums/upload-purpose.enum';
 import { ContentProbeResult, ProbeVerdict } from './content-probe.util';
 import { ContentTypeDetectionResult, ContentTypeVerdict } from './detect-content-type.util';
 
@@ -27,6 +27,24 @@ export const resolveUploadCheckMode = (environment: UploadEnvironment = process.
   environment[UPLOAD_TYPE_CHECK_MODE]?.trim().toLowerCase() === UploadCheckMode.Enforce
     ? UploadCheckMode.Enforce
     : UploadCheckMode.Observe;
+
+/**
+ * Purposes whose files are refused on a contradiction whatever the mode says.
+ *
+ * The Method A spreadsheets are read by the API itself, and a file whose content is not what it claims to be
+ * is read wrongly rather than read not at all. The mode's `observe` default protects the paths that existed
+ * before it; these two are new, so nothing of today's behaviour depends on them.
+ */
+const ALWAYS_ENFORCED: ReadonlySet<UploadPurpose> = new Set<UploadPurpose>([
+  ConfigUpload.VariableTemplate,
+  ApplicationUpload.VariableSelectionFile,
+]);
+
+/** The mode one upload runs under: the purpose's own rule first, the configured mode otherwise. */
+export const resolveUploadCheckModeFor = (
+  purpose: UploadPurpose,
+  environment: UploadEnvironment = process.env,
+): UploadCheckMode => (ALWAYS_ENFORCED.has(purpose) ? UploadCheckMode.Enforce : resolveUploadCheckMode(environment));
 
 export const getAllowedMimetypes = (purpose: UploadPurpose): readonly SupportedMimetype[] => {
   // The purpose of a direct upload comes from the request body. Guessing a list for an unknown one
