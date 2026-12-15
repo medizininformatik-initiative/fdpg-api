@@ -3,6 +3,7 @@ import { BASIC_FIELD_CATALOGUE } from '../constants/basic-field-catalogue.consta
 import { BasicFieldSettingDto, FormElementDto, FormProblemDto } from '../dto/form-definition.dto';
 import { FormElementType, isAnswerableType } from '../enum/form-definition.enum';
 import { FormElement } from '../schema/form-definition.schema';
+import { isTypeOfUse } from './type-of-use.util';
 
 /**
  * The editor warns above about this many fields to fill in on one page (workshop 1; the prototype's
@@ -53,15 +54,15 @@ export const orderElements = <T extends OrderedElement>(elements: T[]): T[] => {
  * @param hasReleasedVersion whether the data source already has a released form version
  */
 export const checkOwnQuestions = (
-  elements: Pick<FormElementDto, 'fieldId' | 'page' | 'type' | 'label' | 'retired'>[] = [],
+  elements: Pick<FormElementDto, 'fieldId' | 'basicField' | 'page' | 'type' | 'label' | 'retired'>[] = [],
   basicFields: Pick<BasicFieldSettingDto, 'key' | 'enabled'>[] = [],
   hasReleasedVersion = false,
 ): { errors: FormProblemDto[]; warnings: FormProblemDto[] } => {
   const errors: FormProblemDto[] = [];
   const warnings: FormProblemDto[] = [];
   const active = elements.filter((element) => !element.retired);
-  // Headings and information texts are not fields to fill in (FDPG-12).
-  const questions = active.filter((element) => isAnswerableType(element.type));
+  // Headings and information texts are not fields to fill in (FDPG-12). "Type of use" counts as its basic field.
+  const questions = active.filter((element) => isAnswerableType(element.type) && !isTypeOfUse(element));
 
   for (const element of active) {
     const where = { fieldId: element.fieldId, page: element.page };

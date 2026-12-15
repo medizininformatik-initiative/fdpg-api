@@ -7,6 +7,24 @@ import { OwnQuestionProblemCode } from '../utils/own-question-rules.util';
 import { ElementTypeProblemCode } from '../utils/element-type-rules.util';
 import { BasicFieldProblemCode, normalizeBasicFields } from '../utils/basic-field-rules.util';
 
+/** The "Type of use" question every form holds (FDPG-7), complete, so it adds no problem of its own. */
+const TYPE_OF_USE = {
+  fieldId: '2f6d1c3b-8a4e-4d7f-9b2a-5c0e1f3a7d96',
+  basicField: 'typeOfUse',
+  page: 5,
+  order: 0,
+  type: FormElementType.MultipleChoice,
+  label: { de: 'Art der Nutzung', en: 'Type of use' },
+  required: true,
+  options: [
+    { optionId: 'a1b2c3d4-0001-4000-8000-000000000001', label: { de: 'Plattform', en: 'Platform' } },
+    { optionId: 'a1b2c3d4-0001-4000-8000-000000000002', label: { de: 'Auszug', en: 'Extract' } },
+  ],
+};
+
+/** The data source's own questions, without "Type of use". */
+const own = <T extends { basicField?: string }>(elements: T[]): T[] => elements.filter((e) => !e.basicField);
+
 /** FDPG-7 on top of the skeleton: the catalogue's rules on save, field identity and "Check for problems". */
 describe('FormDefinitionService rules', () => {
   const FIELD = '0b7c3d3e-3d0f-4b8e-9a51-1d6f2b9f6c11';
@@ -77,8 +95,8 @@ describe('FormDefinitionService rules', () => {
       const saved = await save({
         elements: [{ ...element, fieldId: FIELD, options: [{ optionId: OPTION, label: { en: 'Adults' } }] }],
       });
-      expect(saved.elements[0].fieldId).toBe(FIELD);
-      expect(saved.elements[0].options[0].optionId).toBe(OPTION);
+      expect(own(saved.elements)[0].fieldId).toBe(FIELD);
+      expect(own(saved.elements)[0].options[0].optionId).toBe(OPTION);
     });
 
     it('refuses a field id the data source never gave out', async () => {
@@ -102,6 +120,7 @@ describe('FormDefinitionService rules', () => {
   });
 
   describe('validateDraft', () => {
+    const AIM = { fieldId: FIELD, page: 5, order: 1, type: FormElementType.ShortText, label: { en: 'Aim' } };
     const stored = (overrides: Record<string, unknown>) =>
       model.findOne.mockReturnValue(
         query({
@@ -109,8 +128,8 @@ describe('FormDefinitionService rules', () => {
           dataSourceKey: 'GEMTEX',
           state: FormDefinitionState.Draft,
           basicFields: normalizeBasicFields(),
-          elements: [{ fieldId: FIELD, page: 5, order: 0, type: FormElementType.ShortText, label: { en: 'Aim' } }],
           ...overrides,
+          elements: [TYPE_OF_USE, ...((overrides.elements as unknown[]) ?? [AIM])],
         }),
       );
 
@@ -195,12 +214,12 @@ describe('FormDefinitionService rules', () => {
       const saved = await save({
         elements: [element(FIELD, 6, 4), element(RELEASED, 5, 9), element(undefined, 5, 2)],
       });
-      expect(saved.elements.map((e) => [e.page, e.order])).toEqual([
-        [5, 0],
+      expect(own(saved.elements).map((e) => [e.page, e.order])).toEqual([
         [5, 1],
+        [5, 2],
         [6, 0],
       ]);
-      expect(saved.elements[1].fieldId).toBe(RELEASED);
+      expect(own(saved.elements)[1].fieldId).toBe(RELEASED);
     });
 
     it('accepts any number of questions on a page', async () => {
@@ -227,22 +246,22 @@ describe('FormDefinitionService rules', () => {
         query([{ state: FormDefinitionState.SentBack, elements: [{ fieldId: FIELD, options: [] }] }]),
       );
       const saved = await save({ elements: [] });
-      expect(saved.elements).toEqual([]);
+      expect(own(saved.elements)).toEqual([]);
     });
 
     it('keeps a retired question of a released version, marked retired', async () => {
       const saved = await save({ elements: [element(RELEASED, 5, 0, true)] });
-      expect(saved.elements).toEqual([expect.objectContaining({ fieldId: RELEASED, retired: true })]);
+      expect(own(saved.elements)).toEqual([expect.objectContaining({ fieldId: RELEASED, retired: true })]);
     });
 
     it('lets "Ask again" bring a retired question back', async () => {
       const saved = await save({ elements: [element(RELEASED, 5, 0, false)] });
-      expect(saved.elements[0].retired).toBe(false);
+      expect(own(saved.elements)[0].retired).toBe(false);
     });
 
     it('lets a draft delete a question no version was released with', async () => {
       const saved = await save({ elements: [element(RELEASED, 5, 0)] });
-      expect(saved.elements.map((e) => e.fieldId)).toEqual([RELEASED]);
+      expect(own(saved.elements).map((e) => e.fieldId)).toEqual([RELEASED]);
     });
   });
 
@@ -255,8 +274,8 @@ describe('FormDefinitionService rules', () => {
           { page: 4, order: 1, type: FormElementType.ShortText, label: { de: 'Kurz', en: 'Short' } },
         ],
       });
-      expect(saved.elements[0]).toEqual(expect.objectContaining({ maxLength: 10000, example }));
-      expect(saved.elements[1].maxLength).toBe(500);
+      expect(own(saved.elements)[0]).toEqual(expect.objectContaining({ maxLength: 10000, example }));
+      expect(own(saved.elements)[1].maxLength).toBe(500);
     });
 
     it('drops what the type does not use, so a changed type keeps nothing of the old one', async () => {
@@ -273,8 +292,8 @@ describe('FormDefinitionService rules', () => {
           },
         ],
       });
-      expect(saved.elements[0].options).toBeUndefined();
-      expect(saved.elements[0].maxLength).toBeUndefined();
+      expect(own(saved.elements)[0].options).toBeUndefined();
+      expect(own(saved.elements)[0].maxLength).toBeUndefined();
     });
 
     it('stores "Other, please specify" on its option', async () => {
@@ -289,7 +308,7 @@ describe('FormDefinitionService rules', () => {
           },
         ],
       });
-      expect(saved.elements[0].options.map((option) => option.specify)).toEqual([undefined, true]);
+      expect(own(saved.elements)[0].options.map((option) => option.specify)).toEqual([undefined, true]);
     });
 
     it('reports the type problems next to the others', async () => {
@@ -300,6 +319,7 @@ describe('FormDefinitionService rules', () => {
           state: FormDefinitionState.Draft,
           basicFields: normalizeBasicFields(),
           elements: [
+            TYPE_OF_USE,
             {
               fieldId: FIELD,
               page: 4,
@@ -341,19 +361,19 @@ describe('FormDefinitionService rules', () => {
           },
         ],
       });
-      expect(saved.elements.map((element) => element.type)).toEqual([
+      expect(own(saved.elements).map((element) => element.type)).toEqual([
         FormElementType.Heading,
         FormElementType.Info,
         FormElementType.ShortText,
       ]);
-      expect(saved.elements[0].required).toBe(false);
-      expect(saved.elements[1]).toEqual(
+      expect(own(saved.elements)[0].required).toBe(false);
+      expect(own(saved.elements)[1]).toEqual(
         expect.objectContaining({
           text: { de: 'Bitte beachten:\nZeile 2', en: 'Please note:\nLine 2' },
           help: undefined,
         }),
       );
-      expect(saved.elements[2].help).toEqual({ de: 'Hilfe', en: 'Help' });
+      expect(own(saved.elements)[2].help).toEqual({ de: 'Hilfe', en: 'Help' });
     });
 
     it('reports an empty information text as an error that blocks the release request', async () => {
@@ -364,6 +384,7 @@ describe('FormDefinitionService rules', () => {
           state: FormDefinitionState.Draft,
           basicFields: normalizeBasicFields(),
           elements: [
+            TYPE_OF_USE,
             { fieldId: FIELD, page: 4, order: 0, type: FormElementType.ShortText, label: { de: 'Ziel', en: 'Aim' } },
             { fieldId: OPTION, page: 4, order: 1, type: FormElementType.Info, label: {}, text: {} },
           ],
