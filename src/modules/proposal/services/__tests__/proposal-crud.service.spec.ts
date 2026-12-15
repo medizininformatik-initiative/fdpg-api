@@ -1,5 +1,6 @@
 import { getModelToken } from '@nestjs/mongoose';
 import { GuideService } from 'src/modules/guide/guide.service';
+import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Model } from 'mongoose';
 import { EventEngineService } from 'src/modules/event-engine/event-engine.service';
@@ -14,7 +15,7 @@ import { ProposalStatus } from '../../enums/proposal-status.enum';
 import { addHistoryItemForStatus } from '../../utils/proposal-history.util';
 import { validateProposalAccess } from '../../utils/validate-access.util';
 import { NoErrorThrownError, getError } from 'test/get-error';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { plainToClass } from 'class-transformer';
 import { ProposalValidation } from '../../enums/porposal-validation.enum';
 import { SortOrderDto } from 'src/shared/dto/sort-order.dto';
@@ -179,6 +180,12 @@ describe('ProposalCrudService', () => {
           provide: GuideService,
           useValue: {
             confirmFinalCheck: jest.fn(),
+          },
+        },
+        {
+          provide: FormDefinitionService,
+          useValue: {
+            checkConfiguredAnswers: jest.fn(),
           },
         },
       ],
@@ -508,6 +515,65 @@ describe('ProposalCrudService', () => {
         }
       },
     );
+
+    describe('answers of a configured data source (FDPG-7)', () => {
+      const proposalId = 'proposalId';
+      const part = { key: 'GEMTEX', formVersion: 2, answers: { field: 'value' } };
+      let formDefinitionService: jest.Mocked<FormDefinitionService>;
+      let guideService: jest.Mocked<GuideService>;
+
+      const storedApplication = () =>
+        ({
+          _id: proposalId,
+          status: ProposalStatus.Draft,
+          version: { mayor: 0, minor: 1 },
+          configuredDataSources: [{ ...part }],
+          save: jest.fn().mockReturnValue({ toObject: jest.fn().mockReturnValue({ _id: proposalId }) }),
+        }) as any as ProposalDocument;
+
+      beforeEach(() => {
+        formDefinitionService = proposalCrudService['formDefinitionService'] as jest.Mocked<FormDefinitionService>;
+        guideService = proposalCrudService['guideService'] as jest.Mocked<GuideService>;
+      });
+
+      it('checks the answers on a save without requiring every answer', async () => {
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(storedApplication());
+        const update = { _id: proposalId, status: ProposalStatus.Draft } as any as ProposalUpdateDto;
+
+        await proposalCrudService.update(proposalId, update, request.user);
+
+        expect(formDefinitionService.checkConfiguredAnswers).toHaveBeenCalledWith(
+          expect.objectContaining({ key: 'GEMTEX', formVersion: 2 }),
+          { requireComplete: false },
+        );
+      });
+
+      it('requires every required answer at the hand-in on page 9', async () => {
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(storedApplication());
+        guideService.confirmFinalCheck.mockResolvedValueOnce({ statements: [] } as any);
+        const update = {
+          _id: proposalId,
+          status: ProposalStatus.FdpgCheck,
+          finalCheck: { statements: [] },
+        } as any as ProposalUpdateDto;
+
+        await proposalCrudService.update(proposalId, update, request.user);
+
+        expect(formDefinitionService.checkConfiguredAnswers).toHaveBeenCalledWith(expect.anything(), {
+          requireComplete: true,
+        });
+      });
+
+      it('does not save an application whose answers do not fit the form', async () => {
+        const stored = storedApplication();
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(stored);
+        formDefinitionService.checkConfiguredAnswers.mockRejectedValueOnce(new BadRequestException('bad answers'));
+        const update = { _id: proposalId, status: ProposalStatus.Draft } as any as ProposalUpdateDto;
+
+        await expect(proposalCrudService.update(proposalId, update, request.user)).rejects.toThrow(BadRequestException);
+        expect(stored.save).not.toHaveBeenCalled();
+      });
+    });
 
     describe('status e-mail and website record', () => {
       const proposalId = 'proposalId';

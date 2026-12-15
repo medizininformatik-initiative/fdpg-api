@@ -13,9 +13,29 @@ export class FormElementOption {
 
   @Prop({ type: LocalizedTextSchema, required: true })
   label: LocalizedText;
+
+  /** "Other, please specify": choosing it opens a short text (FDPG-10). At most one option per question. */
+  @Prop({ type: Boolean })
+  specify?: boolean;
 }
 
 export const FormElementOptionSchema = SchemaFactory.createForClass(FormElementOption);
+
+/**
+ * Follow-up rule (FDPG-11): the element shows only while the trigger question's answer holds one of these
+ * options. One level deep.
+ */
+@Schema({ _id: false })
+export class FormElementCondition {
+  /** The trigger: a single choice, multiple choice or dropdown question of the same form. */
+  @Prop({ type: String, required: true })
+  fieldId: string;
+
+  @Prop({ type: [String], default: [] })
+  optionIds: string[];
+}
+
+export const FormElementConditionSchema = SchemaFactory.createForClass(FormElementCondition);
 
 /** One of the data source's own questions (FDPG-9, FDPG-10). */
 @Schema({ _id: false })
@@ -43,15 +63,27 @@ export class FormElement {
   @Prop({ type: LocalizedTextSchema })
   help?: LocalizedText;
 
-  /** Example text of a long-text question (FDPG-23). */
+  /** The text of an information text (FDPG-12): plain text with line breaks, never HTML. Unset for the other types. */
+  @Prop({ type: LocalizedTextSchema })
+  text?: LocalizedText;
+
+  /** Example text of a text question, up to 5,000 characters, shown in a permanent box (FDPG-23). */
   @Prop({ type: LocalizedTextSchema })
   example?: LocalizedText;
+
+  /** Answer limit in characters of a text question (FDPG-10, FDPG-23). Unset for the other types. */
+  @Prop({ type: Number })
+  maxLength?: number;
 
   @Prop({ type: Boolean, default: false })
   required: boolean;
 
   @Prop({ type: [FormElementOptionSchema], default: undefined })
   options?: FormElementOption[];
+
+  /** Set on a follow-up question (FDPG-11). */
+  @Prop({ type: FormElementConditionSchema })
+  condition?: FormElementCondition;
 
   /** Retired elements stay so old answers keep their meaning; new applications do not show them. */
   @Prop({ type: Boolean, default: false })

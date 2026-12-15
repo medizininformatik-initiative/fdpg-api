@@ -23,6 +23,10 @@ export enum FormElementType {
   MultipleChoice = 'MULTIPLE_CHOICE',
   Dropdown = 'DROPDOWN',
   Date = 'DATE',
+  /** A heading between questions (FDPG-12). Its text is `label`. Not answerable. */
+  Heading = 'HEADING',
+  /** An information text between questions (FDPG-12): `text`, plain with line breaks; `label` an optional title. */
+  Info = 'INFO',
 }
 
 export const CHOICE_ELEMENT_TYPES: readonly FormElementType[] = [
@@ -30,6 +34,11 @@ export const CHOICE_ELEMENT_TYPES: readonly FormElementType[] = [
   FormElementType.MultipleChoice,
   FormElementType.Dropdown,
 ];
+
+/** Elements researchers read but do not answer (FDPG-12): never required, no help text, no answer. */
+export const NOT_ANSWERABLE_ELEMENT_TYPES: readonly FormElementType[] = [FormElementType.Heading, FormElementType.Info];
+
+export const isAnswerableType = (type: FormElementType): boolean => !NOT_ANSWERABLE_ELEMENT_TYPES.includes(type);
 
 /**
  * Pages of the configured wizard. Page 1 (data sources), 2 (guide) and 9 (final check) are not
