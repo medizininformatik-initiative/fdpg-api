@@ -82,7 +82,7 @@ export class ProposalCrudService {
     const createdProposal = new this.proposalModel(createProposalDto) as ProposalDocument;
     await this.checkConfiguredDataSources(createdProposal, [], false, copiedParts);
     refuseConfiguredHandInOutsidePageNine([createdProposal], null, createdProposal.status);
-    await this.checkConfiguredAnswers(createdProposal, false);
+    await this.checkConfiguredAnswers(createdProposal, false, copiedParts.length > 0);
     this.keepServerOwnedRegisterInfo(createdProposal.registerInfo, false);
     // Only "Register Project" makes a copy, and it does not use create. A proposal made here (also a
     // duplicate of a copied registration) is never linked to an original project.
@@ -176,14 +176,21 @@ export class ProposalCrudService {
    * required question, every basic field the data source made required, and drops the answers of hidden
    * follow-up questions (FDPG-11).
    * @param requireComplete true for the hand-in
+   * @param isDuplicate true for a duplicate: it takes the newest form version, so the original's answers that this
+   *   version no longer takes are left out
    */
-  private async checkConfiguredAnswers(proposal: ProposalDocument, requireComplete: boolean): Promise<void> {
+  private async checkConfiguredAnswers(
+    proposal: ProposalDocument,
+    requireComplete: boolean,
+    isDuplicate = false,
+  ): Promise<void> {
     for (const part of proposal.configuredDataSources ?? []) {
       const answers = await this.formDefinitionService.checkConfiguredAnswers(part, {
         requireComplete,
         application: requireComplete ? (proposal.toObject?.() ?? proposal) : undefined,
+        ...(isDuplicate ? { dropUnfit: true } : {}),
       });
-      if (requireComplete) {
+      if (requireComplete || isDuplicate) {
         part.answers = answers;
       }
     }
