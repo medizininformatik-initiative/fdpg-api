@@ -173,12 +173,16 @@ export class ProposalCrudService {
   /**
    * The answers of the configured data-source part, checked on the server against the form version the part
    * holds (FDPG-7, FDPG-10, NF-A18). Every save checks their shape; the hand-in on page 9 also requires every
-   * required question and drops the answers of hidden follow-up questions (FDPG-11).
+   * required question, every basic field the data source made required, and drops the answers of hidden
+   * follow-up questions (FDPG-11).
    * @param requireComplete true for the hand-in
    */
   private async checkConfiguredAnswers(proposal: ProposalDocument, requireComplete: boolean): Promise<void> {
     for (const part of proposal.configuredDataSources ?? []) {
-      const answers = await this.formDefinitionService.checkConfiguredAnswers(part, { requireComplete });
+      const answers = await this.formDefinitionService.checkConfiguredAnswers(part, {
+        requireComplete,
+        application: requireComplete ? (proposal.toObject?.() ?? proposal) : undefined,
+      });
       if (requireComplete) {
         part.answers = answers;
       }

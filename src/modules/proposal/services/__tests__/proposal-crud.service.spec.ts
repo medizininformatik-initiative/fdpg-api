@@ -553,7 +553,7 @@ describe('ProposalCrudService', () => {
 
         expect(formDefinitionService.checkConfiguredAnswers).toHaveBeenCalledWith(
           expect.objectContaining({ key: 'GEMTEX', formVersion: 2 }),
-          { requireComplete: false },
+          { requireComplete: false, application: undefined },
         );
       });
 
@@ -570,6 +570,8 @@ describe('ProposalCrudService', () => {
 
         expect(formDefinitionService.checkConfiguredAnswers).toHaveBeenCalledWith(expect.anything(), {
           requireComplete: true,
+          // FDPG-7: the application itself, for the basic fields the data source made required.
+          application: expect.objectContaining({ _id: proposalId }),
         });
       });
 

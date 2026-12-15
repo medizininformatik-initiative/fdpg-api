@@ -34,6 +34,11 @@ export type ConfiguredAnswers = Record<string, unknown>;
 export interface IAnswerCheckOptions {
   /** Hand-in: every required question must be answered. A saved, unfinished application may leave them empty. */
   requireComplete?: boolean;
+  /**
+   * Hand-in only: the application as it will be stored, so the basic fields the data source made required are
+   * checked in today's storage too (FDPG-7).
+   */
+  application?: unknown;
 }
 
 type AnsweredElement = Pick<
