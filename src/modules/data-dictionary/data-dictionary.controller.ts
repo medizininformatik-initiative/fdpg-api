@@ -39,7 +39,8 @@ const FORMAT_DESCRIPTION =
   "inline table schema. FDPG's own properties sit under metadata_fdpg: on the package the wave id (metadata_fdpg.wave; " +
   'absent for a data source without waves); on each field subjects.level_1 (required), subjects.level_2, ' +
   'survey_instrument (a name), and questionnaire and derived_from (each a name or a list of names). The package ' +
-  'needs a version. ' +
+  'needs a version. Every Method B data source uses this format (FDPG-31); the full description, with the checks, is ' +
+  'docs/data-dictionary-format.md in this repository. ' +
   'PROVISIONAL: the pilot file is not final and TMF has not approved this format.';
 
 /**

@@ -210,6 +210,36 @@ describe('DataSourceConfigService', () => {
       expect(model.updateOne).toHaveBeenCalledWith({ key: 'GEMTEX' }, { $set: {}, $unset: { description: 1 } });
     });
 
+    it('sets the questionnaire every participant answered of a Method B data source, and removes it (FDPG-31)', async () => {
+      model.findOne.mockReturnValue(chain(stored({ key: 'RKI_PANEL', variableMethod: VariableMethod.B })));
+
+      await service.update('RKI_PANEL', { questionnaireAnsweredByAll: ' SD ' });
+      expect(model.updateOne).toHaveBeenLastCalledWith(
+        { key: 'RKI_PANEL' },
+        { $set: { questionnaireAnsweredByAll: 'SD' }, $unset: {} },
+      );
+
+      await service.update('RKI_PANEL', { questionnaireAnsweredByAll: ' ' });
+      expect(model.updateOne).toHaveBeenLastCalledWith(
+        { key: 'RKI_PANEL' },
+        { $set: {}, $unset: { questionnaireAnsweredByAll: 1 } },
+      );
+    });
+
+    it('refuses the questionnaire every participant answered for a data source without Method B', async () => {
+      model.findOne.mockReturnValue(chain(stored({ variableMethod: VariableMethod.A })));
+      await expect(service.update('GEMTEX', { questionnaireAnsweredByAll: 'SD' })).rejects.toThrow(BadRequestException);
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('treats null like a field that was not sent, for the short name and the questionnaire', async () => {
+      model.findOne.mockReturnValue(chain(stored({ key: 'RKI_PANEL', variableMethod: VariableMethod.B })));
+
+      // class-validator's @IsOptional lets null through, so a client can send it.
+      await service.update('RKI_PANEL', { shortName: null, questionnaireAnsweredByAll: null });
+      expect(model.updateOne).toHaveBeenLastCalledWith({ key: 'RKI_PANEL' }, { $set: {}, $unset: {} });
+    });
+
     it('refuses a blank short name or a name without text', async () => {
       await expect(service.update('GEMTEX', { shortName: ' ' })).rejects.toThrow(BadRequestException);
       await expect(service.update('GEMTEX', { name: { de: '', en: '' } })).rejects.toThrow(BadRequestException);

@@ -87,11 +87,14 @@ export class DataSourceConfigController {
   @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
   @ApiParam({ name: 'key', example: 'GEMTEX' })
   @ApiOperation({
-    summary: 'Edits the short name, the names and the description',
-    description: 'Admin only. Fields left out stay as they are. A sync never changes them.',
+    summary: 'Edits the short name, the names, the description and the questionnaire every participant answered',
+    description:
+      'Admin only. Fields left out stay as they are. A sync never changes them. `questionnaireAnsweredByAll` only ' +
+      'for a data source with Method B (FDPG-31).',
   })
   @ApiOkResponse({ type: DataSourceConfigGetDto })
   @ApiNotFoundResponse({ description: 'No record with this key' })
+  @ApiBadRequestResponse({ description: '`questionnaireAnsweredByAll` for a data source without Method B' })
   async update(@Param('key') rawKey: string, @Body() dto: DataSourceConfigUpdateDto): Promise<DataSourceConfigGetDto> {
     return this.dataSourceConfigService.update(rawKey, dto);
   }

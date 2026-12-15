@@ -7,6 +7,9 @@ import { DataSourceConfigStatus, VariableMethod } from '../enum/data-source-conf
 import { OFFERED_SEARCH_MAX_LENGTH } from '../utils/offered-data-source-search.util';
 import { DataSourceConfigKeyDto } from './data-source-config-key.dto';
 
+/** The longest questionnaire name Admin can enter for `questionnaireAnsweredByAll`. */
+export const QUESTIONNAIRE_NAME_MAX_LENGTH = 50;
+
 /**
  * A configured data source as the API returns it. For a DataSourceAdmin whose key has no record yet,
  * only `key` is set (the FDPG-57 answer).
@@ -33,6 +36,12 @@ export class DataSourceConfigGetDto extends DataSourceConfigKeyDto {
   @ApiPropertyOptional({ type: String, isArray: true })
   dataHolderIds?: string[];
 
+  @ApiPropertyOptional({
+    example: 'SD',
+    description: 'Method B: the questionnaire every participant answered; the questionnaire warning leaves it out',
+  })
+  questionnaireAnsweredByAll?: string;
+
   @ApiPropertyOptional({ enum: DataSourceConfigStatus })
   status?: DataSourceConfigStatus;
 
@@ -44,7 +53,10 @@ export class DataSourceConfigGetDto extends DataSourceConfigKeyDto {
   hubWithdrawnAt?: Date;
 }
 
-/** Body of `PATCH /data-source-configs/{key}`: Admin edits the names and the description (F1). */
+/**
+ * Body of `PATCH /data-source-configs/{key}`: Admin edits the names and the description (F1) and, for Method B, the
+ * questionnaire every participant answered (FDPG-31).
+ */
 export class DataSourceConfigUpdateDto {
   @Expose()
   @IsOptional()
@@ -66,6 +78,18 @@ export class DataSourceConfigUpdateDto {
   @Type(() => LocalizedTextDto)
   @ApiPropertyOptional({ type: LocalizedTextDto, description: 'Both languages empty removes the description' })
   description?: LocalizedTextDto;
+
+  @Expose()
+  @IsOptional()
+  @IsString()
+  @MaxLength(QUESTIONNAIRE_NAME_MAX_LENGTH)
+  @ApiPropertyOptional({
+    example: 'SD',
+    maxLength: QUESTIONNAIRE_NAME_MAX_LENGTH,
+    description:
+      'Method B only: the questionnaire of the data dictionary every participant answered. An empty text removes it',
+  })
+  questionnaireAnsweredByAll?: string;
 }
 
 /** Body of `PATCH /data-source-configs/{key}/key` (F1). */

@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Schema as MongooseSchema } from 'mongoose';
+import { WaveSelection, WaveSelectionSchema } from './wave-selection.schema';
 
 /**
  * The part of an application that belongs to one configured data source (FDPG-7). Optional: MII and DIfE
@@ -19,6 +20,10 @@ export class ConfiguredDataSourcePart {
   /** Answers by field id (`FormElement.fieldId`). */
   @Prop({ type: MongooseSchema.Types.Mixed, default: () => ({}) })
   answers: Record<string, unknown>;
+
+  /** Method B only: the variables chosen per wave (FDPG-32). Absent on other data sources and on old applications. */
+  @Prop({ type: [WaveSelectionSchema], default: undefined })
+  waveSelections?: WaveSelection[];
 }
 
 export const ConfiguredDataSourcePartSchema = SchemaFactory.createForClass(ConfiguredDataSourcePart);

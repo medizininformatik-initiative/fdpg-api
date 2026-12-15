@@ -47,6 +47,7 @@ import { fdpgAllowedQuery } from '../utils/proposal-filter/fdpg/fdpg-filter.util
 import { dizAllowedQuery } from '../utils/proposal-filter/diz/diz-filter.util';
 import { uacAllowedQuery } from '../utils/proposal-filter/uac/uac-filter.util';
 import { isSameEmail } from 'src/shared/utils/email.util';
+import { ResearcherDictionaryService } from 'src/modules/data-dictionary/service/researcher-dictionary.service';
 
 @Injectable()
 export class ProposalCrudService {
@@ -63,12 +64,21 @@ export class ProposalCrudService {
     private locationService: LocationService,
     private dataSourceConfigService: DataSourceConfigService,
     private guideService: GuideService,
+    private researcherDictionaryService: ResearcherDictionaryService,
   ) {}
 
-  async create(createProposalDto: ProposalCreateDto, user: IRequestUser): Promise<ProposalGetDto> {
+  /**
+   * @param copiedParts for a duplicate only: the original's configured parts, so the copy keeps the wave files the
+   * original chose from (FDPG-32), as the original does after a new release
+   */
+  async create(
+    createProposalDto: ProposalCreateDto,
+    user: IRequestUser,
+    copiedParts: ConfiguredDataSourcePart[] = [],
+  ): Promise<ProposalGetDto> {
     refuseNewLegacyDife(createProposalDto);
     const createdProposal = new this.proposalModel(createProposalDto) as ProposalDocument;
-    await this.checkConfiguredDataSources(createdProposal);
+    await this.checkConfiguredDataSources(createdProposal, [], false, copiedParts);
     refuseConfiguredHandInOutsidePageNine([createdProposal], null, createdProposal.status);
     this.keepServerOwnedRegisterInfo(createdProposal.registerInfo, false);
     // Only "Register Project" makes a copy, and it does not use create. A proposal made here (also a
@@ -105,12 +115,17 @@ export class ProposalCrudService {
    * application holds MII as today or exactly one configured data source, never both; registering forms take none
    * in delivery A. A configured data source joins an application only while researchers can choose it, and with its
    * released form version, which never changes afterwards. One that was paused stays in applications that hold it.
+   * The variables chosen from a Method B data dictionary are checked against its released wave files (FDPG-32).
    * @param proposal the application as it will be saved
    * @param storedParts the configured parts it held before this change; empty for a new application
+   * @param handIn whether this change hands the application in
+   * @param copiedParts a duplicate's original parts: their wave selections count as held, their form version does not
    */
   private async checkConfiguredDataSources(
     proposal: ProposalDocument,
     storedParts: ConfiguredDataSourcePart[] = [],
+    handIn = false,
+    copiedParts: ConfiguredDataSourcePart[] = [],
   ): Promise<void> {
     const parts = proposal.configuredDataSources ?? [];
     if (!parts.length) {
@@ -133,13 +148,20 @@ export class ProposalCrudService {
     const stored = storedParts.find((storedPart) => storedPart.key === part.key);
     if (stored) {
       part.formVersion = stored.formVersion;
-      return;
+    } else {
+      const formVersion = await this.dataSourceConfigService.findOfferedFormVersion(part.key);
+      if (formVersion === undefined) {
+        throw new BadRequestException(`The data source ${part.key} cannot be chosen for a new application`);
+      }
+      part.formVersion = formVersion;
     }
-    const formVersion = await this.dataSourceConfigService.findOfferedFormVersion(part.key);
-    if (formVersion === undefined) {
-      throw new BadRequestException(`The data source ${part.key} cannot be chosen for a new application`);
-    }
-    part.formVersion = formVersion;
+    const held = stored ?? copiedParts.find((copiedPart) => normalizeDataSourceKey(copiedPart.key) === part.key);
+    part.waveSelections = await this.researcherDictionaryService.checkSelections(
+      part.key,
+      part.waveSelections,
+      held?.waveSelections,
+      handIn,
+    );
   }
 
   // Only RegistrationFormCopyService marks a registration as copied, so the
@@ -251,11 +273,13 @@ export class ProposalCrudService {
     const isStatusChange = updateProposalDto.status !== oldStatus;
     const isReturn = isReturnFromFinished(oldStatus, updateProposalDto.status);
     let confirmedFinalCheck: IConfirmedFinalCheck | undefined;
+    let isConfiguredHandInNow = false;
 
     if (isStatusChange) {
       validateStatusChange(toBeUpdated, updateProposalDto.status, user);
       // FDPG-6: an application to a configured data source is handed in on page 9 with every statement ticked.
       if (isConfiguredHandIn([toBeUpdated, updateProposalDto], oldStatus, updateProposalDto.status)) {
+        isConfiguredHandInNow = true;
         confirmedFinalCheck = await this.guideService.confirmFinalCheck(finalCheck);
       }
     }
@@ -270,7 +294,7 @@ export class ProposalCrudService {
       toBeUpdated.registerInfo?.isInternalRegistration ?? false,
     );
     mergeProposal(toBeUpdated, updateProposalDto);
-    await this.checkConfiguredDataSources(toBeUpdated, storedConfiguredParts);
+    await this.checkConfiguredDataSources(toBeUpdated, storedConfiguredParts, isConfiguredHandInNow);
 
     // If FDPG edits a Published registering form that was Synced, mark it as OutOfSync
     const isFdpg = user.roles.includes(Role.FdpgMember) || user.roles.includes(Role.DataSourceMember);
@@ -353,7 +377,7 @@ export class ProposalCrudService {
 
     toBeSaved.projectAbbreviation = `${proposal.projectAbbreviation}-Copy(${i})`;
 
-    return this.create(toBeSaved, user);
+    return this.create(toBeSaved, user, plain.configuredDataSources ?? []);
   }
 
   async checkUnique(checkUniqueProposalDto: CheckUniqueProposalDto, id?: string): Promise<boolean> {

@@ -31,6 +31,7 @@ import { LocationService } from 'src/modules/location/service/location.service';
 import { ProposalType } from '../../enums/proposal-type.enum';
 import { mergeProposal } from '../../utils/merge-proposal.util';
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
+import { ResearcherDictionaryService } from 'src/modules/data-dictionary/service/researcher-dictionary.service';
 
 class ProposalModel {
   constructor(data) {
@@ -104,6 +105,7 @@ describe('ProposalCrudService', () => {
   let proposalFormService: jest.Mocked<ProposalFormService>;
   let proposalSyncService: jest.Mocked<ProposalSyncService>;
   let locationService: jest.Mocked<LocationService>;
+  let researcherDictionaryService: jest.Mocked<ResearcherDictionaryService>;
 
   const request = {
     user: {
@@ -181,6 +183,12 @@ describe('ProposalCrudService', () => {
             confirmFinalCheck: jest.fn(),
           },
         },
+        {
+          provide: ResearcherDictionaryService,
+          useValue: {
+            checkSelections: jest.fn(async (_key, selections) => selections),
+          },
+        },
       ],
       imports: [],
     }).compile();
@@ -194,6 +202,7 @@ describe('ProposalCrudService', () => {
     proposalFormService = module.get<ProposalFormService>(ProposalFormService) as jest.Mocked<ProposalFormService>;
     proposalSyncService = module.get<ProposalSyncService>(ProposalSyncService) as jest.Mocked<ProposalSyncService>;
     locationService = module.get<LocationService>(LocationService) as jest.Mocked<LocationService>;
+    researcherDictionaryService = module.get(ResearcherDictionaryService) as jest.Mocked<ResearcherDictionaryService>;
   });
 
   it('should be defined', () => {
@@ -509,6 +518,69 @@ describe('ProposalCrudService', () => {
       },
     );
 
+    describe('the variables of a Method B data source (FDPG-32)', () => {
+      const part = { key: 'RKI_PANEL', formVersion: 1, answers: {} };
+      const held = [{ fileId: 'f1', wave: '2024', version: '1.0', variables: ['age'] }];
+      const sent = [{ fileId: 'f1', variables: ['age', 'sex'] }];
+
+      const updateConfigured = async (status: ProposalStatus) => {
+        const toBeUpdated = {
+          _id: 'proposalId',
+          status: ProposalStatus.Draft,
+          selectedDataSources: [],
+          configuredDataSources: [{ ...part, waveSelections: held }],
+          save: jest.fn().mockReturnValue({ toObject: jest.fn().mockReturnValue({}) }),
+        } as any as ProposalDocument;
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(toBeUpdated);
+        // The merge is mocked in this file: apply the sent part the way the real merge replaces it.
+        (mergeProposal as jest.Mock).mockImplementationOnce((target, source) => {
+          target.configuredDataSources = source.configuredDataSources;
+        });
+        await proposalCrudService.update(
+          'proposalId',
+          {
+            _id: 'proposalId',
+            status,
+            selectedDataSources: [],
+            configuredDataSources: [{ ...part, waveSelections: sent }],
+          } as any as ProposalUpdateDto,
+          request.user,
+        );
+        return toBeUpdated;
+      };
+
+      it('checks the sent selection against what the application held, as a draft save', async () => {
+        const updated = await updateConfigured(ProposalStatus.Draft);
+
+        expect(researcherDictionaryService.checkSelections).toHaveBeenCalledWith('RKI_PANEL', sent, held, false);
+        expect(updated.configuredDataSources[0].waveSelections).toEqual(sent);
+      });
+
+      it('checks it as a hand-in when the application moves to the FDPG office', async () => {
+        await updateConfigured(ProposalStatus.FdpgCheck);
+
+        expect(researcherDictionaryService.checkSelections).toHaveBeenCalledWith('RKI_PANEL', sent, held, true);
+      });
+
+      it('never checks an MII application', async () => {
+        const toBeUpdated = {
+          _id: 'proposalId',
+          status: ProposalStatus.Draft,
+          selectedDataSources: ['MII'],
+          save: jest.fn().mockReturnValue({ toObject: jest.fn().mockReturnValue({}) }),
+        } as any as ProposalDocument;
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(toBeUpdated);
+
+        await proposalCrudService.update(
+          'proposalId',
+          { _id: 'proposalId', status: ProposalStatus.FdpgCheck, selectedDataSources: ['MII'] } as any,
+          request.user,
+        );
+
+        expect(researcherDictionaryService.checkSelections).not.toHaveBeenCalled();
+      });
+    });
+
     describe('status e-mail and website record', () => {
       const proposalId = 'proposalId';
 
@@ -686,7 +758,7 @@ describe('ProposalCrudService', () => {
       const result = await proposalCrudService.duplicate(proposalId, request.user);
 
       expect(proposalCrudService.checkUnique).toHaveBeenCalledTimes(2);
-      expect(proposalCrudService.create).toHaveBeenCalledWith(expectedProposal, request.user);
+      expect(proposalCrudService.create).toHaveBeenCalledWith(expectedProposal, request.user, []);
       expect(result).toEqual(expectedProposal);
     });
   });

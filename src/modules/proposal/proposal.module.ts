@@ -48,6 +48,7 @@ import { RegistrationFormCrudService } from './services/registration-form-crud.s
 import { RegistrationFormPublicationService } from './services/registration-form-publication.service';
 import { RegistrationFormReportService } from './services/registration-form-report.service';
 import { GuideModule } from '../guide/guide.module';
+import { DataDictionaryModule } from '../data-dictionary/data-dictionary.module';
 @Module({
   imports: [
     LocationModule,
@@ -74,6 +75,7 @@ import { GuideModule } from '../guide/guide.module';
     ProposalFormModule,
     DataSourceConfigModule,
     GuideModule,
+    DataDictionaryModule,
   ],
   controllers: [
     ProposalCrudController,

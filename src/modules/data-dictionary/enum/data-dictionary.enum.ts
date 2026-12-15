@@ -45,3 +45,20 @@ export enum ProblemCode {
   DerivedFromUnknown = 'DERIVED_FROM_UNKNOWN',
   UnknownProperty = 'UNKNOWN_PROPERTY',
 }
+
+/**
+ * Why the server refuses the variables an application chose from a Method B data dictionary (FDPG-32). Sent as `code`
+ * in the 400 answer of `POST` and `PUT /proposals`.
+ */
+export enum WaveSelectionErrorCode {
+  /** The data source does not use Method B, so it has no data dictionary to choose from. */
+  NotMethodB = 'WAVE_SELECTION_NOT_METHOD_B',
+  /** The file is not a released wave file of the data source, or a newer release replaced it before it was chosen. */
+  FileNotReleased = 'WAVE_FILE_NOT_RELEASED',
+  /** Two selections of the same wave. */
+  WaveChosenTwice = 'WAVE_CHOSEN_TWICE',
+  /** A variable name the chosen file does not hold; `unknown` lists them. */
+  UnknownVariables = 'UNKNOWN_VARIABLES',
+  /** A hand-in without a variable, or with a chosen wave that has none. */
+  NoVariableChosen = 'NO_VARIABLE_CHOSEN',
+}

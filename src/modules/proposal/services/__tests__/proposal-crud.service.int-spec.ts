@@ -28,6 +28,12 @@ import { GuideService } from 'src/modules/guide/guide.service';
 import { GuideVersion, GuideVersionSchema } from 'src/modules/guide/schema/guide-version.schema';
 import { GuideBlockType } from 'src/modules/guide/enum/guide.enum';
 import { ConflictException } from '@nestjs/common';
+import { WaveFile, WaveFileSchema } from 'src/modules/data-dictionary/schema/wave-file.schema';
+import { ConfigRelease, ConfigReleaseSchema } from 'src/modules/config-release/schema/config-release.schema';
+import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
+import { ResearcherDictionaryService } from 'src/modules/data-dictionary/service/researcher-dictionary.service';
+import { WaveSelectionErrorCode } from 'src/modules/data-dictionary/enum/data-dictionary.enum';
+import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
 
 // Mock services
 const mockEventEngineService = {
@@ -52,9 +58,16 @@ const mockProposalSyncService = {
   syncProposal: jest.fn().mockResolvedValue(undefined),
 };
 
-// Page 1 offers GEMTEX with form version 3; every other key cannot be chosen.
+// Page 1 offers GEMTEX (Method A) with form version 3 and RKI_PANEL (Method B) with form version 1; every other key
+// cannot be chosen.
 const mockDataSourceConfigService = {
   findOfferedFormVersion: jest.fn(),
+  findByKey: jest.fn(
+    async (key: string) =>
+      ({ GEMTEX: { key, variableMethod: VariableMethod.A }, RKI_PANEL: { key, variableMethod: VariableMethod.B } })[
+        key
+      ] ?? null,
+  ),
 };
 
 const mockSharedService = {
@@ -82,6 +95,8 @@ describeWithMongo(
         name: GuideVersion.name,
         useFactory: () => GuideVersionSchema,
       },
+      { name: WaveFile.name, useFactory: () => WaveFileSchema },
+      { name: ConfigRelease.name, useFactory: () => ConfigReleaseSchema },
     ]),
     CacheModule.register(),
     ProposalCrudService,
@@ -97,6 +112,7 @@ describeWithMongo(
     { provide: StorageService, useValue: mockStorageService },
     { provide: DataSourceConfigService, useValue: mockDataSourceConfigService },
     GuideService,
+    ResearcherDictionaryService,
   ],
   (getContext) => {
     let context: MongoTestContext;
@@ -128,8 +144,8 @@ describeWithMongo(
 
       // Clear all mocks
       jest.clearAllMocks();
-      mockDataSourceConfigService.findOfferedFormVersion.mockImplementation(async (key: string) =>
-        key === 'GEMTEX' ? 3 : undefined,
+      mockDataSourceConfigService.findOfferedFormVersion.mockImplementation(
+        async (key: string) => ({ GEMTEX: 3, RKI_PANEL: 1 })[key],
       );
 
       // Create a test location for all tests
@@ -495,6 +511,166 @@ describeWithMongo(
         expect(stored.selectedDataSources).toEqual([]);
         expect(stored.configuredDataSources[0].answers).toEqual({ q: 'text' });
         expect(stored.dataSourceLocaleId).toBeUndefined();
+      });
+    });
+
+    describe('the variables chosen from a Method B data dictionary (FDPG-32)', () => {
+      let waveFileModel: Model<WaveFile>;
+      let releaseModel: Model<ConfigRelease>;
+
+      /** A wave file of RKI_PANEL whose release Admin granted at `at` (the minimal release's result). */
+      const releaseFile = async (wave: string, version: string, names: string[], at: string): Promise<string> => {
+        const file = await waveFileModel.create({
+          dataSourceKey: 'RKI_PANEL',
+          readable: true,
+          wave,
+          version,
+          variables: names.map((name) => ({ name, text: name, level1: 'Kapitel', questionnaires: ['A'] })),
+          problems: [],
+          summary: {
+            variables: names.length,
+            level1: 1,
+            level2: 0,
+            questionnaires: ['A'],
+            errorCount: 0,
+            warningCount: 0,
+          },
+          fileName: `${wave}-${version}.json`,
+          fileSize: 1,
+          uploadedBy: 'dsadmin',
+          uploadedAt: new Date(at),
+        });
+        await releaseModel.create({
+          dataSourceKey: 'RKI_PANEL',
+          kind: ConfigReleaseKind.WaveFile,
+          targetId: String(file._id),
+          wave,
+          status: ConfigReleaseStatus.Released,
+          requestedBy: 'dsadmin',
+          requestedAt: new Date(at),
+          decidedBy: 'admin',
+          decidedAt: new Date(at),
+        });
+        return String(file._id);
+      };
+
+      const createPanelDraft = async (projectAbbreviation: string, waveSelections: unknown[]) =>
+        (
+          await proposalCrudService.create(
+            {
+              projectAbbreviation,
+              status: ProposalStatus.Draft,
+              selectedDataSources: [],
+              configuredDataSources: [{ key: 'RKI_PANEL', formVersion: 1, answers: {}, waveSelections }],
+            } as any,
+            mockUser,
+          )
+        )._id.toString();
+
+      const save = (id: string, waveSelections: unknown[], status = ProposalStatus.Draft) =>
+        proposalCrudService.update(
+          id,
+          {
+            _id: id,
+            status,
+            selectedDataSources: [],
+            configuredDataSources: [{ key: 'RKI_PANEL', formVersion: 1, answers: {}, waveSelections }],
+            finalCheck: { confirmedStatementIds: [] },
+          } as any,
+          mockUser,
+        );
+
+      const codeOf = async (promise: Promise<unknown>) => {
+        const error = await promise.then(
+          () => undefined,
+          (e) => e,
+        );
+        expect(error).toBeInstanceOf(BadRequestException);
+        return (error.getResponse() as { code: string }).code;
+      };
+
+      let file2024: string;
+
+      beforeEach(async () => {
+        waveFileModel = context.app.get<Model<WaveFile>>(getModelToken(WaveFile.name));
+        releaseModel = context.app.get<Model<ConfigRelease>>(getModelToken(ConfigRelease.name));
+        await Promise.all([waveFileModel.deleteMany({}), releaseModel.deleteMany({})]);
+        file2024 = await releaseFile('2024', '1.0', ['age', 'gad1', 'phq1'], '2026-12-01');
+      });
+
+      it('stores the wave id, the file version and the chosen names with the application', async () => {
+        const id = await createPanelDraft('PANEL-STORE', [{ fileId: file2024, variables: ['gad1', 'age'] }]);
+
+        const result = await proposalCrudService.find(id, mockUser);
+
+        expect(result.configuredDataSources[0].waveSelections).toEqual([
+          { fileId: file2024, wave: '2024', version: '1.0', variables: ['gad1', 'age'] },
+        ]);
+      });
+
+      it('refuses a variable that is not in the stored file version, and keeps what was stored', async () => {
+        const id = await createPanelDraft('PANEL-UNKNOWN', [{ fileId: file2024, variables: ['age'] }]);
+
+        expect(await codeOf(save(id, [{ fileId: file2024, variables: ['age', 'nope'] }]))).toBe(
+          WaveSelectionErrorCode.UnknownVariables,
+        );
+        const stored = await proposalModel.findById(id).lean();
+        expect(stored.configuredDataSources[0].waveSelections[0].variables).toEqual(['age']);
+      });
+
+      it('refuses a hand-in with no variable, and hands in with one', async () => {
+        const id = await createPanelDraft('PANEL-HANDIN', [{ fileId: file2024, variables: [] }]);
+
+        expect(await codeOf(save(id, [{ fileId: file2024, variables: [] }], ProposalStatus.FdpgCheck))).toBe(
+          WaveSelectionErrorCode.NoVariableChosen,
+        );
+        expect((await proposalModel.findById(id).lean()).status).toBe(ProposalStatus.Draft);
+
+        await save(id, [{ fileId: file2024, variables: ['phq1'] }], ProposalStatus.FdpgCheck);
+        expect((await proposalModel.findById(id).lean()).status).toBe(ProposalStatus.FdpgCheck);
+      });
+
+      it('keeps the file version the application started with after a new release, also in a duplicate', async () => {
+        const id = await createPanelDraft('PANEL-KEEP', [{ fileId: file2024, variables: ['gad1'] }]);
+        const newer = await releaseFile('2024', '1.1', ['age', 'gad1'], '2026-12-10');
+
+        await save(id, [{ fileId: file2024, variables: ['gad1', 'phq1'] }]);
+        const copy = await proposalCrudService.duplicate(id, mockUser);
+
+        expect(copy.configuredDataSources[0].waveSelections).toEqual([
+          { fileId: file2024, wave: '2024', version: '1.0', variables: ['gad1', 'phq1'] },
+        ]);
+        // A new application chooses from the current release only.
+        expect(await codeOf(createPanelDraft('PANEL-OLD-FILE', [{ fileId: file2024, variables: ['gad1'] }]))).toBe(
+          WaveSelectionErrorCode.FileNotReleased,
+        );
+        await expect(
+          createPanelDraft('PANEL-NEW-FILE', [{ fileId: newer, variables: ['gad1'] }]),
+        ).resolves.toBeTruthy();
+      });
+
+      it('reads an application stored without the field, and a data source without Method B needs none', async () => {
+        const id = await createPanelDraft('PANEL-NONE', []);
+        await proposalModel.updateOne({ _id: id }, { $unset: { 'configuredDataSources.0.waveSelections': 1 } });
+
+        const result = await proposalCrudService.find(id, mockUser);
+        expect(result.configuredDataSources[0].waveSelections).toBeUndefined();
+
+        expect(
+          await codeOf(
+            proposalCrudService.create(
+              {
+                projectAbbreviation: 'GEMTEX-WAVES',
+                status: ProposalStatus.Draft,
+                selectedDataSources: [],
+                configuredDataSources: [
+                  { key: 'GEMTEX', formVersion: 3, answers: {}, waveSelections: [{ fileId: file2024, variables: [] }] },
+                ],
+              } as any,
+              mockUser,
+            ),
+          ),
+        ).toBe(WaveSelectionErrorCode.NotMethodB);
       });
     });
 

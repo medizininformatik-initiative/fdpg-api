@@ -151,7 +151,7 @@ export class DataSourceConfigService {
     const set: Partial<DataSourceConfig> = {};
     const unset: Record<string, 1> = {};
 
-    if (dto.shortName !== undefined) {
+    if (dto.shortName != null) {
       const shortName = dto.shortName.trim();
       if (!shortName) {
         throw new BadRequestException('A data source needs a short name');
@@ -170,6 +170,19 @@ export class DataSourceConfigService {
         set.description = description;
       } else {
         unset.description = 1;
+      }
+    }
+    if (dto.questionnaireAnsweredByAll != null) {
+      if (record.variableMethod !== VariableMethod.B) {
+        throw new BadRequestException(
+          'Only a data source with Method B has a questionnaire every participant answered',
+        );
+      }
+      const questionnaire = dto.questionnaireAnsweredByAll.trim();
+      if (questionnaire) {
+        set.questionnaireAnsweredByAll = questionnaire;
+      } else {
+        unset.questionnaireAnsweredByAll = 1;
       }
     }
 
@@ -535,6 +548,7 @@ export class DataSourceConfigService {
       variableMethod: record.variableMethod,
       firstDataHolderId: record.firstDataHolderId,
       dataHolderIds: record.dataHolderIds,
+      questionnaireAnsweredByAll: record.questionnaireAnsweredByAll,
       status: record.status,
       createdAt: record.createdAt,
       hubWithdrawnAt,

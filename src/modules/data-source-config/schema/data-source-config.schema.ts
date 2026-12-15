@@ -47,6 +47,14 @@ export class DataSourceConfig {
   @Prop({ type: [String], default: [] })
   dataHolderIds: string[];
 
+  /**
+   * Method B only (FDPG-31): the questionnaire of the data dictionary that every participant answered, for example
+   * `SD` for the RKI Panel (TMF/RKI, 14 December 2026). Page 3's questionnaire warning leaves out the variables that
+   * list it. Absent: the warning leaves out only the variables that list no questionnaire.
+   */
+  @Prop({ type: String })
+  questionnaireAnsweredByAll?: string;
+
   @Prop({
     type: String,
     enum: Object.values(DataSourceConfigStatus),
