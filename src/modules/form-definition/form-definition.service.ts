@@ -15,7 +15,7 @@ import {
 } from './dto/form-definition.dto';
 import { FormDefinitionState } from './enum/form-definition.enum';
 import { FormDefinition, FormDefinitionDocument, FormElement } from './schema/form-definition.schema';
-import { checkAnswers, ConfiguredAnswers, IAnswerCheckOptions } from './utils/answer-rules.util';
+import { checkAnswers, ConfiguredAnswers, IAnswerCheckOptions, withoutUnfitAnswers } from './utils/answer-rules.util';
 import { checkRequiredBasicFields } from './utils/basic-field-answers.util';
 import { checkBasicFields, normalizeBasicFields } from './utils/basic-field-rules.util';
 import { checkConditions, withoutHiddenAnswers } from './utils/condition-rules.util';
@@ -92,16 +92,21 @@ export class FormDefinitionService {
    * At hand-in the answers of hidden follow-up questions are dropped first (FDPG-11), and the basic fields the
    * data source made required must be filled in the application (`options.application`, FDPG-7).
    *
-   * @returns the answers to store: unchanged on a save, without the hidden ones at hand-in
+   * @returns the answers to store: unchanged on a save, without the hidden ones at hand-in, and for a duplicate
+   *   (`options.dropUnfit`) without those this version no longer takes
    */
   async checkConfiguredAnswers(
     part: { key: string; formVersion: number; answers?: ConfiguredAnswers },
     options: IAnswerCheckOptions = {},
   ): Promise<ConfiguredAnswers> {
     const form = await this.getReleasedVersion(part.key, part.formVersion);
-    const answers = options.requireComplete
-      ? withoutHiddenAnswers(form.elements, part.answers ?? {})
-      : (part.answers ?? {});
+    let answers = part.answers ?? {};
+    if (options.dropUnfit) {
+      answers = withoutUnfitAnswers(form.elements, answers);
+    }
+    if (options.requireComplete) {
+      answers = withoutHiddenAnswers(form.elements, answers);
+    }
     const problems = checkAnswers(form.elements, answers, options);
     if (options.requireComplete && options.application) {
       problems.push(...checkRequiredBasicFields(form.basicFields, options.application));
