@@ -242,14 +242,14 @@ export const addDizConditionReview = (
   }
 };
 
-const calculateDataAmount = (proposal: Proposal) => {
-  const acceptedConditions = proposal.conditionalApprovals.filter(
+export const calculateDataAmount = (proposal: Proposal) => {
+  const acceptedConditions = (proposal.conditionalApprovals ?? []).filter(
     (conditionalApproval) => conditionalApproval.isAccepted && conditionalApproval.reviewedAt,
   );
   // Signing appends an accepted conditional approval to uacApprovals as well (add-contract-sign.util.ts). Count
   // such a location once, through its conditional approval.
   const locationsWithAcceptedCondition = new Set(acceptedConditions.map((condition) => condition.location));
-  const uacApprovalAmount = proposal.uacApprovals
+  const uacApprovalAmount = (proposal.uacApprovals ?? [])
     .filter((approval) => !locationsWithAcceptedCondition.has(approval.location))
     .map((approval) => approval.dataAmount)
     .reduce((acc, cur) => acc + cur, 0);
