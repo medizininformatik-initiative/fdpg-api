@@ -31,6 +31,7 @@ import { InitContractingDto, UpdateContractingDto } from '../dto/proposal/init-c
 import { ProposalContractingService } from '../services/proposal-contracting.service';
 import { SetDizConditionApprovalDto } from '../dto/set-diz-condition-approval.dto';
 import { SkipContractDto, SkipContractWithFileDto } from '../dto/skip-contract.dto';
+import { SetLocationProjectComponentsDto } from '../dto/set-location-project-components.dto';
 
 @ApiController('proposals', undefined, 'contracting')
 export class ProposalContractingController {
@@ -84,6 +85,24 @@ export class ProposalContractingController {
     @Request() { user }: FdpgRequest,
   ): Promise<void> {
     return await this.proposalContractingService.dizConditionApproval(id, vote, user);
+  }
+
+  @Auth(Role.DizMember)
+  @Put(':id/location-project-components')
+  @ProposalValidation()
+  @ApiNotFoundResponse({ description: 'Item could not be found' })
+  @ApiNoContentResponse({ description: 'Project components of the location successfully set. No content returns.' })
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Changes the project components the location ticked, with their patient numbers, after its answer',
+  })
+  @ApiBody({ type: SetLocationProjectComponentsDto })
+  async setLocationProjectComponents(
+    @Param() { id }: MongoIdParamDto,
+    @Body() dto: SetLocationProjectComponentsDto,
+    @Request() { user }: FdpgRequest,
+  ): Promise<void> {
+    return await this.proposalContractingService.setLocationProjectComponents(id, dto, user);
   }
 
   @Auth(Role.FdpgMember, Role.DataSourceMember)

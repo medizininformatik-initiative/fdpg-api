@@ -9,6 +9,7 @@ import { addFdpgTaskAndReturnId } from '../add-fdpg-task.util';
 import { FdpgTaskType } from '../../enums/fdpg-task-type.enum';
 import { ConditionalApproval } from '../../schema/sub-schema/conditional-approval.schema';
 import { DeclineType } from '../../enums/decline-type.enum';
+import { clearLocationsVotes } from '../location-flow.util';
 
 jest.mock('../location-flow.util', () => ({
   clearLocationsVotes: jest.fn(),
@@ -160,6 +161,60 @@ describe('AddContractSignUtil', () => {
       expect(uacApproval.signedAt).toBeDefined();
       expect(uacApproval.signedByOwnerId).toBe(request.user.userId);
       expect(uacApproval.isContractSigned).toBeTruthy();
+    });
+
+    // FDPG-48 follow-up, section 8.1: what signing stores, with the real clearLocationsVotes.
+    describe('what a positive signature stores', () => {
+      beforeEach(() => {
+        (clearLocationsVotes as jest.Mock).mockImplementation(
+          jest.requireActual('../location-flow.util').clearLocationsVotes,
+        );
+        Object.assign(proposal, {
+          openDizChecks: [],
+          dizApprovedLocations: [],
+          openDizConditionChecks: [],
+          uacApprovedLocations: ['UKL'],
+        });
+      });
+
+      afterEach(() => {
+        (clearLocationsVotes as jest.Mock).mockReset();
+      });
+
+      it('keeps a conditional approval and adds the same answer to uacApprovals', () => {
+        const conditionalApproval = {
+          location: 'UKL',
+          dataAmount: 100,
+          isAccepted: true,
+          projectComponentIds: ['a'],
+        } as any as ConditionalApproval;
+        proposal.uacApprovals = [];
+        proposal.conditionalApprovals = [conditionalApproval];
+        const vote = new SignContractDto();
+        vote.value = true;
+
+        addContractSign(proposal, vote, request.user);
+
+        expect(proposal.conditionalApprovals).toEqual([conditionalApproval]);
+        expect(proposal.uacApprovals).toHaveLength(1);
+        expect(proposal.uacApprovals[0]).toBe(conditionalApproval);
+        expect(conditionalApproval.isContractSigned).toBe(true);
+        expect(proposal.signedContracts).toEqual(['UKL']);
+      });
+
+      it('keeps exactly one uacApprovals entry for an approval without condition', () => {
+        const uacApproval = { location: 'UKL', dataAmount: 100, projectComponentIds: ['a'] } as any as UacApproval;
+        proposal.uacApprovals = [uacApproval];
+        proposal.conditionalApprovals = [];
+        const vote = new SignContractDto();
+        vote.value = true;
+
+        addContractSign(proposal, vote, request.user);
+
+        expect(proposal.uacApprovals).toEqual([uacApproval]);
+        expect(proposal.conditionalApprovals).toEqual([]);
+        expect(uacApproval.isContractSigned).toBe(true);
+      });
     });
 
     it(`should handle the ${Role.DizMember} decline`, () => {

@@ -1503,6 +1503,38 @@ describe('ProposalMiscService', () => {
       expect(lines[2]).toBe('"rubrum Tübingen","UKT","Universitätsklinikum Tübingen","","Denied","","false",""');
     });
 
+    it('shows a location that has signed as "Approved"', async () => {
+      // Signing removes the location from uacApprovedLocations and adds it to signedContracts
+      const proposal = {
+        _id: 'proposal-id',
+        projectAbbreviation: 'SIGNED_PROJECT',
+        openDizChecks: [],
+        uacApprovedLocations: ['UKL'],
+        signedContracts: ['UKT'],
+        requestedButExcludedLocations: [],
+        conditionalApprovals: [],
+        uacApprovals: [
+          { location: 'UKL', dataAmount: 10 },
+          { location: 'UKT', dataAmount: 20 },
+        ],
+        additionalLocationInformation: [],
+      } as any;
+      const locations = [
+        { _id: 'UKL', display: 'Leipzig', rubrum: 'rubrum Leipzig' },
+        { _id: 'UKT', display: 'Tübingen', rubrum: 'rubrum Tübingen' },
+      ] as any as LocationDto[];
+
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposal);
+      locationService.findAll.mockResolvedValueOnce(locations);
+
+      const lines = (await proposalMiscService.generateLocationCsv('proposal-id', request.user))
+        .toString('utf-8')
+        .split('\n');
+
+      expect(lines[1]).toBe('"rubrum Leipzig","UKL","Leipzig","","Approved","","false",""');
+      expect(lines[2]).toBe('"rubrum Tübingen","UKT","Tübingen","","Approved","","false",""');
+    });
+
     describe('project components column', () => {
       const ID_A = '6741f0c2a1b2c3d4e5f60711';
       const ID_B = '6741f0c2a1b2c3d4e5f60712';

@@ -9,8 +9,9 @@ import {
   buildInitialProjectComponentNames,
   formatProjectComponentsForCsv,
   getProjectComponentsForOutput,
+  getLocationAnswers,
   getTickedProjectComponentIds,
-  normaliseDizProjectComponentSelection,
+  normaliseProjectComponentAnswer,
   validateProjectComponentsUpdate,
 } from '../project-components.util';
 
@@ -357,7 +358,7 @@ describe('project-components.util', () => {
     });
   });
 
-  describe('normaliseDizProjectComponentSelection', () => {
+  describe('normaliseProjectComponentAnswer', () => {
     // A and B active, C crossed out. UKL ticked C in its stored conditional approval, UKHD in its UAC approval.
     const getProposal = () => ({
       status: ProposalStatus.Contracting,
@@ -368,48 +369,40 @@ describe('project-components.util', () => {
         { location: 'UKT', projectComponentIds: [ID_B] },
       ],
     });
+    const entry = (projectComponentId: string, dataAmount = 10) => ({ projectComponentId, dataAmount });
 
-    const expectInvalid = (fn: () => unknown, constraint: string, message: string) => {
+    const expectInvalid = (fn: () => unknown, constraint: string, message?: string) => {
       const error = getValidationError(fn);
       expect(error).toEqual(
         expect.objectContaining({
           code: BadRequestError.ProjectComponentSelectionInvalid,
-          property: 'projectComponentIds',
+          property: 'projectComponentDataAmounts',
           constraint,
-          message,
+          ...(message ? { message } : {}),
         }),
       );
     };
 
-    it.each([[undefined], [[ID_UNKNOWN]], [[ID_A]]])('ignores the ids %p of a decline', (projectComponentIds) => {
-      expect(
-        normaliseDizProjectComponentSelection(getProposal(), 'UKT', { value: false, projectComponentIds }),
-      ).toBeUndefined();
+    it.each([[undefined], [[]]])('accepts %p when the project has no list', (entries) => {
+      expect(normaliseProjectComponentAnswer({ status: ProposalStatus.LocationCheck }, 'UKT', entries, 100)).toEqual({
+        projectComponentIds: [],
+        projectComponentDataAmounts: [],
+      });
     });
 
-    it.each([[undefined], [[]]])('accepts %p for an approval when the project has no list', (projectComponentIds) => {
-      const proposal = { status: ProposalStatus.LocationCheck };
-
-      expect(normaliseDizProjectComponentSelection(proposal, 'UKT', { value: true, projectComponentIds })).toEqual([]);
-    });
-
-    it('refuses ids for an approval when the project has no list', () => {
+    it('refuses an entry when the project has no list', () => {
       expectInvalid(
-        () =>
-          normaliseDizProjectComponentSelection({ projectComponents: [] }, 'UKT', {
-            value: true,
-            projectComponentIds: [ID_A],
-          }),
+        () => normaliseProjectComponentAnswer({ projectComponents: [] }, 'UKT', [entry(ID_A)], 100),
         'projectComponentUnknown',
         `Project component ${ID_A} does not exist`,
       );
     });
 
-    it.each([[undefined], [[]], [[ID_C]]])(
-      'refuses an approval without a tick on an entry that is not crossed out: %p',
-      (projectComponentIds) => {
+    it.each([[undefined], [[]], [[entry(ID_C)]]])(
+      'refuses an answer without a tick on an entry that is not crossed out: %p',
+      (entries) => {
         expectInvalid(
-          () => normaliseDizProjectComponentSelection(getProposal(), 'UKL', { value: true, projectComponentIds }),
+          () => normaliseProjectComponentAnswer(getProposal(), 'UKL', entries, 100),
           'projectComponentActiveRequired',
           'Select at least one project component that is not crossed out',
         );
@@ -418,50 +411,98 @@ describe('project-components.util', () => {
 
     it('refuses an unknown id', () => {
       expectInvalid(
-        () =>
-          normaliseDizProjectComponentSelection(getProposal(), 'UKT', {
-            value: true,
-            projectComponentIds: [ID_A, ID_UNKNOWN],
-          }),
+        () => normaliseProjectComponentAnswer(getProposal(), 'UKT', [entry(ID_A), entry(ID_UNKNOWN)], 100),
         'projectComponentUnknown',
         `Project component ${ID_UNKNOWN} does not exist`,
       );
     });
 
+    it('refuses an id listed twice instead of merging it', () => {
+      expectInvalid(
+        () => normaliseProjectComponentAnswer(getProposal(), 'UKT', [entry(ID_A, 5), entry(ID_A, 6)], 100),
+        'projectComponentDuplicateId',
+        `Project component ${ID_A} is listed more than once`,
+      );
+    });
+
     it('refuses a newly ticked crossed-out entry, also when another location ticked it', () => {
       expectInvalid(
-        () =>
-          normaliseDizProjectComponentSelection(getProposal(), 'UKT', {
-            value: true,
-            projectComponentIds: [ID_B, ID_C],
-          }),
+        () => normaliseProjectComponentAnswer(getProposal(), 'UKT', [entry(ID_B), entry(ID_C)], 100),
         'projectComponentCrossedOut',
         `Project component ${ID_C} is crossed out and cannot be selected`,
       );
     });
 
     it('keeps a crossed-out entry stored in the conditional approval of the location', () => {
-      expect(
-        normaliseDizProjectComponentSelection(getProposal(), 'UKL', { value: true, projectComponentIds: [ID_C, ID_A] }),
-      ).toEqual([ID_A, ID_C]);
+      expect(normaliseProjectComponentAnswer(getProposal(), 'UKL', [entry(ID_C, 3), entry(ID_A, 4)], 100)).toEqual({
+        projectComponentIds: [ID_A, ID_C],
+        projectComponentDataAmounts: [entry(ID_A, 4), entry(ID_C, 3)],
+      });
     });
 
     it('keeps a crossed-out entry stored in the UAC approval of the location', () => {
       expect(
-        normaliseDizProjectComponentSelection(getProposal(), 'UKHD', {
-          value: true,
-          projectComponentIds: [ID_C, ID_B],
-        }),
+        normaliseProjectComponentAnswer(getProposal(), 'UKHD', [entry(ID_C, 1), entry(ID_B, 2)], 100)
+          .projectComponentIds,
       ).toEqual([ID_B, ID_C]);
     });
 
-    it('removes duplicates and follows the order of the list', () => {
+    it('follows the order of the list and keeps each number with its component', () => {
+      expect(normaliseProjectComponentAnswer(getProposal(), 'UKT', [entry(ID_B, 40), entry(ID_A, 60)], 100)).toEqual({
+        projectComponentIds: [ID_A, ID_B],
+        projectComponentDataAmounts: [entry(ID_A, 60), entry(ID_B, 40)],
+      });
+    });
+
+    it.each([0, -1, 1.5, Number.NaN, undefined, '5'])('refuses the number %p', (dataAmount) => {
+      expectInvalid(
+        () =>
+          normaliseProjectComponentAnswer(
+            getProposal(),
+            'UKT',
+            [{ projectComponentId: ID_A, dataAmount: dataAmount as number }],
+            100,
+          ),
+        'projectComponentDataAmountInvalid',
+      );
+    });
+
+    it('refuses a number above the total and accepts the total itself', () => {
+      expectInvalid(
+        () => normaliseProjectComponentAnswer(getProposal(), 'UKT', [entry(ID_A, 101)], 100),
+        'projectComponentDataAmountAboveTotal',
+      );
       expect(
-        normaliseDizProjectComponentSelection(getProposal(), 'UKT', {
-          value: true,
-          projectComponentIds: [ID_B, ID_A, ID_B],
-        }),
-      ).toEqual([ID_A, ID_B]);
+        normaliseProjectComponentAnswer(getProposal(), 'UKT', [entry(ID_A, 100)], 100).projectComponentDataAmounts,
+      ).toEqual([entry(ID_A, 100)]);
+    });
+
+    it('skips the total check when the answer has no total', () => {
+      expect(
+        normaliseProjectComponentAnswer(getProposal(), 'UKT', [entry(ID_A, 5000)], undefined)
+          .projectComponentDataAmounts,
+      ).toEqual([entry(ID_A, 5000)]);
+    });
+  });
+
+  describe('getLocationAnswers', () => {
+    it('returns the entries of the location from both arrays, conditional approvals first', () => {
+      const conditional = { location: 'UKL', projectComponentIds: [ID_A] };
+      const signedCopy = { location: 'UKL', projectComponentIds: [ID_A] };
+      const proposal = {
+        conditionalApprovals: [{ location: 'UKT' }, conditional],
+        uacApprovals: [signedCopy, { location: 'UKHD' }],
+      };
+
+      const answers = getLocationAnswers(proposal, 'UKL');
+
+      expect(answers).toHaveLength(2);
+      expect(answers[0]).toBe(conditional);
+      expect(answers[1]).toBe(signedCopy);
+    });
+
+    it('returns an empty list without answers', () => {
+      expect(getLocationAnswers({}, 'UKL')).toEqual([]);
     });
   });
 
@@ -493,6 +534,43 @@ describe('project-components.util', () => {
       ['no answer', 'UKA'],
     ])('returns an empty cell for %s', (_label, location) => {
       expect(formatProjectComponentsForCsv(getProposal(), location)).toBe('');
+    });
+
+    it('appends the patient number of each component when the answer has numbers', () => {
+      const proposal = {
+        ...getProposal(),
+        uacApprovals: [
+          {
+            location: 'UKA',
+            projectComponentIds: [ID_A, ID_C],
+            projectComponentDataAmounts: [
+              { projectComponentId: ID_A, dataAmount: 120 },
+              { projectComponentId: ID_C, dataAmount: 80 },
+            ],
+          },
+        ],
+      };
+
+      expect(formatProjectComponentsForCsv(proposal, 'UKA')).toBe('Alpha (120); Gamma; with semicolon (80)');
+    });
+
+    it('puts the number after the crossed-out suffix', () => {
+      const proposal = {
+        ...getProposal(),
+        uacApprovals: [
+          {
+            location: 'UKA',
+            projectComponentIds: [ID_B],
+            projectComponentDataAmounts: [{ projectComponentId: new Types.ObjectId(ID_B) as any, dataAmount: 7 }],
+          },
+        ],
+      };
+
+      expect(formatProjectComponentsForCsv(proposal, 'UKA')).toBe('Beta (removed) (7)');
+    });
+
+    it('writes no numbers for an answer without numbers', () => {
+      expect(formatProjectComponentsForCsv(getProposal(), 'UKL')).not.toMatch(/\(\d+\)/);
     });
 
     it('returns an empty cell when the project has no list', () => {
