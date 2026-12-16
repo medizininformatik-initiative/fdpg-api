@@ -25,4 +25,10 @@ export interface IConfiguredPrintPart {
   };
   /** Method A: the name of the marked file, when one is uploaded. */
   variableFileName?: string;
+  /**
+   * FDPG-26: the data holders the researcher chose, by name, for a data source with more than one data holder.
+   * `all` stands for "All data holders", the default; otherwise `names` lists the chosen ones (the id stands in
+   * for a data holder whose name is not found). Absent for a data source with one data holder.
+   */
+  dataHolderChoice?: { all: boolean; names: LocalizedTextDto[] };
 }

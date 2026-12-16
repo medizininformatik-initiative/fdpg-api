@@ -8,8 +8,7 @@ import { IRequestUser } from 'src/shared/types/request-user.interface';
  * the applications that hold it are read-only. Old and new DIfE are told apart by the field, never by the key: an old
  * application holds `DIFE` in `selectedDataSources`; the configured DIfE lives only in `configuredDataSources`.
  */
-export const LEGACY_DIFE_NOT_OFFERED_MESSAGE =
-  'The built-in DIfE data source is no longer offered. Choose the DIfE data source on page 1 instead.';
+export const LEGACY_DIFE_NOT_OFFERED_MESSAGE = 'The built-in DIfE data source is no longer offered.';
 
 export const LEGACY_DIFE_READ_ONLY_MESSAGE =
   'This application uses the retired built-in DIfE data source and can no longer be changed or handed in.';

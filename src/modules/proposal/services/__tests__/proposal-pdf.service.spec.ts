@@ -166,7 +166,10 @@ describe('ProposalPdfService', () => {
           },
         },
         { provide: FormDefinitionService, useValue: { getReleasedVersion: jest.fn() } },
-        { provide: DataSourceConfigService, useValue: { findByKey: jest.fn() } },
+        {
+          provide: DataSourceConfigService,
+          useValue: { findByKey: jest.fn(), findForResearchers: jest.fn().mockResolvedValue(null) },
+        },
       ],
       imports: [],
     }).compile();
@@ -352,6 +355,43 @@ describe('ProposalPdfService', () => {
           variableFileName: 'marked.csv',
         },
       ]);
+    });
+
+    const readNothingElse = () => {
+      (proposalPdfService as any).formDefinitionService.getReleasedVersion.mockResolvedValue(undefined);
+      (proposalPdfService as any).dataSourceConfigService.findByKey.mockResolvedValue(null);
+    };
+
+    it('sends the chosen data holders by name, and "All data holders" when none is chosen (FDPG-26)', async () => {
+      readNothingElse();
+      const dataSourceConfigService = (proposalPdfService as any).dataSourceConfigService;
+      dataSourceConfigService.findForResearchers.mockResolvedValue({
+        key: 'GEMTEX',
+        dataHolders: [
+          { _id: 'h1', name: { en: 'Leipzig' } },
+          { _id: 'h2', name: { en: 'Munich' } },
+        ],
+      });
+
+      const [chosen, all] = await proposalPdfService.printConfiguredParts([
+        { key: 'GEMTEX', formVersion: 2, dataHolderIds: ['h2', 'gone'] } as any,
+        { key: 'GEMTEX', formVersion: 2 } as any,
+      ]);
+
+      expect(chosen.dataHolderChoice).toEqual({ all: false, names: [{ en: 'Munich' }, { de: 'gone', en: 'gone' }] });
+      expect(all.dataHolderChoice).toEqual({ all: true, names: [] });
+    });
+
+    it('sends no data-holder line for a data source with one data holder', async () => {
+      readNothingElse();
+      (proposalPdfService as any).dataSourceConfigService.findForResearchers.mockResolvedValue({
+        key: 'GEMTEX',
+        dataHolders: [{ _id: 'h1', name: { en: 'Leipzig' } }],
+      });
+
+      const [part] = await proposalPdfService.printConfiguredParts([{ key: 'GEMTEX', formVersion: 2 } as any]);
+
+      expect(part.dataHolderChoice).toBeUndefined();
     });
 
     it('still makes the PDF when the form or the record cannot be read, without them', async () => {

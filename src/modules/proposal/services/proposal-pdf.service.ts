@@ -24,6 +24,7 @@ import { FormDefinitionService } from 'src/modules/form-definition/form-definiti
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 import { ConfiguredDataSourcePart } from '../schema/sub-schema/configured-data-source-part.schema';
 import { IConfiguredPrintPart } from '../types/configured-print-part.interface';
+import { printDataHolderChoice } from '../utils/data-holder-choice.util';
 
 @Injectable()
 export class ProposalPdfService {
@@ -194,9 +195,10 @@ export class ProposalPdfService {
   async printConfiguredParts(parts: ConfiguredDataSourcePart[] | undefined): Promise<IConfiguredPrintPart[]> {
     return Promise.all(
       (parts ?? []).map(async (part) => {
-        const [form, config] = await Promise.all([
+        const [form, config, offered] = await Promise.all([
           this.formDefinitionService.getReleasedVersion(part.key, part.formVersion).catch(() => undefined),
           this.dataSourceConfigService.findByKey(part.key).catch(() => null),
+          this.dataSourceConfigService.findForResearchers(part.key).catch(() => null),
         ]);
         return {
           key: part.key,
@@ -208,6 +210,7 @@ export class ProposalPdfService {
             ? { basicFields: form.basicFields, elements: form.elements, variables: form.variables }
             : undefined,
           variableFileName: part.variableFile?.fileName,
+          dataHolderChoice: printDataHolderChoice(part.dataHolderIds, offered?.dataHolders ?? []),
         };
       }),
     );
