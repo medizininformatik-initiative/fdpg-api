@@ -35,3 +35,10 @@ export const MIN_CHOICE_OPTIONS = 2;
 
 /** The answer key of the "please specify" text that belongs to a choice question. */
 export const specifyAnswerKey = (fieldId: string): string => `${fieldId}.specify`;
+
+/**
+ * A list with suggestions (FDPG-10): each entry is one line of up to 500 characters, like a short text, and a list
+ * holds at most 50 entries (our assumption; FDPG-10 names no limit).
+ */
+export const SUGGESTION_MAX_LENGTH = 500;
+export const SUGGEST_LIST_MAX_ENTRIES = 50;

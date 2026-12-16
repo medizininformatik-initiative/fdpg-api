@@ -61,13 +61,15 @@ export const checkOwnQuestions = (
   const errors: FormProblemDto[] = [];
   const warnings: FormProblemDto[] = [];
   const active = elements.filter((element) => !element.retired);
-  // Headings and information texts are not fields to fill in (FDPG-12). "Type of use" counts as its basic field.
+  // Headings, information texts, groups and formatted texts are not fields to fill in (FDPG-10, FDPG-12). "Type of
+  // use" counts as its basic field.
   const questions = active.filter((element) => isAnswerableType(element.type) && !isTypeOfUse(element));
 
   for (const element of active) {
     const where = { fieldId: element.fieldId, page: element.page };
-    if (element.type === FormElementType.Info && !hasLocalizedText(element.label)) {
-      // The title of an information text is optional; its text is checked with the element types.
+    const hasOptionalTitle = element.type === FormElementType.Info || element.type === FormElementType.FormattedText;
+    if (hasOptionalTitle && !hasLocalizedText(element.label)) {
+      // The title of an information or formatted text is optional; its text is checked with the element types.
       continue;
     }
     if (!hasLocalizedText(element.label)) {

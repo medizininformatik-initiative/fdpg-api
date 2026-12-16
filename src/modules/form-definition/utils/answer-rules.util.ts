@@ -1,6 +1,12 @@
-import { SPECIFY_MAX_LENGTH, specifyAnswerKey, TEXT_LIMITS } from '../constants/element-limits.constants';
+import {
+  SPECIFY_MAX_LENGTH,
+  specifyAnswerKey,
+  SUGGEST_LIST_MAX_ENTRIES,
+  SUGGESTION_MAX_LENGTH,
+  TEXT_LIMITS,
+} from '../constants/element-limits.constants';
 import { FormElementDto, FormProblemDto } from '../dto/form-definition.dto';
-import { FormElementType, isAnswerableType } from '../enum/form-definition.enum';
+import { FormElementType, isAnswerableType, ShortTextFormat } from '../enum/form-definition.enum';
 import { isElementVisible } from './condition-rules.util';
 
 /**
@@ -10,7 +16,10 @@ import { isElementVisible } from './condition-rules.util';
 export enum AnswerProblemCode {
   /** The answer names a field the form version does not ask. */
   UnknownField = 'ANSWER_UNKNOWN_FIELD',
-  /** The value does not fit the question's type (text, option id, list of option ids, date). */
+  /**
+   * The value does not fit the question's type (text, option id, list of option ids, date, list of texts, date
+   * range).
+   */
   WrongType = 'ANSWER_WRONG_TYPE',
   /** The text is longer than `params.limit` characters. */
   TooLong = 'ANSWER_TOO_LONG',
@@ -25,12 +34,22 @@ export enum AnswerProblemCode {
   Required = 'ANSWER_REQUIRED',
   /** A "please specify" text without its option chosen. */
   SpecifyNotAllowed = 'ANSWER_SPECIFY_NOT_ALLOWED',
+  /** A list with suggestions holds more than `params.limit` entries (FDPG-10). */
+  TooMany = 'ANSWER_TOO_MANY',
+  /**
+   * A short text does not have its format, `params.format` (FDPG-10). Checked only at hand-in, so a saved
+   * application may hold a text still being typed.
+   */
+  InvalidFormat = 'ANSWER_INVALID_FORMAT',
+  /** A date range ends before it starts (FDPG-10). Checked only at hand-in, like the format. */
+  RangeOrder = 'ANSWER_RANGE_ORDER',
 }
 
 /**
  * The answers of one configured data source's part, by field id. Text: a string. Single choice and dropdown:
- * the option id. Multiple choice: a list of option ids. Date: `YYYY-MM-DD`. The text of an "Other, please
- * specify" option goes under `<fieldId>.specify`.
+ * the option id. Multiple choice: a list of option ids. Date: `YYYY-MM-DD`. List with suggestions: a list of
+ * texts. Date range: `{ from, to }`, each `YYYY-MM-DD`. The text of an "Other, please specify" option goes under
+ * `<fieldId>.specify`.
  */
 export type ConfiguredAnswers = Record<string, unknown>;
 
@@ -54,16 +73,34 @@ export interface IAnswerCheckOptions {
 
 type AnsweredElement = Pick<
   FormElementDto,
-  'fieldId' | 'type' | 'required' | 'options' | 'maxLength' | 'retired' | 'condition'
+  'fieldId' | 'type' | 'required' | 'options' | 'maxLength' | 'retired' | 'condition' | 'format'
 >;
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Empty: nothing, blank text, an empty list, or a date range with neither date. */
 const isEmpty = (value: unknown): boolean =>
   value === undefined ||
   value === null ||
   (typeof value === 'string' && value.trim() === '') ||
-  (Array.isArray(value) && value.length === 0);
+  (Array.isArray(value) && value.length === 0) ||
+  (isPlainObject(value) && Object.values(value).every(isEmpty));
+
+/** The format checks of a short text (FDPG-10). Deliberately lenient: they catch typing mistakes, not every rule. */
+const FORMAT_PATTERNS: Readonly<Record<ShortTextFormat, RegExp>> = {
+  [ShortTextFormat.Email]: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+  // A whole or decimal number, with a point or a comma (German writing), optionally signed.
+  [ShortTextFormat.Number]: /^[+-]?\d+([.,]\d+)?$/,
+  // A web address: http:// or https://, a host name with at least one dot, then any path.
+  [ShortTextFormat.Url]: /^https?:\/\/[^\s/?#.]+(\.[^\s/?#.]+)+([/?#]\S*)?$/i,
+};
+
+/** Whether a short text has its format; a text without a format always fits. */
+export const fitsFormat = (format: ShortTextFormat | undefined, value: string): boolean =>
+  !format || !FORMAT_PATTERNS[format] || FORMAT_PATTERNS[format].test(value.trim());
 
 const isCalendarDate = (value: string): boolean => {
   const match = DATE_PATTERN.exec(value);
@@ -119,7 +156,11 @@ export const checkAnswers = (
         problems.push({ code: AnswerProblemCode.Required, fieldId });
       }
     } else {
-      problems.push(...checkValue(element, value));
+      const valueProblems = checkValue(element, value);
+      problems.push(...valueProblems);
+      if (requireComplete && valueProblems.length === 0) {
+        problems.push(...checkComplete(element, value));
+      }
     }
 
     const specifyText = answers[specifyAnswerKey(fieldId)];
@@ -168,6 +209,29 @@ const checkValue = (element: AnsweredElement, value: unknown): FormProblemDto[] 
         return [{ code: AnswerProblemCode.WrongType, fieldId }];
       }
       return isCalendarDate(value) ? [] : [{ code: AnswerProblemCode.InvalidDate, fieldId }];
+    case FormElementType.DateRange: {
+      if (!isPlainObject(value) || Object.keys(value).some((key) => key !== 'from' && key !== 'to')) {
+        return [{ code: AnswerProblemCode.WrongType, fieldId }];
+      }
+      const dates = [value.from, value.to].filter((date) => !isEmpty(date));
+      if (dates.some((date) => typeof date !== 'string')) {
+        return [{ code: AnswerProblemCode.WrongType, fieldId }];
+      }
+      return dates.every((date) => isCalendarDate(date as string))
+        ? []
+        : [{ code: AnswerProblemCode.InvalidDate, fieldId }];
+    }
+    case FormElementType.SuggestList: {
+      if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || entry.trim() === '')) {
+        return [{ code: AnswerProblemCode.WrongType, fieldId }];
+      }
+      if (value.length > SUGGEST_LIST_MAX_ENTRIES) {
+        return [{ code: AnswerProblemCode.TooMany, fieldId, params: { limit: SUGGEST_LIST_MAX_ENTRIES } }];
+      }
+      return value.some((entry: string) => entry.length > SUGGESTION_MAX_LENGTH)
+        ? [{ code: AnswerProblemCode.TooLong, fieldId, params: { limit: SUGGESTION_MAX_LENGTH } }]
+        : [];
+    }
     case FormElementType.SingleChoice:
     case FormElementType.Dropdown:
     case FormElementType.MultipleChoice: {
@@ -182,6 +246,26 @@ const checkValue = (element: AnsweredElement, value: unknown): FormProblemDto[] 
     default:
       return [{ code: AnswerProblemCode.WrongType, fieldId }];
   }
+};
+
+/**
+ * The hand-in checks of an answer that fits its type (FDPG-10): a date range needs both dates, in order; a short text
+ * its format. A saved application may hold either half-done.
+ */
+const checkComplete = (element: AnsweredElement, value: unknown): FormProblemDto[] => {
+  const { fieldId } = element;
+  if (element.type === FormElementType.DateRange) {
+    const { from, to } = value as { from?: string; to?: string };
+    if (isEmpty(from) || isEmpty(to)) {
+      return [{ code: AnswerProblemCode.Required, fieldId }];
+    }
+    // `YYYY-MM-DD` sorts as text in calendar order.
+    return to < from ? [{ code: AnswerProblemCode.RangeOrder, fieldId }] : [];
+  }
+  if (element.type === FormElementType.ShortText && !fitsFormat(element.format, value as string)) {
+    return [{ code: AnswerProblemCode.InvalidFormat, fieldId, params: { format: element.format } }];
+  }
+  return [];
 };
 
 /** Whether the question's "Other, please specify" option is chosen. */
