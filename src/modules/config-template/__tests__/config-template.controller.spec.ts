@@ -27,20 +27,29 @@ describe('ConfigTemplateController', () => {
     download: jest.fn(),
     discard: jest.fn(),
     requestRelease: jest.fn(),
+    uploadGuidanceImage: jest.fn(),
+    readGuidanceImage: jest.fn(),
   };
   const controller = new ConfigTemplateController(service as never);
   const request = { user: { userId: 'dsadmin-gemtex' } } as FdpgRequest;
 
   beforeEach(() => jest.resetAllMocks());
 
-  it.each(['findAll', 'findGuidance', 'saveGuidance', 'upload', 'download', 'discard', 'requestRelease'])(
-    '%s is for a DataSourceAdmin with the key and for Admin, through the data-source access guard',
-    (handler) => {
-      const method = ConfigTemplateController.prototype[handler];
-      expect(Reflect.getMetadata(ROLES_KEY, method)).toEqual([Role.DataSourceAdmin, Role.Admin]);
-      expect(Reflect.getMetadata(GUARDS_METADATA, method)).toContain(DataSourceAccessGuard);
-    },
-  );
+  it.each([
+    'findAll',
+    'findGuidance',
+    'saveGuidance',
+    'upload',
+    'download',
+    'discard',
+    'requestRelease',
+    'uploadGuidanceImage',
+    'getGuidanceImage',
+  ])('%s is for a DataSourceAdmin with the key and for Admin, through the data-source access guard', (handler) => {
+    const method = ConfigTemplateController.prototype[handler];
+    expect(Reflect.getMetadata(ROLES_KEY, method)).toEqual([Role.DataSourceAdmin, Role.Admin]);
+    expect(Reflect.getMetadata(GUARDS_METADATA, method)).toContain(DataSourceAccessGuard);
+  });
 
   it('passes each call on with the key, the id, the file and the user', async () => {
     const file = { originalname: 'variables.xlsx' } as Express.Multer.File;
@@ -61,6 +70,25 @@ describe('ConfigTemplateController', () => {
     expect(service.requestRelease).toHaveBeenCalledWith('GEMTEX', 't', { en: 'note' }, request.user);
   });
 
+  it('uploads a picture of the guidance and serves it in place, with the stored type and nosniff (FDPG-28)', async () => {
+    const file = { originalname: 'shot.png' } as Express.Multer.File;
+    service.uploadGuidanceImage.mockResolvedValue({ imageId: 'i' });
+    service.readGuidanceImage.mockResolvedValue({ buffer: Buffer.from('png'), mimetype: SupportedMimetype.Png });
+    const response = responseStub();
+
+    await expect(controller.uploadGuidanceImage('GEMTEX', file, request)).resolves.toEqual({ imageId: 'i' });
+    await controller.getGuidanceImage('GEMTEX', 'i', response);
+
+    expect(service.uploadGuidanceImage).toHaveBeenCalledWith('GEMTEX', file, request.user);
+    expect(service.readGuidanceImage).toHaveBeenCalledWith('GEMTEX', 'i');
+    const headers = (response.set as jest.Mock).mock.calls[0][0];
+    expect(headers).toMatchObject({
+      'Content-Type': SupportedMimetype.Png,
+      'Content-Disposition': 'inline',
+      'X-Content-Type-Options': 'nosniff',
+    });
+  });
+
   it('sends the file back under the name it was uploaded with', async () => {
     service.download.mockResolvedValue(download());
     const response = responseStub();
@@ -74,13 +102,13 @@ describe('ConfigTemplateController', () => {
 });
 
 describe('OfferedTemplateController', () => {
-  const templateService = { findReleased: jest.fn(), downloadReleased: jest.fn() };
+  const templateService = { findReleased: jest.fn(), downloadReleased: jest.fn(), readOfferedGuidanceImage: jest.fn() };
   const configService = { findForResearchers: jest.fn() };
   const controller = new OfferedTemplateController(templateService as never, configService as never);
 
   beforeEach(() => jest.resetAllMocks());
 
-  it.each(['findReleased', 'download'])(
+  it.each(['findReleased', 'download', 'getGuidanceImage'])(
     '%s is open to the application roles, never to a DataSourceAdmin',
     (handler) => {
       const roles = Reflect.getMetadata(ROLES_KEY, OfferedTemplateController.prototype[handler]);
@@ -88,6 +116,22 @@ describe('OfferedTemplateController', () => {
       expect(roles).not.toContain(Role.DataSourceAdmin);
     },
   );
+
+  it('serves a picture of the guidance only for a data source researchers may see (FDPG-28)', async () => {
+    configService.findForResearchers.mockRejectedValue(new Error('404'));
+    await expect(controller.getGuidanceImage('GEMTEX', 'i', responseStub())).rejects.toThrow('404');
+    expect(templateService.readOfferedGuidanceImage).not.toHaveBeenCalled();
+
+    configService.findForResearchers.mockResolvedValue({ key: 'GEMTEX' });
+    templateService.readOfferedGuidanceImage.mockResolvedValue({
+      buffer: Buffer.from('jpg'),
+      mimetype: SupportedMimetype.Jpeg,
+    });
+    const response = responseStub();
+    await controller.getGuidanceImage('GEMTEX', 'i', response);
+    expect(templateService.readOfferedGuidanceImage).toHaveBeenCalledWith('GEMTEX', 'i');
+    expect((response.set as jest.Mock).mock.calls[0][0]['X-Content-Type-Options']).toBe('nosniff');
+  });
 
   it('asks first whether researchers may see the data source at all', async () => {
     configService.findForResearchers.mockRejectedValue(new Error('404'));

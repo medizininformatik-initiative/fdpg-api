@@ -18,6 +18,14 @@ export class GuideBlock {
   /** List only: one plain text per item. */
   @Prop({ type: [LocalizedTextSchema], default: undefined })
   items?: LocalizedText[];
+
+  /** Image only: the uploaded picture (`text-images`). */
+  @Prop({ type: String })
+  imageId?: string;
+
+  /** Image only: the alternative text, plain text in German and English. */
+  @Prop({ type: LocalizedTextSchema })
+  alt?: LocalizedText;
 }
 
 export const GuideBlockSchema = SchemaFactory.createForClass(GuideBlock);

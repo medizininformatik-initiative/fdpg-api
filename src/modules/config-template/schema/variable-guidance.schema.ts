@@ -2,6 +2,19 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import { LocalizedText, LocalizedTextSchema } from 'src/shared/schema/localized-text.schema';
 
+/** A picture of the guidance (FDPG-28): the uploaded picture (`text-images`) and its alternative text. */
+@Schema({ _id: false })
+export class VariableGuidanceImage {
+  @Prop({ type: String, required: true })
+  imageId: string;
+
+  /** Plain text, required in German and English. */
+  @Prop({ type: LocalizedTextSchema, required: true })
+  alt: LocalizedText;
+}
+
+export const VariableGuidanceImageSchema = SchemaFactory.createForClass(VariableGuidanceImage);
+
 export type VariableGuidanceDocument = VariableGuidance & Document;
 
 /**
@@ -20,6 +33,10 @@ export class VariableGuidance {
   /** Formatted text, cleaned before it is stored. */
   @Prop({ type: LocalizedTextSchema })
   text?: LocalizedText;
+
+  /** The pictures page 3 shows below the text, in this order. */
+  @Prop({ type: [VariableGuidanceImageSchema], default: undefined })
+  images?: VariableGuidanceImage[];
 
   @Prop({ type: String, required: true })
   updatedBy: string;

@@ -42,6 +42,8 @@ import {
   VariableGuidanceGetDto,
   VariableGuidanceUpdateDto,
 } from './dto/config-template.dto';
+import { TextImageUploadedDto } from 'src/modules/guide/images/text-image.dto';
+import { textImageMulterOptions, textImageResponse } from 'src/modules/guide/images/text-image-http.util';
 import { fileResponse, templateMulterOptions } from './template-http.util';
 import { ConfigTemplateService } from './service/config-template.service';
 
@@ -97,6 +99,48 @@ export class ConfigTemplateController {
     @Request() { user }: FdpgRequest,
   ): Promise<VariableGuidanceGetDto> {
     return this.configTemplateService.saveGuidance(key, dto, user);
+  }
+
+  @Post(':key/variable-guidance/images')
+  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin)
+  @UseInterceptors(FileInterceptor('file', textImageMulterOptions()))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] },
+  })
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({
+    summary: 'Uploads a picture for the guidance for researchers (FDPG-28)',
+    description:
+      'PNG or JPEG only, read from the first bytes of the file; SVG and every other type are refused. At most 2 MB. ' +
+      'The picture shows on page 3 once the guidance is saved with it. While scanning is off the file is stored and ' +
+      'recorded as not scanned.',
+  })
+  @ApiCreatedResponse({ type: TextImageUploadedDto })
+  @ApiBadRequestResponse({ description: 'No file, or not a PNG or JPEG picture' })
+  @ApiPayloadTooLargeResponse({ description: 'The file is larger than 2 MB' })
+  @ApiForbiddenResponse({ description: 'MII, or a key that is not assigned to the account' })
+  async uploadGuidanceImage(
+    @Param('key') key: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Request() { user }: FdpgRequest,
+  ): Promise<TextImageUploadedDto> {
+    return this.configTemplateService.uploadGuidanceImage(key, file, user);
+  }
+
+  @Get(':key/variable-guidance/images/:imageId')
+  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin)
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiParam({ name: 'imageId' })
+  @ApiOperation({ summary: 'A picture uploaded for the guidance, saved or not, for the editor' })
+  @ApiOkResponse({ description: 'The picture, as PNG or JPEG' })
+  @ApiNotFoundResponse({ description: 'No such picture for this data source' })
+  async getGuidanceImage(
+    @Param('key') key: string,
+    @Param('imageId') imageId: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    return textImageResponse(response, await this.configTemplateService.readGuidanceImage(key, imageId));
   }
 
   @Post(':key/templates')

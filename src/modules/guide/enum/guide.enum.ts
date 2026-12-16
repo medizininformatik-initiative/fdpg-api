@@ -6,10 +6,7 @@ export enum GuideState {
   Released = 'RELEASED',
 }
 
-/**
- * The kinds of block on the guide page, as in the prototype's `/admin/guide`. Images on the guide page come with
- * delivery B, once uploads are scanned (FDPG-46): they will be a further block type with their own fields.
- */
+/** The kinds of block on the guide page, as in the prototype's `/admin/guide`. */
 export enum GuideBlockType {
   /** Plain text, shown as a heading. */
   Heading = 'HEADING',
@@ -19,6 +16,8 @@ export enum GuideBlockType {
   List = 'LIST',
   /** Formatted text, shown as an important note. */
   Note = 'NOTE',
+  /** An uploaded picture (PNG or JPEG) with its alternative text in German and English. */
+  Image = 'IMAGE',
 }
 
 /** What "Release" checks. Errors block the release; warnings do not. */
@@ -31,6 +30,8 @@ export enum GuideProblemCode {
   EmptyStatement = 'EMPTY_STATEMENT',
   /** A block or statement has its text in one language only (warning). */
   MissingLanguage = 'MISSING_LANGUAGE',
+  /** A picture lacks its alternative text in German or English (error: a screen reader has nothing to read). */
+  MissingAltText = 'MISSING_ALT_TEXT',
 }
 
 export enum GuideProblemLevel {

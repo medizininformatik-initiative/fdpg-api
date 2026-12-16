@@ -22,6 +22,7 @@ import {
   GuideState,
 } from './enum/guide.enum';
 import { cleanFormattedText, cleanPlainText, visibleTextOf } from './formatted-text/clean-formatted-text';
+import { TEXT_IMAGE_LIMITS } from './images/text-image.enum';
 import { FinalCheckStatement, GuideBlock, GuideVersion, GuideVersionDocument } from './schema/guide-version.schema';
 
 /** The statements a hand-in confirmed, as they were worded in the version shown on page 9. */
@@ -195,6 +196,23 @@ export class GuideService {
     };
   }
 
+  /** The ids of the pictures the draft's blocks refer to, so the route can check them before the save. */
+  static imageIdsOf(dto: Pick<GuideDraftSaveDto, 'blocks'>): string[] {
+    return [
+      ...new Set(
+        dto.blocks
+          .filter((block) => block.type === GuideBlockType.Image && block.imageId)
+          .map((block) => block.imageId as string),
+      ),
+    ];
+  }
+
+  /** Whether the newest released version shows this picture: then every role that reads the guide may see it. */
+  async isImageReleased(imageId: string): Promise<boolean> {
+    const current = await this.findCurrent();
+    return !!current?.blocks.some((block) => block.type === GuideBlockType.Image && block.imageId === imageId);
+  }
+
   private findCurrent(): Promise<GuideVersion | null> {
     return this.guideVersionModel
       .findOne({ state: GuideState.Released })
@@ -208,6 +226,11 @@ export class GuideService {
   }
 
   private cleanBlock(block: GuideBlockDto, index: number): GuideBlock {
+    if (block.type === GuideBlockType.Image) {
+      const alt = this.cleanText(block.alt, false, index);
+      this.checkLength(alt, false, TEXT_IMAGE_LIMITS.altText, `Block ${index + 1}`);
+      return { type: block.type, ...(block.imageId ? { imageId: block.imageId } : {}), alt };
+    }
     if (block.type === GuideBlockType.List) {
       const items = (block.items ?? []).map((item) => this.cleanText(item, false, index));
       return { type: block.type, items: items.length ? items : [{}] };
@@ -283,6 +306,21 @@ export class GuideService {
       problems.push({ level: GuideProblemLevel.Error, code: GuideProblemCode.NothingToRelease });
     }
     version.blocks.forEach((block, index) => {
+      if (block.type === GuideBlockType.Image) {
+        // A picture needs its alternative text in both languages (FDPG-6, agreed with TMF), so it blocks the release.
+        if (!block.imageId) {
+          problems.push({ level: GuideProblemLevel.Error, code: GuideProblemCode.EmptyBlock, block: index + 1 });
+        }
+        LANGUAGES.filter((language) => !block.alt?.[language]).forEach((language) =>
+          problems.push({
+            level: GuideProblemLevel.Error,
+            code: GuideProblemCode.MissingAltText,
+            block: index + 1,
+            language,
+          }),
+        );
+        return;
+      }
       if (block.type === GuideBlockType.List) {
         (block.items ?? []).forEach((item, itemIndex) =>
           checkText(
@@ -310,12 +348,17 @@ export class GuideService {
       state: version.state,
       version: version.version,
       basedOnVersion: version.basedOnVersion,
-      blocks: version.blocks.map((block) => ({
-        type: block.type,
-        ...(block.type === GuideBlockType.List
-          ? { items: (block.items ?? []).map((item) => this.textDto(item)) }
-          : { text: this.textDto(block.text) }),
-      })),
+      blocks: version.blocks.map((block) => {
+        if (block.type === GuideBlockType.Image) {
+          return { type: block.type, imageId: block.imageId ?? undefined, alt: this.textDto(block.alt) };
+        }
+        return {
+          type: block.type,
+          ...(block.type === GuideBlockType.List
+            ? { items: (block.items ?? []).map((item) => this.textDto(item)) }
+            : { text: this.textDto(block.text) }),
+        };
+      }),
       statements: version.statements.map(
         (statement): FinalCheckStatementDto => ({
           statementId: statement.statementId,

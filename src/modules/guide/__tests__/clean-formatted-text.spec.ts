@@ -35,6 +35,18 @@ describe('cleanFormattedText (FDPG-6)', () => {
     );
   });
 
+  // FDPG-6 and FDPG-28: pictures are blocks or a list of their own, with an id and alternative text; formatted text
+  // never carries one, so no address, data URI or event handler can reach a page through it.
+  it.each([
+    '<p>a<img src="data:image/png;base64,iVBORw0KGgo=" alt="x"></p>',
+    '<p>a<img src="https://example.org/tracker.png" alt="x"></p>',
+    '<p>a<img src="/api/v1/guide/images/3f0a1c2e-1111-4222-8333-444455556666" alt="x"></p>',
+    '<p>a<img src="x" onerror="alert(1)"></p>',
+    '<p>a<svg><script>alert(1)</script></svg></p>',
+  ])('drops every picture from formatted text: %s', (html) => {
+    expect(cleanFormattedText(html)).toBe('<p>a</p>');
+  });
+
   it('keeps only the two list kinds of the editor', () => {
     expect(cleanFormattedText('<ol><li data-list="checked" data-x="1">a</li></ol>')).toBe('<ol><li>a</li></ol>');
   });

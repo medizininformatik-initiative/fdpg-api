@@ -7,6 +7,7 @@ import {
   MARKED_TEMPLATE_UPLOAD_MIMETYPES,
   PDF_UPLOAD_MIMETYPES,
   TEMPLATE_UPLOAD_MIMETYPES,
+  TEXT_IMAGE_UPLOAD_MIMETYPES,
   UPLOAD_ALLOWED_MIMETYPES,
 } from '../upload-types';
 
@@ -41,6 +42,13 @@ describe('upload types', () => {
   it('keeps the report uploads on images, SVG included', () => {
     expect(UPLOAD_ALLOWED_MIMETYPES[UseCaseUpload.ReportUpload]).toBe(IMAGE_UPLOAD_MIMETYPES);
     expect(IMAGE_UPLOAD_MIMETYPES).toContain(SupportedMimetype.Svg);
+  });
+
+  // FDPG-6 and FDPG-28: SVG can carry script, and nothing scans the files while scanning is off.
+  it('takes only PNG and JPEG for the pictures of the guide and the guidance, never SVG', () => {
+    expect(TEXT_IMAGE_UPLOAD_MIMETYPES).toEqual([SupportedMimetype.Png, SupportedMimetype.Jpeg]);
+    expect(UPLOAD_ALLOWED_MIMETYPES[ConfigUpload.GuideImage]).toBe(TEXT_IMAGE_UPLOAD_MIMETYPES);
+    expect(UPLOAD_ALLOWED_MIMETYPES[ConfigUpload.GuidanceImage]).toBe(TEXT_IMAGE_UPLOAD_MIMETYPES);
   });
 
   it('keeps the rendered proposal on PDF', () => {

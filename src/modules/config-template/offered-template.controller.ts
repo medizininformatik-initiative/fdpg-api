@@ -7,6 +7,7 @@ import { ApiController } from 'src/shared/decorators/api-controller.decorator';
 import { Auth } from 'src/shared/decorators/auth.decorator';
 import { OfferedTemplateDto } from './dto/config-template.dto';
 import { ConfigTemplateService } from './service/config-template.service';
+import { textImageResponse } from 'src/modules/guide/images/text-image-http.util';
 import { fileResponse } from './template-http.util';
 
 /**
@@ -33,6 +34,22 @@ export class OfferedTemplateController {
       throw new NotFoundException(`${key} has no released template`);
     }
     return template;
+  }
+
+  @Get(':key/guidance-images/:imageId')
+  @Auth(...APPLICATION_ROLES)
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiParam({ name: 'imageId' })
+  @ApiOperation({ summary: "A picture of the data source's saved guidance for researchers, shown on page 3 (FDPG-28)" })
+  @ApiOkResponse({ description: 'The picture, as PNG or JPEG' })
+  @ApiNotFoundResponse({ description: 'No such data source for researchers, or the picture is not in its guidance' })
+  async getGuidanceImage(
+    @Param('key') key: string,
+    @Param('imageId') imageId: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    await this.dataSourceConfigService.findForResearchers(key);
+    return textImageResponse(response, await this.configTemplateService.readOfferedGuidanceImage(key, imageId));
   }
 
   @Get(':key/template/file')

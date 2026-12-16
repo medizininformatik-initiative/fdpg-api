@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Expose, Type } from 'class-transformer';
-import { IsDefined, IsObject, IsOptional, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDefined, IsObject, IsOptional, ValidateNested } from 'class-validator';
+import { TextImageRefDto } from 'src/modules/guide/images/text-image.dto';
+import { TEXT_IMAGE_LIMITS } from 'src/modules/guide/images/text-image.enum';
 import { ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
@@ -71,6 +73,13 @@ export class VariableGuidanceGetDto {
   @ApiPropertyOptional({ type: LocalizedTextDto, description: 'Formatted text, cleaned before it was stored' })
   text?: LocalizedTextDto;
 
+  @ApiPropertyOptional({
+    type: TextImageRefDto,
+    isArray: true,
+    description: 'The pictures shown below the text, each with its alternative text in German and English',
+  })
+  images?: TextImageRefDto[];
+
   @ApiPropertyOptional()
   updatedAt?: Date;
 
@@ -86,6 +95,21 @@ export class VariableGuidanceUpdateDto {
   @Type(() => LocalizedTextDto)
   @ApiPropertyOptional({ type: LocalizedTextDto, description: 'Formatted text; empty removes the guidance' })
   text?: LocalizedTextDto;
+
+  @Expose()
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(TEXT_IMAGE_LIMITS.guidanceImages)
+  @ValidateNested({ each: true })
+  @Type(() => TextImageRefDto)
+  @ApiPropertyOptional({
+    type: TextImageRefDto,
+    isArray: true,
+    description:
+      'The pictures, each uploaded with `POST …/variable-guidance/images` and with its alternative text in German ' +
+      'and English. Leaving it out keeps no picture.',
+  })
+  images?: TextImageRefDto[];
 }
 
 export class ConfigTemplateReleaseRequestCreateDto {

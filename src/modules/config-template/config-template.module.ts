@@ -3,6 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { ConfigReleaseModule } from '../config-release/config-release.module';
 import { ConfigRelease, ConfigReleaseSchema } from '../config-release/schema/config-release.schema';
 import { DataSourceConfigModule } from '../data-source-config/data-source-config.module';
+import { GuideModule } from '../guide/guide.module';
 import { ProposalModule } from '../proposal/proposal.module';
 import { StorageModule } from '../storage/storage.module';
 import { ConfigTemplateController } from './config-template.controller';
@@ -28,6 +29,8 @@ import { VariableSelectionController } from './variable-selection.controller';
     // ProposalModule reaches this module through FormDefinitionModule and ConfigReleaseModule.
     forwardRef(() => ProposalModule),
     StorageModule,
+    // The pictures of the guidance are kept with the guide's pictures (FDPG-28).
+    GuideModule,
   ],
   controllers: [ConfigTemplateController, OfferedTemplateController, VariableSelectionController],
   providers: [ConfigTemplateService, VariableSelectionService],

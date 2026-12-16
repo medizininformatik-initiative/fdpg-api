@@ -13,6 +13,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { GUIDE_LIMITS, GuideBlockType, GuideProblemCode, GuideProblemLevel, GuideState } from '../enum/guide.enum';
+import { TextImageAltDto } from '../images/text-image.dto';
 
 /** A text in German and English. Formatted text may hold HTML; the server cleans it before storing. */
 export class GuideTextDto {
@@ -55,6 +56,19 @@ export class GuideBlockDto {
   @Type(() => GuideTextDto)
   @ApiPropertyOptional({ type: GuideTextDto, isArray: true, description: 'List only: plain text per item' })
   items?: GuideTextDto[];
+
+  @Expose()
+  @IsOptional()
+  @IsUUID()
+  @ApiPropertyOptional({ description: 'Image only: the id `POST /guide/images` returned' })
+  imageId?: string;
+
+  @Expose()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => TextImageAltDto)
+  @ApiPropertyOptional({ type: TextImageAltDto, description: 'Image only: the alternative text, plain text' })
+  alt?: TextImageAltDto;
 }
 
 export class FinalCheckStatementSaveDto {

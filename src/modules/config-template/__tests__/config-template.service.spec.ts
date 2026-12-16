@@ -58,6 +58,7 @@ describe('ConfigTemplateService', () => {
   const configReleaseService = { create: jest.fn(), deleteById: jest.fn() };
   const dataSourceConfigService = { findByKey: jest.fn() };
   const storageService = { uploadFile: jest.fn(), deleteBlob: jest.fn(), getObject: jest.fn() };
+  const textImageService = { store: jest.fn(), read: jest.fn(), assertKnown: jest.fn() };
   const service = new ConfigTemplateService(
     templateModel as never,
     guidanceModel as never,
@@ -65,6 +66,7 @@ describe('ConfigTemplateService', () => {
     configReleaseService as never,
     dataSourceConfigService as never,
     storageService as never,
+    textImageService as never,
   );
 
   const given = (templates: unknown[], requests: unknown[] = []) => {
@@ -293,7 +295,7 @@ describe('ConfigTemplateService', () => {
       expect(saved.text).toBeUndefined();
       // Mongoose drops a field set to `undefined`, so only an explicit $unset really clears the stored text.
       const [, update] = guidanceModel.findOneAndUpdate.mock.calls.at(-1);
-      expect(update.$unset).toEqual({ text: 1 });
+      expect(update.$unset).toEqual({ text: 1, images: 1 });
       expect(update.$set).not.toHaveProperty('text');
     });
 
@@ -303,8 +305,102 @@ describe('ConfigTemplateService', () => {
       await service.saveGuidance('GEMTEX', { text: { en: '<p>Mark the rows</p>' } }, USER);
 
       const [, update] = guidanceModel.findOneAndUpdate.mock.calls.at(-1);
-      expect(update.$unset).toBeUndefined();
+      expect(update.$unset).toEqual({ images: 1 });
       expect(update.$set.text).toEqual({ de: undefined, en: '<p>Mark the rows</p>' });
+    });
+  });
+
+  describe('pictures of the guidance (FDPG-28)', () => {
+    const IMAGE = '3f0a1c2e-1111-4222-8333-444455556666';
+    const OTHER_IMAGE = '3f0a1c2e-1111-4222-8333-777788889999';
+
+    beforeEach(() => {
+      dataSourceConfigService.findByKey.mockResolvedValue({ key: 'GEMTEX', variableMethod: VariableMethod.A });
+    });
+
+    it('stores the pictures with their alternative text, after checking they belong to this data source', async () => {
+      guidanceModel.findOneAndUpdate.mockImplementation(async (_filter, update) => ({ ...update.$set }));
+      textImageService.assertKnown.mockResolvedValue(undefined);
+
+      const saved = await service.saveGuidance(
+        'GEMTEX',
+        { text: { en: '<p>Mark the rows</p>' }, images: [{ imageId: IMAGE, alt: { de: ' Bild ', en: 'Picture' } }] },
+        USER,
+      );
+
+      expect(textImageService.assertKnown).toHaveBeenCalledWith('VARIABLE_GUIDANCE', [IMAGE], 'GEMTEX');
+      expect(saved.images).toEqual([{ imageId: IMAGE, alt: { de: 'Bild', en: 'Picture' } }]);
+      const [, update] = guidanceModel.findOneAndUpdate.mock.calls.at(-1);
+      expect(update.$unset).toBeUndefined();
+    });
+
+    it('keeps guidance that has pictures but no text', async () => {
+      guidanceModel.findOneAndUpdate.mockImplementation(async (_filter, update) => ({ ...update.$set }));
+
+      const saved = await service.saveGuidance(
+        'GEMTEX',
+        { images: [{ imageId: IMAGE, alt: { de: 'Bild', en: 'Picture' } }] },
+        USER,
+      );
+
+      expect(saved.images).toHaveLength(1);
+      const [, update] = guidanceModel.findOneAndUpdate.mock.calls.at(-1);
+      expect(update.$unset).toEqual({ text: 1 });
+    });
+
+    it.each([
+      ['no alternative text', undefined],
+      ['German only', { de: 'Bild' }],
+      ['English only', { en: 'Picture' }],
+      ['blank English', { de: 'Bild', en: '   ' }],
+    ])('refuses a picture with %s, and stores nothing', async (_case, alt) => {
+      await expect(service.saveGuidance('GEMTEX', { images: [{ imageId: IMAGE, alt }] }, USER)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(guidanceModel.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('refuses a picture named twice', async () => {
+      const image = { imageId: IMAGE, alt: { de: 'Bild', en: 'Picture' } };
+      await expect(service.saveGuidance('GEMTEX', { images: [image, image] }, USER)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('refuses a picture of another data source or of the guide', async () => {
+      textImageService.assertKnown.mockRejectedValue(new BadRequestException('Unknown picture'));
+      await expect(
+        service.saveGuidance('GEMTEX', { images: [{ imageId: IMAGE, alt: { de: 'Bild', en: 'Picture' } }] }, USER),
+      ).rejects.toThrow(BadRequestException);
+      expect(guidanceModel.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('uploads a picture for a Method A data source only', async () => {
+      const file = { buffer: Buffer.from('x') } as Express.Multer.File;
+      textImageService.store.mockResolvedValue({ imageId: IMAGE });
+      await expect(service.uploadGuidanceImage(' gemtex ', file, USER)).resolves.toEqual({ imageId: IMAGE });
+      expect(textImageService.store).toHaveBeenCalledWith('VARIABLE_GUIDANCE', file, USER, 'GEMTEX');
+
+      dataSourceConfigService.findByKey.mockResolvedValue({ key: 'DIFE', variableMethod: VariableMethod.B });
+      await expect(service.uploadGuidanceImage('DIFE', file, USER)).rejects.toThrow(ConflictException);
+    });
+
+    it('reads for the editor any picture uploaded for this data source', async () => {
+      textImageService.read.mockResolvedValue({ buffer: Buffer.from('png'), mimetype: SupportedMimetype.Png });
+      await service.readGuidanceImage('GEMTEX', OTHER_IMAGE);
+      expect(textImageService.read).toHaveBeenCalledWith('VARIABLE_GUIDANCE', OTHER_IMAGE, 'GEMTEX');
+    });
+
+    it('serves researchers only the pictures of the saved guidance', async () => {
+      guidanceModel.findOne.mockReturnValue(lean({ images: [{ imageId: IMAGE, alt: { de: 'Bild', en: 'Picture' } }] }));
+      textImageService.read.mockResolvedValue({ buffer: Buffer.from('png'), mimetype: SupportedMimetype.Png });
+
+      await expect(service.readOfferedGuidanceImage('GEMTEX', IMAGE)).resolves.toEqual({
+        buffer: Buffer.from('png'),
+        mimetype: SupportedMimetype.Png,
+      });
+      await expect(service.readOfferedGuidanceImage('GEMTEX', OTHER_IMAGE)).rejects.toThrow(NotFoundException);
+      expect(textImageService.read).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -7,7 +7,10 @@ import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-relea
 import { ConfigRelease, ConfigReleaseDocument } from 'src/modules/config-release/schema/config-release.schema';
 import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
-import { cleanFormattedText } from 'src/modules/guide/formatted-text/clean-formatted-text';
+import { cleanFormattedText, cleanPlainText } from 'src/modules/guide/formatted-text/clean-formatted-text';
+import { TextImageUploadedDto } from 'src/modules/guide/images/text-image.dto';
+import { TextImageKind } from 'src/modules/guide/images/text-image.enum';
+import { TextImageFile, TextImageService } from 'src/modules/guide/images/text-image.service';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { StorageService } from 'src/modules/storage/storage.service';
 import { normalizeDataSourceKey } from 'src/shared/constants/data-source-key.constants';
@@ -24,7 +27,7 @@ import {
 import { TemplateStatus } from '../enum/config-template.enum';
 import { readTemplateFormat } from '../import/template-format';
 import { ConfigTemplate, ConfigTemplateDocument } from '../schema/config-template.schema';
-import { VariableGuidance, VariableGuidanceDocument } from '../schema/variable-guidance.schema';
+import { VariableGuidance, VariableGuidanceDocument, VariableGuidanceImage } from '../schema/variable-guidance.schema';
 
 /** A template with the status its release requests give it. */
 export type TemplateWithStatus = ConfigTemplate & { status: TemplateStatus; releaseRequest?: ConfigRelease };
@@ -60,6 +63,7 @@ export class ConfigTemplateService {
     private readonly configReleaseService: ConfigReleaseService,
     private readonly dataSourceConfigService: DataSourceConfigService,
     private readonly storageService: StorageService,
+    private readonly textImageService: TextImageService,
   ) {}
 
   /** Every template version of the data source, newest upload first. */
@@ -87,17 +91,85 @@ export class ConfigTemplateService {
       de: cleanFormattedText(dto.text?.de),
       en: cleanFormattedText(dto.text?.en),
     };
+    const images = await this.cleanGuidanceImages(key, dto.images ?? []);
     // Mongoose drops a field set to `undefined` from an update, so emptied guidance has to be unset explicitly,
     // or the text the data source just cleared would stay on page 3.
-    const update = hasLocalizedText(text)
-      ? { $set: { text, updatedBy: user.userId } }
-      : { $set: { updatedBy: user.userId }, $unset: { text: 1 } };
+    const $set: Partial<VariableGuidance> = { updatedBy: user.userId };
+    const $unset: Record<string, 1> = {};
+    if (hasLocalizedText(text)) {
+      $set.text = text;
+    } else {
+      $unset.text = 1;
+    }
+    if (images.length) {
+      $set.images = images;
+    } else {
+      $unset.images = 1;
+    }
+    const update = Object.keys($unset).length ? { $set, $unset } : { $set };
     const saved = await this.guidanceModel.findOneAndUpdate({ dataSourceKey: key }, update, {
       new: true,
       upsert: true,
       lean: true,
     });
     return this.toGuidanceDto(saved);
+  }
+
+  /**
+   * Uploads a picture for the guidance (FDPG-28). It shows on page 3 once the guidance is saved with it. PNG or JPEG
+   * only, read from the bytes, at most 2 MB.
+   */
+  async uploadGuidanceImage(
+    rawKey: string,
+    file: Express.Multer.File | undefined,
+    user: IRequestUser,
+  ): Promise<TextImageUploadedDto> {
+    const key = await this.loadMethodAKey(rawKey);
+    return this.textImageService.store(TextImageKind.VariableGuidance, file, user, key);
+  }
+
+  /** A picture uploaded for this data source's guidance, saved or not: the editor shows it before the save. */
+  async readGuidanceImage(rawKey: string, imageId: string): Promise<TextImageFile> {
+    const key = await this.loadMethodAKey(rawKey);
+    return this.textImageService.read(TextImageKind.VariableGuidance, imageId, key);
+  }
+
+  /**
+   * A picture of the saved guidance, as researchers read it on page 3. A picture that was uploaded but never saved
+   * with the guidance, or was removed from it, is not served. The caller has already established that researchers
+   * may see the data source.
+   */
+  async readOfferedGuidanceImage(rawKey: string, imageId: string): Promise<TextImageFile> {
+    const key = normalizeDataSourceKey(rawKey);
+    const guidance = await this.guidanceModel.findOne({ dataSourceKey: key }).lean();
+    if (!guidance?.images?.some((image) => image.imageId === imageId)) {
+      throw new NotFoundException('No such picture');
+    }
+    return this.textImageService.read(TextImageKind.VariableGuidance, imageId, key);
+  }
+
+  /**
+   * Checks the pictures of the guidance: each was uploaded for this data source, appears once, and has its
+   * alternative text in German and English (FDPG-28, as for the guide's pictures). The guidance goes through no
+   * release, so the check runs on the save.
+   */
+  private async cleanGuidanceImages(
+    key: string,
+    images: NonNullable<VariableGuidanceUpdateDto['images']>,
+  ): Promise<VariableGuidanceImage[]> {
+    const cleaned = images.map((image, index) => {
+      const alt = { de: cleanPlainText(image.alt?.de), en: cleanPlainText(image.alt?.en) };
+      if (!alt.de || !alt.en) {
+        throw new BadRequestException(`Picture ${index + 1}: give the alternative text in German and English`);
+      }
+      return { imageId: image.imageId, alt };
+    });
+    const ids = cleaned.map((image) => image.imageId);
+    if (new Set(ids).size !== ids.length) {
+      throw new BadRequestException('A picture appears twice');
+    }
+    await this.textImageService.assertKnown(TextImageKind.VariableGuidance, ids, key);
+    return cleaned;
   }
 
   /**
@@ -450,6 +522,14 @@ export class ConfigTemplateService {
   private toGuidanceDto(guidance?: VariableGuidance | null): VariableGuidanceGetDto {
     return {
       text: guidance?.text,
+      ...(guidance?.images?.length
+        ? {
+            images: guidance.images.map((image) => ({
+              imageId: image.imageId,
+              alt: { de: image.alt?.de, en: image.alt?.en },
+            })),
+          }
+        : {}),
       updatedAt: guidance?.updatedAt,
       updatedBy: guidance?.updatedBy,
     };

@@ -91,6 +91,8 @@ describe('UPLOAD_PATH_RULES, the one table of upload paths (S8)', () => {
     [
       ConfigUpload.DataDictionaryWaveFile,
       ConfigUpload.VariableTemplate,
+      ConfigUpload.GuideImage,
+      ConfigUpload.GuidanceImage,
       ApplicationUpload.VariableSelectionFile,
     ].forEach((purpose) =>
       expect([purpose, getUploadPathGroup(purpose)]).toEqual([purpose, UploadPathGroup.ConfigurationUploads]),

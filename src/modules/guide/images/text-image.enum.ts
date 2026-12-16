@@ -1,0 +1,23 @@
+/** Which text a picture belongs to (FDPG-6, FDPG-28). It decides who may upload and who may read the picture. */
+export enum TextImageKind {
+  /** A picture of the guide page (page 2). Admin uploads it; researchers see it once a released version shows it. */
+  Guide = 'GUIDE',
+  /** A picture of a Method A data source's guidance for researchers (page 3). */
+  VariableGuidance = 'VARIABLE_GUIDANCE',
+}
+
+/** Limits of the pictures, checked on the server. */
+export const TEXT_IMAGE_LIMITS = {
+  /** Characters of one alternative text, as in the prototype. */
+  altText: 250,
+  /** Pictures in one data source's guidance. */
+  guidanceImages: 20,
+} as const;
+
+/** Why an upload of a picture is refused. */
+export enum TextImageErrorCode {
+  /** The file is neither PNG nor JPEG by its first bytes, whatever its name or declared type says. */
+  UnsupportedType = 'TEXT_IMAGE_UNSUPPORTED_TYPE',
+  /** No file in the request. */
+  NoFile = 'TEXT_IMAGE_NO_FILE',
+}
