@@ -225,10 +225,13 @@ export class FormDraftSaveDto {
 
   @Expose()
   @IsArray()
-  @ArrayMaxSize(500)
   @ValidateNested({ each: true })
   @Type(() => FormElementDto)
-  @ApiProperty({ type: FormElementDto, isArray: true })
+  @ApiProperty({
+    type: FormElementDto,
+    isArray: true,
+    description: 'Any number of elements (FA-4); the editor only warns above 15 fields on one page',
+  })
   elements: FormElementDto[];
 
   @Expose()
