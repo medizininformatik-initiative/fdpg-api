@@ -57,6 +57,18 @@ describe('VariablesSettingsService', () => {
       expect(formModel.findOne).toHaveBeenCalledWith({ openDraftOf: 'GEMTEX' });
     });
 
+    it('returns the info text of a Method A field and never one for Method C (FDPG-61)', async () => {
+      answers({ variables: { freeTextInfo: { en: 'Name the waves too.' } } });
+      await expect(service.getSettings('GEMTEX')).resolves.toEqual(
+        expect.objectContaining({ freeTextInfo: { en: 'Name the waves too.' } }),
+      );
+
+      dataSourceConfigService.getByKey.mockResolvedValue({ key: 'DIFE', variableMethod: VariableMethod.C });
+      answers({ variables: { freeTextInfo: { en: 'left from Method A' } } });
+      const methodC = await service.getSettings('DIFE');
+      expect(methodC.freeTextInfo).toBeUndefined();
+    });
+
     it('falls back to the version that waits for Admin and says it cannot be changed', async () => {
       answers(null, { variables: { freeTextRequired: true }, state: FormDefinitionState.Pending });
 
@@ -121,6 +133,21 @@ describe('VariablesSettingsService', () => {
       expect(result.source).toBe(VariablesSettingsSource.Draft);
     });
 
+    it('writes the trimmed info text of a Method A field, and none when both languages are blank (FDPG-61)', async () => {
+      answers({ _id: 'draft' });
+      saved({});
+
+      await service.saveSettings('GEMTEX', { freeTextInfo: { de: ' Auch die Wellen ', en: ' ' } }, USER);
+      expect(formModel.findOneAndUpdate.mock.calls[0][1].$set.variables.freeTextInfo).toEqual({
+        de: 'Auch die Wellen',
+        en: undefined,
+      });
+
+      answers({ _id: 'draft' });
+      await service.saveSettings('GEMTEX', { freeTextInfo: { de: ' ', en: '' } }, USER);
+      expect(formModel.findOneAndUpdate.mock.calls[1][1].$set.variables.freeTextInfo).toBeUndefined();
+    });
+
     it('keeps only the description for a Method C data source, whose answer is always required', async () => {
       dataSourceConfigService.getByKey.mockResolvedValue({ key: 'DIFE', variableMethod: VariableMethod.C });
       answers({ _id: 'draft' });
@@ -128,7 +155,12 @@ describe('VariablesSettingsService', () => {
 
       await service.saveSettings(
         'DIFE',
-        { methodCDescription: DESCRIPTION, freeTextLabel: { en: 'ignored' }, freeTextRequired: true },
+        {
+          methodCDescription: DESCRIPTION,
+          freeTextLabel: { en: 'ignored' },
+          freeTextInfo: { en: 'ignored' },
+          freeTextRequired: true,
+        },
         USER,
       );
 

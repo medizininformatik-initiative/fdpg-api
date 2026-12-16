@@ -47,6 +47,16 @@ export class VariablesFreeTextSettingsSaveDto {
 
   @Expose()
   @IsOptional()
+  @ValidateNested()
+  @Type(() => MethodCDescriptionDto)
+  @ApiPropertyOptional({
+    type: MethodCDescriptionDto,
+    description: 'Method A and B only: the info text behind the field\'s "?" (FDPG-61)',
+  })
+  freeTextInfo?: MethodCDescriptionDto;
+
+  @Expose()
+  @IsOptional()
   @IsBoolean()
   @ApiPropertyOptional({
     default: false,
@@ -77,6 +87,9 @@ export class VariablesFreeTextSettingsGetDto {
 
   @ApiPropertyOptional({ type: LocalizedTextDto })
   freeTextLabel?: LocalizedTextDto;
+
+  @ApiPropertyOptional({ type: MethodCDescriptionDto })
+  freeTextInfo?: MethodCDescriptionDto;
 
   @ApiProperty()
   freeTextRequired: boolean;

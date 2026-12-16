@@ -168,8 +168,8 @@ export class VariablesSettingsService {
   }
 
   /**
-   * Method C writes the description and its answer is always required; Method A and B name the field and say
-   * whether it has to be answered.
+   * Method C writes the description and its answer is always required; Method A and B name the field, may give
+   * it an info text (FDPG-61) and say whether it has to be answered.
    */
   private forMethod(dto: VariablesFreeTextSettingsSaveDto, method: VariableMethod): VariablesSettings {
     if (method === VariableMethod.C) {
@@ -177,6 +177,7 @@ export class VariablesSettingsService {
     }
     return {
       freeTextLabel: this.textOrUndefined(dto.freeTextLabel),
+      freeTextInfo: this.textOrUndefined(dto.freeTextInfo),
       freeTextRequired: dto.freeTextRequired ?? false,
     };
   }
@@ -202,6 +203,7 @@ export class VariablesSettingsService {
       editable,
       methodCDescription: settings?.methodCDescription,
       freeTextLabel: settings?.freeTextLabel,
+      freeTextInfo: variableMethod === VariableMethod.C ? undefined : settings?.freeTextInfo,
       // Method C's answer is always required, whatever a stored version holds, so every reader of this
       // DTO can trust the flag instead of checking the method again.
       freeTextRequired: variableMethod === VariableMethod.C || Boolean(settings?.freeTextRequired),
