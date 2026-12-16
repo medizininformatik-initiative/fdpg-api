@@ -14,6 +14,8 @@ import { SupportedMimetype } from '../../enums/supported-mime-type.enum';
 import { getModelToken } from '@nestjs/mongoose';
 import { Proposal, ProposalDocument } from '../../schema/proposal.schema';
 import { ProposalPdfService } from '../proposal-pdf.service';
+import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
+import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 
 const user = {
   userId: 'userId',
@@ -81,6 +83,8 @@ describe('generated proposal PDF and the scan gate', () => {
         { provide: SchedulerRegistry, useValue: { addTimeout: jest.fn() } },
         { provide: FeasibilityService, useValue: { getQueryContentById: jest.fn() } },
         { provide: AdminConfigService, useValue: { getDataPrivacyConfig: jest.fn().mockResolvedValue([]) } },
+        { provide: FormDefinitionService, useValue: { getReleasedVersion: jest.fn() } },
+        { provide: DataSourceConfigService, useValue: { findByKey: jest.fn() } },
       ],
     }).compile();
 
