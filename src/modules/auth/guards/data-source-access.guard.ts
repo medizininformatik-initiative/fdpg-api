@@ -16,7 +16,7 @@ export const DATA_SOURCE_KEY_PARAM = 'key';
  *   roles do not count.
  * - When the route has a `:key` parameter, the key of the built-in MII is refused for every role,
  *   because no configured data source can hold it, and any other key must be in the account's
- *   `assignedDataSources`.
+ *   `assignedDataSources`, except for Admin and the FDPG office, which hold no keys.
  *
  * The keys are read from the access token on every request, so a change in Keycloak applies at the
  * next login and needs no data in FDPG.
@@ -53,8 +53,9 @@ export class DataSourceAccessGuard implements CanActivate {
       throw new ForbiddenException(`${key} is built into FDPG and is not configured here`);
     }
 
-    // Admin works on every configured data source (TMF, 4 December 2026) and holds no keys.
-    if (user.singleKnownRole === Role.Admin) {
+    // Admin works on every configured data source (TMF, 4 December 2026) and holds no keys. The FDPG office sees
+    // every data source as well (FA-11, FA-12); it reaches only the routes that name it, which read (FDPG-17).
+    if (user.singleKnownRole === Role.Admin || user.singleKnownRole === Role.FdpgMember) {
       return true;
     }
 

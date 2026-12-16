@@ -80,6 +80,13 @@ describe('Route roles and DataSourceAdmin', () => {
     );
   });
 
+  it('the FDPG office reaches two guarded routes, both for reading: the list and the draft (FDPG-17)', () => {
+    const office = routes
+      .filter((r) => r.guards.includes(DataSourceAccessGuard) && r.roles.includes(Role.FdpgMember))
+      .map((r) => r.route);
+    expect(office.sort()).toEqual(['DataSourceConfigController.getAll', 'FormDefinitionController.getDraft']);
+  });
+
   it('every route that names DataSourceAdmin runs the data-source access guard', () => {
     const unguarded = routes
       .filter((r) => r.roles.includes(Role.DataSourceAdmin))

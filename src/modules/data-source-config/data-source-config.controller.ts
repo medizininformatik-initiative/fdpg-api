@@ -27,24 +27,36 @@ import { DataSourceConfigService } from './service/data-source-config.service';
 
 /**
  * Configured data sources (F1, FA-36). Admin creates and sees every record; a DataSourceAdmin sees the
- * data sources whose keys are in the account's `assignedDataSources`. MII is refused for every role.
+ * data sources whose keys are in the account's `assignedDataSources`. The FDPG office only lists them, for the
+ * form preview (FDPG-17). MII is refused for every role.
  */
 @ApiController('data-source-configs')
 export class DataSourceConfigController {
   constructor(private readonly dataSourceConfigService: DataSourceConfigService) {}
 
   @Get()
-  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin)
+  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin, Role.FdpgMember)
   @ApiOperation({
     summary: 'Lists configured data sources',
     description:
       "Admin: every record. DataSourceAdmin: one entry per key in the account's assignedDataSources, without the built-in MII; " +
-      'an entry without a record holds only the key.',
+      'an entry without a record holds only the key. FdpgMember: every record with its key, names, status and variable method only, ' +
+      'to choose the form it previews (FDPG-17).',
   })
   @ApiOkResponse({ type: DataSourceConfigGetDto, isArray: true })
   async getAll(@Request() { user }: FdpgRequest): Promise<DataSourceConfigGetDto[]> {
     if (user.singleKnownRole === Role.Admin) {
       return this.dataSourceConfigService.findAll();
+    }
+    if (user.singleKnownRole === Role.FdpgMember) {
+      const records = await this.dataSourceConfigService.findAll();
+      return records.map(({ key, shortName, name, status, variableMethod }) => ({
+        key,
+        shortName,
+        name,
+        status,
+        variableMethod,
+      }));
     }
     const keys = (user.dataSourceKeys ?? []).filter((key) => !RESERVED_DATA_SOURCE_KEYS.includes(key));
     return this.dataSourceConfigService.findForKeys(keys);

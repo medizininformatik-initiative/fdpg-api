@@ -59,8 +59,9 @@ export class FormDefinitionController {
     return this.formDefinitionService.getReleasedVersion(key, version);
   }
 
+  /** The FDPG office reads the draft for the preview only (FDPG-17); the routes that change it do not name it. */
   @Get(':key/draft')
-  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin)
+  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin, Role.FdpgMember)
   @ApiParam({ name: 'key', example: 'GEMTEX' })
   @ApiOperation({ summary: "Opens the data source's draft" })
   @ApiOkResponse({ type: FormDefinitionGetDto })
