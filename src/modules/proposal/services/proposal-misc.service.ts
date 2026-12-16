@@ -653,7 +653,8 @@ export class ProposalMiscService {
 
         // Determine approval status
         let approvalStatus = '';
-        if (proposal.uacApprovedLocations?.includes(location)) {
+        // Signing moves a location from uacApprovedLocations to signedContracts; it is still approved
+        if (proposal.uacApprovedLocations?.includes(location) || proposal.signedContracts?.includes(location)) {
           approvalStatus = 'Approved';
         } else if (proposal.requestedButExcludedLocations?.includes(location)) {
           approvalStatus = 'Denied';

@@ -29,6 +29,11 @@ export const validateDizConditionApproval = (proposal: Proposal, user: IRequestU
     if (proposal.status !== ProposalStatus.LocationCheck && proposal.status !== ProposalStatus.Contracting) {
       throw new ForbiddenException('DIZ members can only set condition approval during location check or contracting.');
     }
+    // A new answer would remove the signature. After signing, the answer can no longer be changed; the location
+    // contacts FDPG instead (FDPG-48 follow-up, decision D2).
+    if (proposal.status === ProposalStatus.Contracting && proposal.signedContracts?.includes(user.miiLocation)) {
+      throw new ForbiddenException('The location has signed. Its answer can no longer be changed');
+    }
   } else {
     if (proposal.status !== ProposalStatus.LocationCheck) {
       throw new ForbiddenException('The current status does not allow to set the diz approval');
