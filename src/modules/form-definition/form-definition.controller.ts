@@ -59,9 +59,22 @@ export class FormDefinitionController {
     return this.formDefinitionService.getReleasedVersion(key, version);
   }
 
-  /** The FDPG office reads the draft for the preview only (FDPG-17); the routes that change it do not name it. */
-  @Get(':key/draft')
+  /** The only route of this controller the FDPG office reaches with a key: it reads, and changes nothing. */
+  @Get(':key/preview')
   @DataSourceAccess(Role.DataSourceAdmin, Role.Admin, Role.FdpgMember)
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({
+    summary: 'The forms "Preview as researcher" offers: the live version, the one waiting for release, the draft',
+    description: 'In this order, and only those that exist (FDPG-17). An empty list when the data source has no form.',
+  })
+  @ApiOkResponse({ type: FormDefinitionGetDto, isArray: true })
+  @ApiForbiddenResponse({ description: 'MII, or a key that is not assigned to the account' })
+  async getPreviewForms(@Param('key') key: string): Promise<FormDefinitionGetDto[]> {
+    return this.formDefinitionService.getPreviewForms(key);
+  }
+
+  @Get(':key/draft')
+  @DataSourceAccess(Role.DataSourceAdmin, Role.Admin)
   @ApiParam({ name: 'key', example: 'GEMTEX' })
   @ApiOperation({ summary: "Opens the data source's draft" })
   @ApiOkResponse({ type: FormDefinitionGetDto })

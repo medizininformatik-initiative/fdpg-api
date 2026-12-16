@@ -178,6 +178,38 @@ describe('FormDefinitionService', () => {
       await expect(service.validateDraft('GEMTEX')).resolves.toEqual({ errors: [], warnings: [] });
     });
   });
+  describe('getPreviewForms (FDPG-17)', () => {
+    const stored = (forms: { live?: object; pending?: object; draft?: object }) =>
+      model.findOne.mockImplementation((filter) =>
+        query((filter.openDraftOf ? forms.draft : filter.state === 'RELEASED' ? forms.live : forms.pending) ?? null),
+      );
+
+    it('lists the live version, the waiting one and the draft, in this order', async () => {
+      stored({
+        draft: { _id: 'd', state: FormDefinitionState.SentBack },
+        pending: { _id: 'p', state: FormDefinitionState.Pending },
+        live: { _id: 'l', state: FormDefinitionState.Released, version: 2 },
+      });
+      const forms = await service.getPreviewForms(' gemtex ');
+      expect(forms.map((form) => form._id)).toEqual(['l', 'p', 'd']);
+      expect(model.findOne).toHaveBeenCalledWith({ dataSourceKey: 'GEMTEX', state: FormDefinitionState.Released });
+    });
+
+    it('takes the newest released version', async () => {
+      const released = query({ _id: 'l', state: FormDefinitionState.Released, version: 3 });
+      model.findOne.mockReturnValueOnce(released);
+      await service.getPreviewForms('GEMTEX');
+      expect(released.sort).toHaveBeenCalledWith({ version: -1 });
+    });
+
+    it('leaves out what does not exist, and answers an empty list without any form', async () => {
+      stored({ live: { _id: 'l', state: FormDefinitionState.Released, version: 1 } });
+      expect(await service.getPreviewForms('GEMTEX')).toHaveLength(1);
+      stored({});
+      expect(await service.getPreviewForms('GEMTEX')).toEqual([]);
+    });
+  });
+
   describe('getReleasedVersion and checkConfiguredAnswers', () => {
     const released = {
       _id: 'f2',

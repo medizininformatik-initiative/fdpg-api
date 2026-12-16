@@ -86,6 +86,20 @@ export class FormDefinitionService {
   }
 
   /**
+   * The forms "Preview as researcher" offers (FDPG-17): the version researchers see now, the one waiting for
+   * Admin and the open draft, in this order and only those that exist. A sent-back version is the open draft again.
+   */
+  async getPreviewForms(rawKey: string): Promise<FormDefinitionGetDto[]> {
+    const key = normalizeDataSourceKey(rawKey);
+    const forms = await Promise.all([
+      this.formModel.findOne({ dataSourceKey: key, state: FormDefinitionState.Released }).sort({ version: -1 }).lean(),
+      this.formModel.findOne({ dataSourceKey: key, state: FormDefinitionState.Pending }).lean(),
+      this.formModel.findOne({ openDraftOf: key }).lean(),
+    ]);
+    return forms.filter((form) => form !== null).map((form) => this.toDto(form));
+  }
+
+  /**
    * Checks the answers of an application's configured data-source part against the form version it holds
    * (FDPG-7, FDPG-10, NF-A18). A saved application may leave questions empty; at hand-in every required
    * question must be answered. Answers that do not fit the form are refused with their problems.
