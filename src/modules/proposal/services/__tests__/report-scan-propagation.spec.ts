@@ -175,6 +175,41 @@ describe('report upload scan propagation', () => {
       expect(error).toBeInstanceOf(VirusDetectedException);
     });
 
+    it('takes the report and its files back out when the registration refuses its copy (S11)', async () => {
+      const document = proposalDocument();
+      proposalCrudService.findDocument.mockResolvedValue(document);
+      storageService.uploadFile.mockResolvedValue({ scanned: true });
+      registrationFormReportService.handleReportCreate.mockRejectedValueOnce(new VirusDetectedException());
+      const eventEngineService = (reportService as any).eventEngineService;
+
+      const error = await getError(
+        async () => await reportService.createReport('proposalId', createDto, [fileOf('a.pdf')], user),
+      );
+
+      expect(error).toBeInstanceOf(VirusDetectedException);
+      expect(document.reports).toEqual([]);
+      expect(document.save).toHaveBeenCalledTimes(2);
+      expect(storageService.deleteManyBlobs).toHaveBeenCalledWith([expect.stringContaining('proposalId')]);
+      expect(eventEngineService.handleProposalReportCreate).not.toHaveBeenCalled();
+    });
+
+    it('deletes the files it already stored when a later file is refused, and saves nothing (S11)', async () => {
+      const document = proposalDocument();
+      proposalCrudService.findDocument.mockResolvedValue(document);
+      storageService.uploadFile
+        .mockResolvedValueOnce({ scanned: true })
+        .mockRejectedValueOnce(new VirusScannerUnavailableException());
+
+      const error = await getError(
+        async () => await reportService.createReport('proposalId', createDto, [fileOf('a.pdf'), fileOf('b.pdf')], user),
+      );
+
+      expect(error).toBeInstanceOf(VirusScannerUnavailableException);
+      expect(storageService.deleteManyBlobs).toHaveBeenCalledTimes(1);
+      expect(storageService.deleteManyBlobs.mock.calls[0][0]).toHaveLength(1);
+      expect(document.save).not.toHaveBeenCalled();
+    });
+
     it('keeps today‘s tolerance for an unrelated transient failure', async () => {
       proposalCrudService.findDocument.mockResolvedValue(proposalDocument());
       registrationFormReportService.handleReportCreate.mockRejectedValueOnce(new Error('registry unreachable'));
@@ -267,6 +302,39 @@ describe('report upload scan propagation', () => {
         await reportService.updateReport('proposalId', 'reportId', replaceDto, [fileOf('new.pdf')], user);
 
         expect(order).toEqual(['scan', 'delete']);
+      });
+
+      it('deletes the replaced files only after the save holds (S11)', async () => {
+        const document = documentWithAttachments();
+        proposalCrudService.findDocument.mockResolvedValue(document);
+        const order: string[] = [];
+        (document.save as jest.Mock).mockImplementationOnce(async () => {
+          order.push('save');
+          return { reports: [{ _id: { toString: () => 'reportId' }, toObject: () => ({ uploads: [] }) }] };
+        });
+        storageService.deleteManyBlobs.mockImplementationOnce(async () => {
+          order.push('delete');
+        });
+
+        await reportService.updateReport('proposalId', 'reportId', replaceDto, [fileOf('new.pdf')], user);
+
+        expect(order).toEqual(['save', 'delete']);
+        expect(storageService.deleteManyBlobs).toHaveBeenCalledWith(['dropped-blob']);
+      });
+
+      it('keeps the stored report and its files when storing a new file is refused (S11)', async () => {
+        const document = documentWithAttachments();
+        proposalCrudService.findDocument.mockResolvedValue(document);
+        storageService.uploadFile.mockRejectedValueOnce(new VirusScannerUnavailableException());
+
+        const error = await getError(
+          async () => await reportService.updateReport('proposalId', 'reportId', replaceDto, [fileOf('a.pdf')], user),
+        );
+
+        expect(error).toBeInstanceOf(VirusScannerUnavailableException);
+        expect(storageService.deleteManyBlobs).not.toHaveBeenCalled();
+        expect(document.reports[0].uploads.map((upload) => upload.blobName)).toEqual(['kept-blob', 'dropped-blob']);
+        expect(document.save).not.toHaveBeenCalled();
       });
 
       it('deletes nothing and keeps the attachment references when the scan rejects', async () => {

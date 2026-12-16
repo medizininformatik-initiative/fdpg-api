@@ -23,4 +23,5 @@ export enum BadRequestError {
   VariableFileHasMacros = '400-022',
   VariableFileColumnsDoNotMatch = '400-023',
   VariableFileNothingMarked = '400-024',
+  UploadLegacyWorkbook = '400-025',
 }

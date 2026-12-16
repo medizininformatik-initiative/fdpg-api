@@ -32,6 +32,8 @@ interface IKnownIdentities {
    * A draft may retire them but never leave them out (FDPG-9).
    */
   releasedFieldIds: Set<string>;
+  /** The type each of those fields has there. Answers were given to it, so it never changes (S11). */
+  releasedTypeByField: Map<string, FormElement['type']>;
   /** The "Type of use" question of the open draft, else of the newest version that has one (FDPG-7). */
   typeOfUse?: FormElement;
 }
@@ -135,8 +137,12 @@ export class FormDefinitionService {
   }
 
   /**
-   * Creates the draft or replaces its content. A new draft records the newest released version it follows.
-   * Answers 404 when the key has no data-source record: a form belongs to a data source the Admin has created (F1).
+   * Creates the draft or replaces its content. A new draft records the newest released version it follows and
+   * takes that version's page-3 settings. Answers 404 when the key has no data-source record: a form belongs to a
+   * data source the Admin has created (F1).
+   *
+   * The page-3 settings are never written here, even when the body carries them: only `/ds/variables` changes
+   * them, with its own checks. An editor tab left open would otherwise write old settings back with every save.
    */
   async saveDraft(rawKey: string, dto: FormDraftSaveDto, user: IRequestUser): Promise<FormDefinitionGetDto> {
     const key = normalizeDataSourceKey(rawKey);
@@ -151,7 +157,7 @@ export class FormDefinitionService {
     const latestReleased = await this.formModel
       .findOne({ dataSourceKey: key, state: FormDefinitionState.Released })
       .sort({ version: -1 })
-      .select({ version: 1 })
+      .select({ version: 1, variables: 1 })
       .lean();
 
     const saved = await this.formModel
@@ -161,8 +167,6 @@ export class FormDefinitionService {
           $set: {
             basicFields,
             elements,
-            // The page-3 settings have their own endpoint. A save that does not mention them keeps the stored block.
-            ...(dto.variables === undefined ? {} : { variables: dto.variables }),
             updatedBy: user.userId,
           },
           $setOnInsert: {
@@ -170,6 +174,7 @@ export class FormDefinitionService {
             openDraftOf: key,
             state: FormDefinitionState.Draft,
             basedOnVersion: latestReleased?.version,
+            ...(latestReleased?.variables ? { variables: latestReleased.variables } : {}),
           },
         },
         { upsert: true, new: true, lean: true },
@@ -223,17 +228,24 @@ export class FormDefinitionService {
         updatedAt: 1,
         'elements.fieldId': 1,
         'elements.basicField': 1,
+        'elements.type': 1,
         'elements.help': 1,
         'elements.options': 1,
       })
       .lean();
 
-    const known: IKnownIdentities = { fieldIds: new Set(), optionIdsByField: new Map(), releasedFieldIds: new Set() };
+    const known: IKnownIdentities = {
+      fieldIds: new Set(),
+      optionIdsByField: new Map(),
+      releasedFieldIds: new Set(),
+      releasedTypeByField: new Map(),
+    };
     for (const form of forms) {
       for (const element of form.elements ?? []) {
         known.fieldIds.add(element.fieldId);
         if (form.state === FormDefinitionState.Released || form.state === FormDefinitionState.Pending) {
           known.releasedFieldIds.add(element.fieldId);
+          known.releasedTypeByField.set(element.fieldId, element.type);
         }
         const optionIds = known.optionIdsByField.get(element.fieldId) ?? new Set<string>();
         (element.options ?? []).forEach((option) => optionIds.add(option.optionId));
@@ -279,6 +291,14 @@ export class FormDefinitionService {
         throw new BadRequestException(`Field ${fieldId} appears twice`);
       }
       fieldIds.add(fieldId);
+      // The "Type of use" question is left out: the server sets its type itself.
+      const releasedType = known.releasedTypeByField.get(fieldId);
+      if (releasedType && releasedType !== element.type && !isTypeOfUse(element)) {
+        throw new BadRequestException(
+          `Field ${fieldId} is part of a released or waiting version as ${releasedType}; its type cannot change. ` +
+            'Retire it and add a new question instead.',
+        );
+      }
 
       const knownOptionIds = known.optionIdsByField.get(fieldId) ?? new Set<string>();
       const optionIds = new Set<string>();

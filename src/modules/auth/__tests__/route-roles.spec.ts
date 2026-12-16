@@ -5,6 +5,8 @@ import { APPLICATION_ROLES } from 'src/shared/constants/role.constants';
 import { ROLES_KEY } from 'src/shared/decorators/role.decorator';
 import { Role } from 'src/shared/enums/role.enum';
 import { DataSourceAccessGuard } from '../guards/data-source-access.guard';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { ProposalAccessGuard } from 'src/modules/proposal/guards/proposal-access.guard';
 
 /**
  * FA-36: DataSourceAdmin reaches only the data-source configuration routes. Adding the role to the enum
@@ -64,7 +66,7 @@ describe('Route roles and DataSourceAdmin', () => {
     expect([...APPLICATION_ROLES, Role.DataSourceAdmin].sort()).toEqual(Object.values(Role).sort());
   });
 
-  it('only the data-source configuration routes name DataSourceAdmin', () => {
+  it('only the data-source configuration routes and the released guide name DataSourceAdmin', () => {
     const configurationControllers = [
       'DataSourceConfigController.',
       'FormDefinitionController.',
@@ -75,9 +77,10 @@ describe('Route roles and DataSourceAdmin', () => {
     ];
     const withRole = routes.filter((r) => r.roles.includes(Role.DataSourceAdmin)).map((r) => r.route);
     expect(withRole.length).toBeGreaterThan(0);
-    expect(withRole.filter((route) => !configurationControllers.some((prefix) => route.startsWith(prefix)))).toEqual(
-      [],
-    );
+    // The released guide is what every researcher sees; "Preview as researcher" shows it as pages 2 and 9 (FDPG-17).
+    expect(withRole.filter((route) => !configurationControllers.some((prefix) => route.startsWith(prefix)))).toEqual([
+      'GuideController.getCurrent',
+    ]);
   });
 
   it('the FDPG office reaches two guarded routes, both for reading: the list and the preview (FDPG-17)', () => {
@@ -87,11 +90,50 @@ describe('Route roles and DataSourceAdmin', () => {
     expect(office.sort()).toEqual(['DataSourceConfigController.getAll', 'FormDefinitionController.getPreviewForms']);
   });
 
-  it('every route that names DataSourceAdmin runs the data-source access guard', () => {
+  it('every route that names DataSourceAdmin runs the data-source access guard, except three that read', () => {
     const unguarded = routes
       .filter((r) => r.roles.includes(Role.DataSourceAdmin))
       .filter((r) => !r.guards.includes(DataSourceAccessGuard))
       .map((r) => r.route);
-    expect(unguarded).toEqual([]);
+    // The basic-field catalogue is the same for every data source, and a released form version and the released
+    // guide are what every researcher sees, so none of them needs the key check.
+    expect(unguarded.sort()).toEqual([
+      'FormDefinitionController.getBasicFields',
+      'FormDefinitionController.getReleasedVersion',
+      'GuideController.getCurrent',
+    ]);
+  });
+
+  it('every route that needs a login names its roles, except one with its own access guard (S6)', () => {
+    const anyToken = routes.filter((r) => r.guards.includes(JwtAuthGuard) && r.roles.length === 0).map((r) => r.route);
+    // TMF's application route names no roles: its own guard (ProposalAccessGuard) checks the account against the
+    // application it reads.
+    expect(anyToken).toEqual(['ProposalCrudController.find']);
+    expect(routes.find((r) => r.route === 'ProposalCrudController.find')?.guards).toContain(ProposalAccessGuard);
+  });
+
+  it('the two read routes of the form definitions take every application role and DataSourceAdmin (S6)', () => {
+    const rolesOf = (route: string) =>
+      routes
+        .find((r) => r.route === route)
+        ?.roles.slice()
+        .sort();
+    const expected = [...APPLICATION_ROLES, Role.DataSourceAdmin].sort();
+    expect(rolesOf('FormDefinitionController.getBasicFields')).toEqual(expected);
+    expect(rolesOf('FormDefinitionController.getReleasedVersion')).toEqual(expected);
+  });
+
+  it('the released guide takes every application role and DataSourceAdmin; its draft stays with Admin (FDPG-17)', () => {
+    const rolesOf = (route: string) =>
+      routes
+        .find((r) => r.route === route)
+        ?.roles.slice()
+        .sort();
+    expect(rolesOf('GuideController.getCurrent')).toEqual([...APPLICATION_ROLES, Role.DataSourceAdmin].sort());
+    expect(rolesOf('GuideController.getDraft')).toEqual([Role.Admin]);
+  });
+
+  it('only Admin reads a Hub record by its external identifier, pending and withdrawn ones included (S11)', () => {
+    expect(routes.find((r) => r.route === 'DataSourceController.getByExternalIdentifier')?.roles).toEqual([Role.Admin]);
   });
 });

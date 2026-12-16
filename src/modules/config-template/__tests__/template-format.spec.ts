@@ -1,4 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
+import { ValidationException } from 'src/exceptions/validation/validation.exception';
+import { BadRequestError } from 'src/shared/enums/bad-request-error.enum';
 import * as JSZip from 'jszip';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { FDPG_TEMPLATE_COLUMNS, readTemplateFormat } from '../import/template-format';
@@ -125,6 +127,25 @@ describe('readTemplateFormat', () => {
       const disguised = Buffer.concat([Buffer.from('Item,Description,Needed (x)\n'), workbook]);
 
       await expect(readTemplateFormat(disguised, SupportedMimetype.Csv)).rejects.toThrow(BadRequestException);
+    });
+
+    it('gives each refusal a code of its own (S11)', async () => {
+      const codeOf = (promise: Promise<unknown>) =>
+        promise.then(
+          () => undefined,
+          (error: ValidationException) => error.validationErrors?.[0]?.code,
+        );
+      const macros = await xlsxWith(['Item'], { macros: true });
+      const workbook = await xlsxWith([...FDPG_TEMPLATE_COLUMNS]);
+      const xls = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(64)]);
+
+      expect(await codeOf(readTemplateFormat(macros, SupportedMimetype.MsExcelX))).toBe(
+        BadRequestError.VariableFileHasMacros,
+      );
+      expect(await codeOf(readTemplateFormat(workbook, SupportedMimetype.Csv))).toBe(
+        BadRequestError.UploadContentTypeMismatch,
+      );
+      expect(await codeOf(readTemplateFormat(xls, SupportedMimetype.Csv))).toBe(BadRequestError.UploadLegacyWorkbook);
     });
 
     it('reads the sheet the workbook names first, not the lowest-numbered part', async () => {

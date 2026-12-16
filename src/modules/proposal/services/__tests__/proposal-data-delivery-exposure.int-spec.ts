@@ -22,6 +22,9 @@ import { ProposalSyncService } from '../proposal-sync.service';
 import { MongooseModule } from '@nestjs/mongoose';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { CacheModule } from '@nestjs/cache-manager';
+import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
+import { VariablesSettingsService } from 'src/modules/form-definition/variables-settings.service';
+import { ResearcherDictionaryService } from 'src/modules/data-dictionary/service/researcher-dictionary.service';
 import { DeliveryAcceptance, SubDeliveryStatus } from '../../enums/data-delivery.enum';
 import { DeliveryInfoStatus } from '../../enums/delivery-info-status.enum';
 
@@ -168,6 +171,19 @@ describeWithMongo(
     { provide: FhirAuthenticationClient, useValue: { obtainToken: jest.fn() } },
     { provide: KeycloakClient, useValue: { obtainToken: jest.fn() } },
     { provide: StorageService, useValue: { uploadFile: jest.fn(), deleteFile: jest.fn() } },
+    // The configured-form checks are out of these tests: answers and the page-3 text are taken as they are sent.
+    {
+      provide: FormDefinitionService,
+      useValue: { checkConfiguredAnswers: jest.fn(async (part) => part.answers ?? {}) },
+    },
+    {
+      provide: VariablesSettingsService,
+      useValue: { checkText: jest.fn(async (part) => part.variableText?.trim() || undefined) },
+    },
+    {
+      provide: ResearcherDictionaryService,
+      useValue: { checkSelections: jest.fn(async (_key, selections) => selections) },
+    },
   ],
   (getContext) => {
     let context: MongoTestContext;

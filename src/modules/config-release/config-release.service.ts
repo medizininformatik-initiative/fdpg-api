@@ -37,6 +37,8 @@ export interface ConfigReleaseCreateInput {
   wave?: string;
   changeNote?: LocalizedTextDto;
   requestedBy: string;
+  /** The requester's name as the account gives it, so the queue need not show a user id (S11). */
+  requestedByName?: string;
 }
 
 /** What the database refuses a second time, said in the words of each kind. */
@@ -237,7 +239,15 @@ export class ConfigReleaseService {
     const claimed = await this.releaseModel
       .findOneAndUpdate(
         { _id: id, status: ConfigReleaseStatus.Pending },
-        { $set: { status, decidedBy: user.userId, decidedAt: new Date(), sendBackReason } },
+        {
+          $set: {
+            status,
+            decidedBy: user.userId,
+            decidedByName: user.fullName || undefined,
+            decidedAt: new Date(),
+            sendBackReason,
+          },
+        },
         { new: true, lean: true },
       )
       .exec();
@@ -259,6 +269,7 @@ export class ConfigReleaseService {
         en: input.changeNote?.en?.trim() || undefined,
       },
       requestedBy: input.requestedBy,
+      requestedByName: input.requestedByName?.trim() || undefined,
       requestedAt: new Date(),
     });
     return created.toObject();
@@ -328,7 +339,7 @@ export class ConfigReleaseService {
       { _id: id },
       {
         $set: { status: ConfigReleaseStatus.Pending },
-        $unset: { decidedBy: 1, decidedAt: 1, sendBackReason: 1 },
+        $unset: { decidedBy: 1, decidedByName: 1, decidedAt: 1, sendBackReason: 1 },
       },
     );
   }
@@ -502,8 +513,10 @@ export class ConfigReleaseService {
       status: request.status,
       changeNote: request.changeNote,
       requestedBy: request.requestedBy,
+      requestedByName: request.requestedByName,
       requestedAt: request.requestedAt,
       decidedBy: request.decidedBy,
+      decidedByName: request.decidedByName,
       decidedAt: request.decidedAt,
       sendBackReason: request.sendBackReason,
       releasedVersion: request.releasedVersion,

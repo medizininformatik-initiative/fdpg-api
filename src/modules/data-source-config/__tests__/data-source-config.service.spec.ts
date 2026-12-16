@@ -32,11 +32,11 @@ describe('DataSourceConfigService', () => {
     exists: jest.fn(),
     updateOne: jest.fn(),
   };
-  const formDefinitionModel = { updateMany: jest.fn(), aggregate: jest.fn() };
-  const configReleaseModel = { updateMany: jest.fn(), find: jest.fn() };
-  const waveFileModel = { updateMany: jest.fn() };
-  const configTemplateModel = { updateMany: jest.fn() };
-  const variableGuidanceModel = { updateMany: jest.fn() };
+  const formDefinitionModel = { updateMany: jest.fn(), aggregate: jest.fn(), exists: jest.fn() };
+  const configReleaseModel = { updateMany: jest.fn(), find: jest.fn(), exists: jest.fn() };
+  const waveFileModel = { updateMany: jest.fn(), exists: jest.fn() };
+  const configTemplateModel = { updateMany: jest.fn(), exists: jest.fn() };
+  const variableGuidanceModel = { updateMany: jest.fn(), exists: jest.fn() };
   const dataHolderService = { exists: jest.fn(), findNames: jest.fn() };
   const dataSourceService = {
     getByExternalIdentifier: jest.fn(),
@@ -282,6 +282,45 @@ describe('DataSourceConfigService', () => {
       expect(waveFileModel.updateMany.mock.invocationCallOrder[0]).toBeLessThan(recordWrite);
     });
 
+    it('moves the open form draft with the key (B1)', async () => {
+      await service.changeKey('GEMTEX', 'GEMTEX_2');
+
+      expect(formDefinitionModel.updateMany).toHaveBeenCalledWith(
+        { openDraftOf: 'GEMTEX' },
+        { $set: { openDraftOf: 'GEMTEX_2' } },
+      );
+      expect(formDefinitionModel.updateMany.mock.invocationCallOrder[1]).toBeLessThan(
+        model.updateOne.mock.invocationCallOrder[0],
+      );
+    });
+
+    test.each([
+      ['a form definition', formDefinitionModel],
+      ['a release request', configReleaseModel],
+      ['a wave file', waveFileModel],
+      ['a template', configTemplateModel],
+      ['variable guidance', variableGuidanceModel],
+    ])('refuses a new key that %s of an earlier data source still holds', async (_what, holder) => {
+      holder.exists.mockImplementation(async (filter) =>
+        Object.values(filter).includes('OTHER') ? { _id: 'x' } : null,
+      );
+
+      await expect(service.changeKey('GEMTEX', 'OTHER')).rejects.toThrow(
+        'Stored data of an earlier data source still uses the key OTHER',
+      );
+      expect(formDefinitionModel.updateMany).not.toHaveBeenCalled();
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('refuses a new key that an earlier open form draft still holds', async () => {
+      formDefinitionModel.exists.mockImplementation(async (filter) =>
+        filter.openDraftOf === 'OTHER' ? { _id: 'x' } : null,
+      );
+
+      await expect(service.changeKey('GEMTEX', 'OTHER')).rejects.toThrow(ConflictException);
+      expect(formDefinitionModel.updateMany).not.toHaveBeenCalled();
+    });
+
     it('changes nothing when the new key is the old one', async () => {
       await service.changeKey('GEMTEX', 'gemtex');
       expect(model.updateOne).not.toHaveBeenCalled();
@@ -323,9 +362,13 @@ describe('DataSourceConfigService', () => {
 
       await expect(service.changeKey('GEMTEX', 'OTHER')).rejects.toThrow(ConflictException);
 
-      expect(formDefinitionModel.updateMany).toHaveBeenLastCalledWith(
+      expect(formDefinitionModel.updateMany).toHaveBeenCalledWith(
         { dataSourceKey: 'OTHER' },
         { $set: { dataSourceKey: 'GEMTEX' } },
+      );
+      expect(formDefinitionModel.updateMany).toHaveBeenLastCalledWith(
+        { openDraftOf: 'OTHER' },
+        { $set: { openDraftOf: 'GEMTEX' } },
       );
       expect(configReleaseModel.updateMany).toHaveBeenLastCalledWith(
         { dataSourceKey: 'OTHER' },
@@ -342,7 +385,42 @@ describe('DataSourceConfigService', () => {
 
       await expect(service.changeKey('GEMTEX', 'OTHER')).rejects.toThrow(ConflictException);
 
-      expect(formDefinitionModel.updateMany).toHaveBeenCalledTimes(2);
+      // Twice per field: the key and the open draft, forward and back.
+      expect(formDefinitionModel.updateMany).toHaveBeenCalledTimes(4);
+      expect(formDefinitionModel.updateMany).toHaveBeenLastCalledWith(
+        { openDraftOf: 'OTHER' },
+        { $set: { openDraftOf: 'GEMTEX' } },
+      );
+    });
+
+    it('sets the collections back when a rewrite fails half-way, so the call can be repeated', async () => {
+      // The third rewrite: after the form definitions' key and open draft, the release requests fail.
+      configReleaseModel.updateMany.mockRejectedValueOnce(new Error('connection lost'));
+
+      await expect(service.changeKey('GEMTEX', 'OTHER')).rejects.toThrow('connection lost');
+
+      expect(formDefinitionModel.updateMany).toHaveBeenCalledWith(
+        { dataSourceKey: 'OTHER' },
+        { $set: { dataSourceKey: 'GEMTEX' } },
+      );
+      expect(formDefinitionModel.updateMany).toHaveBeenLastCalledWith(
+        { openDraftOf: 'OTHER' },
+        { $set: { openDraftOf: 'GEMTEX' } },
+      );
+      expect(configReleaseModel.updateMany).toHaveBeenLastCalledWith(
+        { dataSourceKey: 'OTHER' },
+        { $set: { dataSourceKey: 'GEMTEX' } },
+      );
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('answers with the first error when setting the collections back fails too', async () => {
+      configReleaseModel.updateMany
+        .mockRejectedValueOnce(new Error('connection lost'))
+        .mockRejectedValueOnce(new Error('still down'));
+
+      await expect(service.changeKey('GEMTEX', 'OTHER')).rejects.toThrow('connection lost');
+      expect(model.updateOne).not.toHaveBeenCalled();
     });
 
     it('rewrites every collection whose schema stores dataSourceKey', () => {
@@ -364,6 +442,11 @@ describe('DataSourceConfigService', () => {
       expect(storing.length).toBeGreaterThan(0);
       expect(storing.every(Boolean)).toBe(true);
       expect([...service.keyHolderCollections].sort()).toEqual([...storing].sort());
+    });
+
+    it('rewrites the open-draft field of the form definitions with the key', () => {
+      expect(service.keyHolderFields).toContain('form-definitions.openDraftOf');
+      expect(service.keyHolderFields).toContain('form-definitions.dataSourceKey');
     });
   });
 
@@ -456,6 +539,28 @@ describe('DataSourceConfigService', () => {
     it('refuses to switch on a data source researchers cannot use yet, and names what is missing', async () => {
       released();
       model.findOne.mockReturnValue(chain(stored({ variableMethod: VariableMethod.A })));
+
+      const error = await service.setActive('GEMTEX', true).catch((caught) => caught);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse()).toEqual(
+        expect.objectContaining({
+          missing: [
+            ReadinessItem.DataSourceAdminAccount,
+            ReadinessItem.VariablesReleased,
+            ReadinessItem.FormVersionReleased,
+          ],
+        }),
+      );
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    // A paused data source is checked again when it is switched back on (finding 3 of the fix review).
+    it('refuses to switch a paused data source on again while researchers cannot use it', async () => {
+      released();
+      model.findOne.mockReturnValue(
+        chain(stored({ status: DataSourceConfigStatus.Paused, variableMethod: VariableMethod.A })),
+      );
 
       const error = await service.setActive('GEMTEX', true).catch((caught) => caught);
 

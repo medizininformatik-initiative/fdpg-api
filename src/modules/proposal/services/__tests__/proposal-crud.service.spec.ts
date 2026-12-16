@@ -1,9 +1,10 @@
+import { ConflictException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { GuideService } from 'src/modules/guide/guide.service';
 import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
 import { VariablesSettingsService } from 'src/modules/form-definition/variables-settings.service';
 import { Test, TestingModule } from '@nestjs/testing';
-import { Model } from 'mongoose';
+import { Error as MongooseError, Model } from 'mongoose';
 import { EventEngineService } from 'src/modules/event-engine/event-engine.service';
 import { Role } from 'src/shared/enums/role.enum';
 import { SharedService } from 'src/shared/shared.service';
@@ -533,6 +534,69 @@ describe('ProposalCrudService', () => {
         }
       },
     );
+
+    describe('the marked file of page 3 (S4)', () => {
+      const proposalId = 'proposalId';
+      const stored = { key: 'GEMTEX', formVersion: 2, variableFile: { blobName: 'old-blob' } };
+      const storedApplication = (save: jest.Mock) =>
+        ({
+          _id: proposalId,
+          status: ProposalStatus.Draft,
+          version: { mayor: 0, minor: 1 },
+          configuredDataSources: [{ ...stored }],
+          save,
+        }) as any as ProposalDocument;
+      const update = { _id: proposalId, status: ProposalStatus.Draft } as any as ProposalUpdateDto;
+      const currentFile = (blobName?: string) =>
+        ProposalModel.findById.mockReturnValueOnce({
+          lean: jest.fn().mockResolvedValue({
+            configuredDataSources: [{ key: 'GEMTEX', variableFile: blobName ? { blobName } : undefined }],
+          }),
+        });
+
+      it('saves only while the stored file is still the one the save loaded', async () => {
+        const application = storedApplication(jest.fn().mockResolvedValue({ toObject: () => ({ _id: proposalId }) }));
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(application);
+
+        await proposalCrudService.update(proposalId, update, request.user);
+
+        expect(application.$where).toEqual({
+          $and: [{ configuredDataSources: { $elemMatch: { key: 'GEMTEX', 'variableFile.blobName': 'old-blob' } } }],
+        });
+      });
+
+      it('answers 409 when the upload route changed the file during the save', async () => {
+        const missed = new MongooseError.DocumentNotFoundError('Proposal');
+        jest
+          .spyOn(proposalCrudService, 'findDocument')
+          .mockResolvedValueOnce(storedApplication(jest.fn().mockRejectedValue(missed)));
+        currentFile('new-blob');
+
+        await expect(proposalCrudService.update(proposalId, update, request.user)).rejects.toBeInstanceOf(
+          ConflictException,
+        );
+      });
+
+      it('passes the error on when the file did not change', async () => {
+        const missed = new MongooseError.DocumentNotFoundError('Proposal');
+        jest
+          .spyOn(proposalCrudService, 'findDocument')
+          .mockResolvedValueOnce(storedApplication(jest.fn().mockRejectedValue(missed)));
+        currentFile('old-blob');
+
+        await expect(proposalCrudService.update(proposalId, update, request.user)).rejects.toBe(missed);
+      });
+
+      it('passes any other save error on without a look at the file', async () => {
+        const failure = new Error('network');
+        jest
+          .spyOn(proposalCrudService, 'findDocument')
+          .mockResolvedValueOnce(storedApplication(jest.fn().mockRejectedValue(failure)));
+
+        await expect(proposalCrudService.update(proposalId, update, request.user)).rejects.toBe(failure);
+        expect(ProposalModel.findById).not.toHaveBeenCalled();
+      });
+    });
 
     describe('answers of a configured data source (FDPG-7)', () => {
       const proposalId = 'proposalId';

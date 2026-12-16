@@ -21,6 +21,7 @@ import { Answer } from './schema/answer.schema';
 import { validateIsDoneAccess } from './utils/is-done-access.util';
 import { ProposalCrudService } from '../proposal/services/proposal-crud.service';
 import { ProposalStatus } from '../proposal/enums/proposal-status.enum';
+import { refuseWriteToLegacyDife } from 'src/modules/proposal/utils/legacy-dife.util';
 
 @Injectable()
 export class CommentService {
@@ -55,7 +56,7 @@ export class CommentService {
     let proposal: ProposalDocument;
 
     if (reference.referenceType === ReferenceType.Proposal || reference.referenceType === undefined) {
-      proposal = await this.proposalCrudService.findDocument(reference.referenceDocumentId, user);
+      proposal = await this.findProposalToWrite(reference.referenceDocumentId, user);
       model.versionOfItem = proposal.version;
 
       if (isTaskOrMessageForFdpg) {
@@ -80,6 +81,16 @@ export class CommentService {
     await this.eventEngineService.handleProposalCommentCreation(proposal, saveResult, user);
 
     return plainToClass(CommentGetDto, plain, { groups: [user.singleKnownRole, ValidationGroup.IsOwnLocation] });
+  }
+
+  /**
+   * The application a comment or answer writes to. An old DIfE application is read-only for every role outside
+   * the FDPG office (PHASE1-RULES decision 2), its comments included.
+   */
+  private async findProposalToWrite(id: string, user: IRequestUser): Promise<ProposalDocument> {
+    const proposal = await this.proposalCrudService.findDocument(id, user);
+    refuseWriteToLegacyDife(proposal, user);
+    return proposal;
   }
 
   private async findDocument(id: string): Promise<CommentDocument> {
@@ -107,7 +118,7 @@ export class CommentService {
 
     let proposal: ProposalDocument;
     if (mainComment.referenceType === ReferenceType.Proposal) {
-      proposal = await this.proposalCrudService.findDocument(mainComment.referenceDocumentId, user);
+      proposal = await this.findProposalToWrite(mainComment.referenceDocumentId, user);
       answerModel.versionOfItem = proposal.version;
 
       if (this.hasFdpgLevelPermissions(mainComment.owner.role)) {
@@ -248,7 +259,7 @@ export class CommentService {
 
     if (mainComment.owner.id === user.userId || this.hasFdpgLevelPermissions(user.singleKnownRole)) {
       if (mainComment.referenceType === ReferenceType.Proposal) {
-        const proposal = await this.proposalCrudService.findDocument(mainComment.referenceDocumentId, user);
+        const proposal = await this.findProposalToWrite(mainComment.referenceDocumentId, user);
         const fdpgTaskIds = [
           ...mainComment.answers.map((answer) => answer.fdpgTaskId).filter((fdpgTaskId) => fdpgTaskId !== undefined),
           mainComment.fdpgTaskId,
@@ -269,7 +280,7 @@ export class CommentService {
 
     let proposal: ProposalDocument;
     if (mainComment.referenceType === ReferenceType.Proposal) {
-      proposal = await this.proposalCrudService.findDocument(mainComment.referenceDocumentId, user);
+      proposal = await this.findProposalToWrite(mainComment.referenceDocumentId, user);
 
       if (isDone) {
         removeFdpgTask(proposal, mainComment.fdpgTaskId);
@@ -304,7 +315,7 @@ export class CommentService {
     }
 
     if (mainComment.referenceType === ReferenceType.Proposal) {
-      const proposal = await this.proposalCrudService.findDocument(mainComment.referenceDocumentId, user);
+      const proposal = await this.findProposalToWrite(mainComment.referenceDocumentId, user);
       removeFdpgTask(proposal, answer.fdpgTaskId);
       await proposal.save();
     }
@@ -321,7 +332,7 @@ export class CommentService {
     const { answer } = getAnswer(mainComment, answerId);
 
     if (mainComment.referenceType === ReferenceType.Proposal) {
-      const proposal = await this.proposalCrudService.findDocument(mainComment.referenceDocumentId, user);
+      const proposal = await this.findProposalToWrite(mainComment.referenceDocumentId, user);
 
       if (isDone) {
         removeFdpgTask(proposal, answer.fdpgTaskId);

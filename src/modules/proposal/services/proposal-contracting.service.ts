@@ -47,6 +47,7 @@ import {
 } from '../utils/project-components.util';
 import { validateContractSign, validateContractSkip } from '../utils/validate-contract-sign.util';
 import { validateStatusChange } from '../utils/validate-status-change.util';
+import { validateUploadDeletion } from '../utils/validate-upload-deletion.util';
 import {
   validateDizApproval,
   validateDizConditionApproval,
@@ -270,6 +271,13 @@ export class ProposalContractingService {
         code: BadRequestError.NotInContractingStatus,
       });
       throw new ValidationException([errorInfo]);
+    }
+
+    // Whether the caller may remove the old draft is checked before anything is stored, so a refusal leaves no new
+    // file behind (S11).
+    const replaced = (toBeUpdated.uploads ?? []).find((stored) => stored._id.toString() === uploadIdToBeReplaced);
+    if (replaced) {
+      validateUploadDeletion(toBeUpdated, replaced, user);
     }
 
     // The replacement is stored before the old draft is removed: uploadFile rejects infected or

@@ -8,6 +8,7 @@ import {
   ApiParam,
 } from '@nestjs/swagger';
 import { ApiController } from 'src/shared/decorators/api-controller.decorator';
+import { APPLICATION_ROLES } from 'src/shared/constants/role.constants';
 import { Auth } from 'src/shared/decorators/auth.decorator';
 import { DataSourceAccess } from 'src/shared/decorators/data-source-access.decorator';
 import { Role } from 'src/shared/enums/role.enum';
@@ -33,8 +34,9 @@ export class FormDefinitionController {
     private readonly formVersionService: FormVersionService,
   ) {}
 
+  /** The catalogue is the same for every data source: the wizard and the form editor read it. */
   @Get('basic-fields')
-  @Auth()
+  @Auth(...APPLICATION_ROLES, Role.DataSourceAdmin)
   @ApiOperation({ summary: 'The basic-field catalogue from D2 (FDPG-7); labels come from the web app' })
   @ApiOkResponse({ type: BasicFieldDto, isArray: true })
   getBasicFields(): BasicFieldDto[] {
@@ -43,10 +45,11 @@ export class FormDefinitionController {
 
   /**
    * The form version an application was started with (FDPG-7): the wizard, the details pages and the preview
-   * read it. A released version is the form researchers fill in, so every signed-in role may read it.
+   * read it. A released version is the form researchers fill in, so every role that works on applications may
+   * read it, and the DataSourceAdmin too. No key check: a released version is what every researcher sees.
    */
   @Get(':key/versions/:version')
-  @Auth()
+  @Auth(...APPLICATION_ROLES, Role.DataSourceAdmin)
   @ApiParam({ name: 'key', example: 'GEMTEX' })
   @ApiParam({ name: 'version', example: 1 })
   @ApiOperation({ summary: "Reads one released version of a data source's form" })

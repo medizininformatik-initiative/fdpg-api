@@ -187,7 +187,7 @@ export class ConfigTemplateService {
     rawKey: string,
     id: string,
     changeNote: LocalizedTextDto,
-    user: Pick<IRequestUser, 'userId'>,
+    user: Pick<IRequestUser, 'userId'> & Partial<Pick<IRequestUser, 'fullName'>>,
   ): Promise<ConfigTemplateGetDto> {
     const key = await this.loadMethodAKey(rawKey);
     if (!hasLocalizedText(changeNote)) {
@@ -204,6 +204,7 @@ export class ConfigTemplateService {
       targetId: String(template._id),
       changeNote,
       requestedBy: user.userId,
+      requestedByName: user.fullName,
     });
 
     // There is no transaction on a single MongoDB node: a replacing upload may have removed the template

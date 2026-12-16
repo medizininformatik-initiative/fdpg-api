@@ -33,6 +33,7 @@ import { addUpload } from '../../utils/proposal.utils';
 import { revertLocationVote } from '../../utils/revert-location-vote.util';
 import { validateContractSign, validateContractSkip } from '../../utils/validate-contract-sign.util';
 import { validateStatusChange } from '../../utils/validate-status-change.util';
+import { validateUploadDeletion } from '../../utils/validate-upload-deletion.util';
 import {
   validateDizApproval,
   validateDizConditionApproval,
@@ -100,6 +101,10 @@ jest.mock('../../utils/proposal.utils', () => ({
 
 jest.mock('../../utils/validate-status-change.util', () => ({
   validateStatusChange: jest.fn(),
+}));
+
+jest.mock('../../utils/validate-upload-deletion.util', () => ({
+  validateUploadDeletion: jest.fn(),
 }));
 
 jest.mock('../../utils/validate-contract-sign.util', () => ({
@@ -1046,6 +1051,33 @@ describe('ProposalContractingService', () => {
       expect(proposalUploadService.deleteUpload).not.toHaveBeenCalled();
       expect(proposalDocument.uploads).toEqual([existingUpload]);
       expect(addUpload).not.toHaveBeenCalled();
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+    });
+
+    it('checks that the old draft may be removed before it stores the new one (S11)', async () => {
+      const contractDraftReplaceId = 'contractDraftReplaceId';
+      const existingUpload = { _id: contractDraftReplaceId, blobName: 'existingBlobName' };
+      const proposalDocument = {
+        ...getProposalDocument(),
+        status: ProposalStatus.Contracting,
+        uploads: [existingUpload],
+      } as any as ProposalDocument;
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+      (validateUploadDeletion as jest.Mock).mockImplementationOnce(() => {
+        throw new ForbiddenException('Not yours');
+      });
+
+      await expect(
+        proposalContractingService.updateContractDraft(
+          proposalId,
+          { buffer: 'buffer' } as any as Express.Multer.File,
+          contractDraftReplaceId,
+          request.user,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(validateUploadDeletion).toHaveBeenCalledWith(proposalDocument, existingUpload, request.user);
+      expect(storageService.uploadFile).not.toHaveBeenCalled();
       expect(proposalDocument.save).not.toHaveBeenCalled();
     });
 

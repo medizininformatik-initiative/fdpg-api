@@ -1,6 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
 import * as JSZip from 'jszip';
+import { ValidationException } from 'src/exceptions/validation/validation.exception';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
+import { ValidationErrorInfo } from 'src/shared/dto/validation/validation-error-info.dto';
+import { BadRequestError } from 'src/shared/enums/bad-request-error.enum';
 import {
   attributeOf,
   chooseDelimiter,
@@ -130,6 +132,11 @@ const readXlsxColumns = async (zip: JSZip): Promise<string[]> => {
     .slice(0, MAX_COLUMNS);
 };
 
+/** A refusal with a code, so the web app can say which check turned the file away (S11). */
+const refuse = (code: BadRequestError, constraint: string, message: string): never => {
+  throw new ValidationException([new ValidationErrorInfo({ constraint, message, property: 'file', code })]);
+};
+
 /**
  * A workbook that carries a VBA project holds macros. This runs on every archive the reader can open, whatever
  * the upload declared and whatever stands in front of the archive, so a macro workbook renamed or sent as a
@@ -137,7 +144,11 @@ const readXlsxColumns = async (zip: JSZip): Promise<string[]> => {
  */
 const assertNoMacros = (zip: JSZip): void => {
   if (hasMacros(zip)) {
-    throw new BadRequestException('A template with macros cannot be uploaded. Save the file without macros.');
+    refuse(
+      BadRequestError.VariableFileHasMacros,
+      'noMacros',
+      'A template with macros cannot be uploaded. Save the file without macros.',
+    );
   }
 };
 
@@ -147,7 +158,11 @@ const assertNoMacros = (zip: JSZip): void => {
  */
 export const assertNotLegacyWorkbook = (buffer: Buffer): void => {
   if (isLegacyWorkbook(buffer)) {
-    throw new BadRequestException('The old .xls format cannot be uploaded. Save the file as .xlsx or .csv.');
+    refuse(
+      BadRequestError.UploadLegacyWorkbook,
+      'noLegacyWorkbook',
+      'The old .xls format cannot be uploaded. Save the file as .xlsx or .csv.',
+    );
   }
 };
 
@@ -169,7 +184,11 @@ export const readTemplateFormat = async (buffer: Buffer, mimetype: string): Prom
   if (zip) {
     assertNoMacros(zip);
     if (mimetype !== SupportedMimetype.MsExcelX) {
-      throw new BadRequestException('This file is a workbook, not the type it was uploaded as.');
+      refuse(
+        BadRequestError.UploadContentTypeMismatch,
+        'workbookAsText',
+        'This file is a workbook, not the type it was uploaded as.',
+      );
     }
     columns = await readXlsxColumns(zip).catch(() => []);
   } else if (mimetype !== SupportedMimetype.MsExcelX) {

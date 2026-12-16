@@ -13,22 +13,32 @@ Every upload is inspected with magic-byte detection (`file-type`), and the detec
 compared with the media type declared by the client. Where the signature settles nothing, a content
 probe looks inside the file.
 
-What happens to a file whose content contradicts its declared type is set by one environment
-variable, `UPLOAD_TYPE_CHECK_MODE`:
+What happens to a file whose content contradicts its declared type is decided per upload path.
+Every upload has a purpose, and one table, `UPLOAD_PATH_RULES` in
+`src/shared/constants/upload-path-group.ts`, gives each purpose one of two type-mismatch rules:
 
-- `observe`, the default: the contradiction is **logged** and the file is written as before. This is
-  what every upload path does today, as the Phase 1 rules require for the paths MII uses.
-- `enforce`: the file is **refused** with `400-021` (`UploadContentTypeMismatch`) and not written.
+- `BY_MODE`: the environment variable `UPLOAD_TYPE_CHECK_MODE` decides.
+  - `observe`, the default: the contradiction is **logged** and the file is written as before.
+  - `enforce`: the file is **refused** with `400-021` (`UploadContentTypeMismatch`) and not written.
+- `REFUSE`: the file is always refused with `400-021`, whatever `UPLOAD_TYPE_CHECK_MODE` says.
 
-Any value other than `enforce`, in any letter case, observes, so a typo can never make an upload path
-start refusing files. Changing it needs a restart, not a release.
+| Upload purposes | Type-mismatch rule |
+|---|---|
+| Every path from before Phase 1: the direct proposal uploads, the contract, cohort, proposal PDF and report uploads, and the alert banner logo | `BY_MODE` |
+| The data dictionary's wave file (`DATA_DICTIONARY_WAVE_FILE`) | `BY_MODE`; its own reader reports a file that is not a data package, with the reason |
+| The Method A template of a data source (`VARIABLE_TEMPLATE`) | `REFUSE` |
+| The template a researcher marked and uploaded on page 3 (`VARIABLE_SELECTION_FILE`) | `REFUSE` |
 
-**`enforce` applies to every upload path at once.** There is no per-path setting, so switching it on
-makes the MII uploads refuse as well. That is deliberate: refusing on those paths is a
-decision, not a configuration detail, and the one-time scan of past uploads is the intended use. The
-earlier `UPLOAD_ALLOW_LEGACY_ENFORCE` guard is gone, because with a single mode it had nothing left
-to guard. A new upload path that must refuse while the rest observe will add its own decision when
-it lands; the `purpose` passed to `StorageService.uploadFile` is where that attaches.
+So by default the paths MII uses only log a contradiction, as the Phase 1 rules require, and the
+two Phase 1 template paths refuse it. Setting `UPLOAD_TYPE_CHECK_MODE=enforce` is an operator's
+explicit choice: it makes every `BY_MODE` path refuse, the MII uploads included. Any value other
+than `enforce`, in any letter case, observes, so a typo can never make an upload path start refusing
+files. Changing it needs a restart, not a release.
+
+The table is exhaustive over the purposes: a purpose added later fails to compile until both its
+rules are chosen, its type-mismatch rule here and its scanner-outage group (see
+[The outage rule, per group of uploads](#the-outage-rule-per-group-of-uploads)). A file the API
+generates itself, or one stored without a purpose, is only logged, whatever the table says.
 
 Two things hold in either mode. A detector failure never blocks an upload: it is logged and the file
 is written. And a `match` verdict means only that the bytes carry the signature the declared type
@@ -40,9 +50,10 @@ on, and it never copies the whole buffer to do so.
 
 ## Supported formats
 
-Each upload has a purpose, and the purpose picks one of three lists, all in
-`src/shared/constants/upload-types.ts`. They are the lists the routes accepted before content
-detection existed; nothing was narrowed or widened.
+Each upload has a purpose, and the purpose picks one of six lists, all in
+`src/shared/constants/upload-types.ts` (`UPLOAD_ALLOWED_MIMETYPES`). The first three are the lists
+the routes accepted before content detection existed; nothing was narrowed or widened. The other
+three belong to the upload paths Phase 1 added.
 
 - **All supported types**, 34 media types: JSON, ZIP, the legacy Office types
   (`application/msword`, `application/msexcel`, `application/mspowerpoint`) and the three OOXML
@@ -52,19 +63,27 @@ detection existed; nothing was narrowed or widened.
   uploads, the manually uploaded cohort, and the alert banner logo.
 - **Images**: JPEG, PNG, BMP, SVG, TIFF, GIF, HEIC, HEIF. Used by the report uploads.
 - **PDF**. The proposal PDF, which the API renders itself.
+- **JSON**. The data dictionary's wave file.
+- **Template**: XLSX, CSV and `application/vnd.ms-excel`. The Method A template of a data source.
+  `application/vnd.ms-excel` is in the list because Windows reports it for a `.csv` when Excel is
+  installed; an old `.xls` workbook carries the same type and is refused by its content (`400-025`).
+- **Marked template**: the template list plus the OpenDocument spreadsheet. The file a researcher
+  marks and uploads on page 3.
 
 The full list is frozen rather than derived from `SupportedMimetype`, so adding a type to that enum
 (as `text/csv` was added, for the probe) widens no route.
 
 Every upload route is limited to 24 MB (`MAX_UPLOAD_BYTES`). The Kubernetes ingress accepts 25 MB,
 so the API's own limit strikes first and the client receives the API's error rather than the ingress
-error page. `UPLOAD_MAX_FILE_SIZE` overrides the code default per environment; it is the one limit,
-applied by the route interceptors, by the 413 filter and again at the malware scan gate below the
-routes, and it must stay strictly below the scanner daemon's `StreamMaxLength`.
+error page. `UPLOAD_MAX_FILE_SIZE` overrides the code default per environment; it is the global
+limit, applied by the route interceptors, by the 413 filter and again at the malware scan gate below
+the routes, and it must stay strictly below the scanner daemon's `StreamMaxLength`.
 
-Which types the new upload paths of the configurable data sources should accept, and the
-alternatives the workshops proposed for today's routes, are recorded as open questions in the
-development-infrastructure repository, not in code.
+Three Phase 1 routes set a lower limit of their own: the two template routes (the data source's
+template and the researcher's marked template) take at most 10,000,000 bytes
+(`MAX_VARIABLE_FILE_BYTES`), and the wave-file route at most 15,000,000 bytes
+(`MAX_WAVE_FILE_BYTES`). The 413 answer names the limit of the route that refused the file, and the
+global limit on every other route.
 
 ## Where the checks run
 
@@ -72,9 +91,10 @@ Every upload route builds its interceptor from the lists of the purposes it serv
 type and the size are checked before the body is read. The content checks need the whole file and
 therefore run once the purpose is known.
 
-Most uploads become objects in a bucket, and for those the check sits on the storage path. The
-alert banner logo does not: it is base64-encoded into the alert configuration document and never
-reaches a bucket. Its check is applied where the file is consumed instead. Anything added later
+Most uploads become objects in a bucket, and for those the check sits on the storage path. Two
+do not. The alert banner logo is base64-encoded into the alert configuration document, and the
+data dictionary's wave file is parsed into its database document; neither reaches a bucket. Their
+check is applied where the file is consumed instead. Anything added later
 that keeps a file outside storage has to do the same, which is why the check is a function of its
 own (`checkUpload`) rather than a private method of the storage service.
 
@@ -125,7 +145,8 @@ The probes use `jszip`, which the project already depends on. They add no new de
 - `match` - the detected type equals the declared type. Not logged.
 - `alias` - the detected type is a recognised variation of the declared type. Logged at `debug`.
 - `mismatch` - the detected type contradicts the declared type. Logged at `warn`. The upload
-  proceeds in `observe` mode and is refused in `enforce` mode.
+  proceeds on a `BY_MODE` path in `observe` mode, and is refused on a `BY_MODE` path in `enforce`
+  mode and on every `REFUSE` path.
 - `inconclusive` - no type could be established. Logged at `debug`.
 
 **`alias`** covers cases where the two names describe the same bytes. For example a file declared
@@ -189,8 +210,8 @@ contract with deployment tooling.
 - `AV_TIMEOUT_MS` (default `30000`) - the deadline for one complete scan exchange.
 - `AV_FAIL_OPEN_PROPOSAL_UPLOADS` (default `true`) - what an unreachable scanner does to an upload a
   researcher or a reviewer makes against a proposal.
-- `AV_FAIL_OPEN_CONFIGURATION_UPLOADS` (default `false`) - the same, for an upload that configures
-  the platform.
+- `AV_FAIL_OPEN_CONFIGURATION_UPLOADS` (default `false`) - the same, for the upload paths Phase 1
+  added: the wave file, the Method A template and the researcher's marked template.
 - `UPLOAD_MAX_FILE_SIZE` - the one upload limit, described under
   [Supported formats](#supported-formats). It is applied again at the scan gate and must stay
   strictly below the daemon's `StreamMaxLength`.
@@ -210,9 +231,10 @@ two narrowest points every path to the object store passes through, and it prece
 unscanned object therefore never exists, and the presigned URL issued inside the create-report
 response cannot be minted for one.
 
-The alert banner logo never reaches a bucket: it is base64-encoded into the alert configuration
-document. It carries its own gate at the point where it is consumed, before the encoding, exactly
-as its declared-type check does.
+The alert banner logo and the wave file never reach a bucket: the logo is base64-encoded into the
+alert configuration document, and the wave file is parsed into its database document. Each carries
+its own gate at the point where it is consumed, before the encoding or the parsing, exactly as its
+declared-type check does.
 
 `storage-boundary.spec.ts` keeps both shapes honest. It asserts that object writes appear only in
 the two storage services, that each one scans before it writes, and that any other file reading the
@@ -223,20 +245,24 @@ path is proven scanned.
 ### The outage rule, per group of uploads
 
 Every upload purpose belongs to one of two groups, and the group of the purpose is the only thing
-that decides what an unreachable scanner does. The mapping is `UPLOAD_PATH_GROUP` in
-`src/shared/constants/upload-path-group.ts`, an exhaustive record: a purpose added later fails to
-compile until its group is chosen. The group is chosen deliberately for each purpose, and being a
-proposal upload does not by itself earn the fail-open treatment: the listed proposal uploads have
-it because MII already relies on those paths.
+that decides what an unreachable scanner does. The group is the second rule of each purpose's row
+in `UPLOAD_PATH_RULES` (`src/shared/constants/upload-path-group.ts`), the table that also holds the
+type-mismatch rule. The table is exhaustive: a purpose added later fails to compile until its group
+is chosen. The rule is simple: a path from before Phase 1 fails open, because MII and the portal
+already rely on it; a path Phase 1 added fails closed, because nothing of today's work depends on
+it.
 
-- **Proposal uploads** - the appendices, the ethics vote, the project logo, the contract uploads,
-  the cohort file and the report attachments. While the scanner is
-  unreachable the operation completes, the copy into the public bucket included, and each file is
-  recorded as not scanned.
-- **Configuration uploads** - uploads that configure the platform itself; the alert banner logo is
-  today the group's only member. While the scanner is
-  unreachable the upload is refused with `503-001`; whatever the request was saving otherwise stays
-  saved.
+- **Proposal uploads** (`PROPOSAL_UPLOADS`, set by `AV_FAIL_OPEN_PROPOSAL_UPLOADS`) - the
+  appendices, the ethics vote, the project logo, the contract uploads, the cohort file, the report
+  attachments, and the alert banner logo. The group keeps its historical name although the logo is
+  no proposal upload. While the scanner is unreachable the operation completes, the copy into the
+  public bucket included, and each file stored in a bucket is recorded as not scanned. The logo is
+  kept in the alert configuration and carries no marker.
+- **Configuration uploads** (`CONFIGURATION_UPLOADS`, set by
+  `AV_FAIL_OPEN_CONFIGURATION_UPLOADS`) - the data dictionary's wave file, the Method A template of
+  a data source, and the template a researcher marked and uploaded on page 3. The marked template belongs to an application, but no
+  application relied on this path before Phase 1. While the scanner is unreachable the upload is
+  refused with `503-001`; whatever the request was saving otherwise stays saved.
 
 Bytes promoted between buckets carry no purpose and count as a proposal upload, because the upload
 that admitted them was one.
@@ -247,20 +273,31 @@ nothing was detected. And with `AV_ENABLED=false` no path is refused and no file
 
 ### What is recorded when a file is kept unscanned
 
-A file stored without a completed scan is marked in two places, so a later scan can find it without
-reading every object:
+A file stored without a completed scan is marked, so a later scan could find it without reading
+every object:
 
-- on the stored object, as the user metadata key `unscanned`, alongside the content type;
-- on the `Upload` sub-document of the proposal, as the optional field `unscanned`.
+- on every stored object, the Method A template included, as the user metadata key `unscanned`,
+  alongside the content type;
+- on the `Upload` sub-document of the proposal, as the optional field `unscanned`;
+- on the researcher's marked template, as the field `unscanned` of
+  `configuredDataSources[].variableFile`. This field is `false` when a scan ran and found nothing,
+  and `true` when the file was kept without a scan.
 
-Both are set only when the file was kept without a completed clean verdict, which happens when the
-scanner could not be reached on a fail-open path, and when scanning is switched off. Absence
-therefore does not prove a file was scanned: nothing is back-filled, and files stored before this
-existed carry no marker either.
+The markers are set only when the file was kept without a completed clean verdict, which happens
+when the scanner could not be reached on a fail-open path, and when scanning is switched off. The
+wave file is not kept as a file at all, so nothing marks it, and neither does the alert banner logo.
+Absence of a marker therefore does not prove a file was scanned: nothing is back-filled, and files
+stored before this existed carry no marker either.
 
-The sub-document field is not exposed in any API response. On the public bucket the object
-metadata is returned as a response header, as all object metadata there is, so the marker is
-visible to anyone holding the URL.
+A one-time scan of the files stored before scanning existed, or while it was switched off, is not
+built. The markers show which files were kept unscanned.
+
+The `Upload` sub-document field is not exposed in any API response. The marked template's flag is:
+page 3's routes (`GET` and `POST /proposals/:id/variable-selection/:key`) answer `file.scanned`,
+which is `true` only when the stored field is `false`. A marked template stored before the field
+existed answers `scanned: false`, and the web app says the file was scanned only when `scanned` is
+`true`. On the public bucket the object metadata is returned as a response header, as all object
+metadata there is, so the marker is visible to anyone holding the URL.
 
 Promotion between buckets re-reads and re-scans the bytes, so it re-evaluates the marker on the
 object it writes rather than carrying the source object's marker across.
@@ -281,14 +318,18 @@ the gate never applied to them.
 ### Error contract
 
 Upload failures use the project's existing `errors[]` envelope. Four codes sit alongside the
-content-type code `400-021`:
+content-type code `400-021` and the template codes `400-022` (a workbook with macros), `400-023`
+and `400-024` (a marked template whose columns do not match, or with no marked row) and `400-025`
+(the old `.xls` format):
 
 - `422-001` `VirusDetected` - the file is infected, or the scan produced no usable result.
 - `503-001` `VirusScannerUnavailable` - the scan could not be completed on a path that refuses in
   that case. The message is exactly `Antivirus scan service unavailable`, which monitoring matches
   as a string.
-- `413-001` `FileTooLarge` - over `UPLOAD_MAX_FILE_SIZE`. Enforced at the gate regardless of
-  `AV_ENABLED`, and by the body parser before any handler runs.
+- `413-001` `FileTooLarge` - over `UPLOAD_MAX_FILE_SIZE`, or over the lower limit of the route.
+  Enforced at the gate regardless of `AV_ENABLED`, and by the body parser before any handler runs.
+  The wave-file route also answers it when the parsed file would make a database document over
+  15,000,000 bytes.
 - `500-001` `InternalUploadError` - the file content could not be read at all.
 
 Upload routes had only ever returned `400-xxx`, so these are additive. No response body carries the
@@ -386,12 +427,14 @@ non-zero if any check fails.
 - **UTF-16 text.** A text or delimited file in UTF-16 holds a NUL beside every ASCII character,
   which is also what binary content looks like. A byte-order mark identifies it and the probe
   reports nothing rather than contradicting the declared type. UTF-16 without a mark cannot be told
-  from binary and is reported as a contradiction, which refuses it in `enforce` mode.
-- **No CSV route yet.** The CSV probe runs only for a file declared `text/csv`, which none of
-  today's routes accepts. It is there for the data-source uploads that will.
-- **No macro check.** A macro-enabled workbook carries the same signature and main part as a plain
-  one, and nothing looks for the macro project. Refusing macros is proposed for the template
-  uploads and waits for those routes.
+  from binary and is reported as a contradiction, which refuses it on a `REFUSE` path, and on a
+  `BY_MODE` path in `enforce` mode.
+- **CSV only on the template paths.** The CSV probe runs only for a file declared `text/csv`. Only
+  the two template routes accept that type; none of today's routes does.
+- **The macro check belongs to the template reader.** A macro-enabled workbook carries the same
+  signature and main part as a plain one, so the content check cannot tell them apart. The two
+  template routes refuse a workbook with a macro project (`400-022`) when they read the file, after
+  the upload check and the scan. No other route looks for macros.
 - **Buffering before refusal.** The content checks run after the file is in memory, bounded by the
   route limit.
 - **No refusal on the copy path.** Promotion to the public bucket is inspected and logged but never

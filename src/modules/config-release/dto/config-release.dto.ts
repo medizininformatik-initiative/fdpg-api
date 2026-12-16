@@ -47,14 +47,20 @@ export class ConfigReleaseGetDto {
   @ApiPropertyOptional({ type: LocalizedTextDto })
   changeNote?: LocalizedTextDto;
 
-  @ApiProperty()
+  @ApiProperty({ description: 'The user id of the requester' })
   requestedBy: string;
+
+  @ApiPropertyOptional({ description: "The requester's name; absent on requests made before it was stored" })
+  requestedByName?: string;
 
   @ApiProperty()
   requestedAt: Date;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'The user id of the deciding Admin' })
   decidedBy?: string;
+
+  @ApiPropertyOptional({ description: "The deciding Admin's name" })
+  decidedByName?: string;
 
   @ApiPropertyOptional()
   decidedAt?: Date;

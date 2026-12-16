@@ -12,7 +12,7 @@ import { FormDefinitionController } from '../form-definition.controller';
 import { FormVersionService } from '../form-version.service';
 
 const FORM_ID = '65c000000000000000000001';
-const USER = { userId: 'dsadmin-gemtex' } as IRequestUser;
+const USER = { userId: 'dsadmin-gemtex', fullName: 'Dana Source' } as IRequestUser;
 const NOTE = { en: 'A new question on page 6' };
 
 const draft = (overrides: Record<string, unknown> = {}) => ({
@@ -109,6 +109,7 @@ describe('FormVersionService', () => {
           kind: ConfigReleaseKind.FormVersion,
           targetId: FORM_ID,
           requestedBy: 'dsadmin-gemtex',
+          requestedByName: 'Dana Source',
         }),
       );
       const [filter, update] = formModel.findOneAndUpdate.mock.calls[0];

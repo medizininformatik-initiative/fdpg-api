@@ -164,10 +164,11 @@ export class DataSourceController {
   }
 
   /**
-   * Get a single data source by external identifier.
+   * Get a single data source by external identifier. It shows pending and withdrawn Hub records too, so only
+   * Admin reads it: its one caller is Admin's data-source page (S11).
    */
   @Get('external/:externalIdentifier')
-  @Auth(...APPLICATION_ROLES)
+  @Auth(Role.Admin)
   @ApiOperation({
     summary: 'Get data source by external identifier',
     description: 'Returns a single data source by its external identifier (e.g., NCT number, DRKS ID).',

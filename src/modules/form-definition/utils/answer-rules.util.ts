@@ -85,7 +85,8 @@ const chosenOptionIds = (element: AnsweredElement, value: unknown): string[] | u
 
 /**
  * Checks one configured data source's answers against its form version on the server (NF-A18), not only in
- * the browser. Retired questions are not asked: their old answers stay and are not checked. A follow-up
+ * the browser. Retired questions are not asked, so an answer to one is an unknown field: it would otherwise be
+ * stored with no type or length check. A duplicate drops such answers (`withoutUnfitAnswers`). A follow-up
  * question (FDPG-11) is required only while it is visible.
  *
  * @returns one problem per wrong answer; an empty list when the answers fit
@@ -98,16 +99,18 @@ export const checkAnswers = (
   const problems: FormProblemDto[] = [];
   // Headings and information texts take no answer (FDPG-12): an answer to one is an unknown field.
   const answerable = elements.filter((element) => isAnswerableType(element.type));
+  const asked = answerable.filter((element) => !element.retired);
+  // Visibility looks at every answerable question, as the wizard does; only the asked ones take answers.
   const byFieldId = new Map(answerable.map((element) => [element.fieldId, element]));
-  const specifyKeys = new Map(answerable.map((element) => [specifyAnswerKey(element.fieldId), element]));
+  const askedKeys = new Set(asked.flatMap((element) => [element.fieldId, specifyAnswerKey(element.fieldId)]));
 
   for (const key of Object.keys(answers)) {
-    if (!byFieldId.has(key) && !specifyKeys.has(key)) {
+    if (!askedKeys.has(key)) {
       problems.push({ code: AnswerProblemCode.UnknownField, fieldId: key });
     }
   }
 
-  for (const element of answerable.filter((candidate) => !candidate.retired)) {
+  for (const element of asked) {
     const { fieldId } = element;
     const value = answers[fieldId];
 

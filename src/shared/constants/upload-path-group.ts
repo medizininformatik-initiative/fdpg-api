@@ -2,40 +2,77 @@ import { DirectUpload, UseCaseUpload } from 'src/modules/proposal/enums/upload-t
 import { ApplicationUpload, ConfigUpload, UploadPurpose } from '../enums/upload-purpose.enum';
 import { UploadPathGroup } from '../enums/upload-path-group.enum';
 
+/** What an upload path does with a file whose content contradicts its declared type (FDPG-45). */
+export enum TypeMismatchRule {
+  /**
+   * Follows `UPLOAD_TYPE_CHECK_MODE`, which observes unless it is set to `enforce`: the mismatch is logged and
+   * the file kept. Today's paths take this rule, so their behaviour stays as it is (PHASE1-RULES decision 11).
+   */
+  ByMode = 'BY_MODE',
+  /** Always refused, whatever the mode says. */
+  Refuse = 'REFUSE',
+}
+
+export interface UploadPathRule {
+  /** What happens while the scanner cannot be reached (FDPG-46). */
+  group: UploadPathGroup;
+  /** What happens to a file whose content contradicts its declared type (FDPG-45). */
+  typeMismatch: TypeMismatchRule;
+}
+
+/** A path that MII, DIfE or the portal used before Phase 1: it fails open and keeps today's light type check. */
+const EXISTING_PATH: UploadPathRule = Object.freeze({
+  group: UploadPathGroup.ProposalUploads,
+  typeMismatch: TypeMismatchRule.ByMode,
+});
+
 /**
- * The outage group of every upload purpose. Exhaustive on purpose: a purpose added later fails to
- * compile until its group is chosen, instead of inheriting a default nobody decided.
+ * The one table that decides, per upload purpose, both the outage policy and the type check (S8). Exhaustive on
+ * purpose: a purpose added later fails to compile until its rule is chosen, instead of inheriting a default
+ * nobody decided.
  *
- * The proposal uploads listed here fail open because MII already relies on them and an outage must
- * not take those paths away. That is a fact about these purposes, not a property of proposal
- * uploads in general: the group is chosen deliberately for each purpose, and a proposal upload
- * added later does not earn the fail-open treatment merely by being one. The alert banner logo and
- * the data dictionary configure the platform rather than a proposal, so they are refused instead.
+ * Today's paths fail open and only log a type mismatch, so an MII user never meets a new refusal (decision 11).
+ * Phase 1's paths fail closed. The group of today's paths keeps its historical name `PROPOSAL_UPLOADS`, which
+ * the setting `AV_FAIL_OPEN_PROPOSAL_UPLOADS` names; it also holds the alert banner logo, a path from before
+ * Phase 1.
  */
-export const UPLOAD_PATH_GROUP: Readonly<Record<UploadPurpose, UploadPathGroup>> = Object.freeze({
-  [DirectUpload.GeneralAppendix]: UploadPathGroup.ProposalUploads,
-  [DirectUpload.EthicVote]: UploadPathGroup.ProposalUploads,
-  [DirectUpload.EthicVoteDeclarationOfNonResponsibility]: UploadPathGroup.ProposalUploads,
-  [DirectUpload.AdditionalDocument]: UploadPathGroup.ProposalUploads,
-  [DirectUpload.ContractAppendix]: UploadPathGroup.ProposalUploads,
-  [DirectUpload.ProjectLogo]: UploadPathGroup.ProposalUploads,
+export const UPLOAD_PATH_RULES: Readonly<Record<UploadPurpose, UploadPathRule>> = Object.freeze({
+  [DirectUpload.GeneralAppendix]: EXISTING_PATH,
+  [DirectUpload.EthicVote]: EXISTING_PATH,
+  [DirectUpload.EthicVoteDeclarationOfNonResponsibility]: EXISTING_PATH,
+  [DirectUpload.AdditionalDocument]: EXISTING_PATH,
+  [DirectUpload.ContractAppendix]: EXISTING_PATH,
+  [DirectUpload.ProjectLogo]: EXISTING_PATH,
 
-  [UseCaseUpload.ContractCondition]: UploadPathGroup.ProposalUploads,
-  [UseCaseUpload.ContractDraft]: UploadPathGroup.ProposalUploads,
-  [UseCaseUpload.LocationContract]: UploadPathGroup.ProposalUploads,
-  [UseCaseUpload.ResearcherContract]: UploadPathGroup.ProposalUploads,
-  [UseCaseUpload.SkipContract]: UploadPathGroup.ProposalUploads,
-  [UseCaseUpload.FeasibilityQuery]: UploadPathGroup.ProposalUploads,
-  [UseCaseUpload.ProposalPDF]: UploadPathGroup.ProposalUploads,
-  [UseCaseUpload.ReportUpload]: UploadPathGroup.ProposalUploads,
+  [UseCaseUpload.ContractCondition]: EXISTING_PATH,
+  [UseCaseUpload.ContractDraft]: EXISTING_PATH,
+  [UseCaseUpload.LocationContract]: EXISTING_PATH,
+  [UseCaseUpload.ResearcherContract]: EXISTING_PATH,
+  [UseCaseUpload.SkipContract]: EXISTING_PATH,
+  [UseCaseUpload.FeasibilityQuery]: EXISTING_PATH,
+  [UseCaseUpload.ProposalPDF]: EXISTING_PATH,
+  [UseCaseUpload.ReportUpload]: EXISTING_PATH,
 
-  [ConfigUpload.AlertBannerLogo]: UploadPathGroup.ConfigurationUploads,
-  [ConfigUpload.DataDictionaryWaveFile]: UploadPathGroup.ConfigurationUploads,
-  [ConfigUpload.VariableTemplate]: UploadPathGroup.ConfigurationUploads,
+  [ConfigUpload.AlertBannerLogo]: EXISTING_PATH,
 
-  // A researcher's marked template belongs to an application, but no application relies on this path yet, so a
-  // file that could not be scanned is refused rather than kept.
-  [ApplicationUpload.VariableSelectionFile]: UploadPathGroup.ConfigurationUploads,
+  // The data dictionary keeps the light type check: its own reader reports a file that is not a data package,
+  // with the reason, in the file's problem list (FDPG-30). A refusal at the gate would say less.
+  [ConfigUpload.DataDictionaryWaveFile]: {
+    group: UploadPathGroup.ConfigurationUploads,
+    typeMismatch: TypeMismatchRule.ByMode,
+  },
+  // The Method A spreadsheets are read by the API itself, and a file whose content is not what it claims to be
+  // is read wrongly rather than read not at all.
+  [ConfigUpload.VariableTemplate]: {
+    group: UploadPathGroup.ConfigurationUploads,
+    typeMismatch: TypeMismatchRule.Refuse,
+  },
+  // A researcher's marked template belongs to an application, but no application relied on this path before
+  // Phase 1, so a file that could not be scanned is refused rather than kept.
+  [ApplicationUpload.VariableSelectionFile]: {
+    group: UploadPathGroup.ConfigurationUploads,
+    typeMismatch: TypeMismatchRule.Refuse,
+  },
 });
 
 /**
@@ -43,4 +80,4 @@ export const UPLOAD_PATH_GROUP: Readonly<Record<UploadPurpose, UploadPathGroup>>
  * proposal upload path already admitted, so it is treated as one of those uploads.
  */
 export const getUploadPathGroup = (purpose?: UploadPurpose): UploadPathGroup =>
-  purpose === undefined ? UploadPathGroup.ProposalUploads : UPLOAD_PATH_GROUP[purpose];
+  purpose === undefined ? UploadPathGroup.ProposalUploads : UPLOAD_PATH_RULES[purpose].group;

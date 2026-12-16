@@ -41,11 +41,19 @@ export class ConfigRelease {
   @Prop({ type: String, required: true })
   requestedBy: string;
 
+  /** The requester's name when the request was made. Absent on requests made before it was stored. */
+  @Prop({ type: String })
+  requestedByName?: string;
+
   @Prop({ type: Date, required: true, default: Date.now })
   requestedAt: Date;
 
   @Prop({ type: String })
   decidedBy?: string;
+
+  /** The deciding Admin's name at the decision. */
+  @Prop({ type: String })
+  decidedByName?: string;
 
   @Prop({ type: Date })
   decidedAt?: Date;

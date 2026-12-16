@@ -35,6 +35,11 @@ export class VariableFileDto {
 
   @ApiPropertyOptional({ type: [MarkedRowDto], description: 'The marked rows, capped while they were read' })
   markedRows?: MarkedRowDto[];
+
+  @ApiProperty({
+    description: 'True only when a malware scan ran on the file and found nothing. False while scanning is off',
+  })
+  scanned: boolean;
 }
 
 /** Page 3's Method A part: what to download, what the researcher uploaded, and whether it is still current. */

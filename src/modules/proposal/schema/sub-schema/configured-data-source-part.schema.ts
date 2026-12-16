@@ -50,6 +50,14 @@ export class ConfiguredVariableFile {
   /** The marked rows themselves, capped while they are read, so one application cannot grow without bound. */
   @Prop({ type: [ConfiguredMarkedRowSchema], default: undefined })
   markedRows?: ConfiguredMarkedRow[];
+
+  /**
+   * What the malware scan concluded when the file was stored: false when it was scanned and found clean, true
+   * when it was kept without a scan (scanning off, or the scanner down). Absent for a file stored before the
+   * flag existed; such a file is never shown as scanned.
+   */
+  @Prop({ type: Boolean })
+  unscanned?: boolean;
 }
 
 export const ConfiguredVariableFileSchema = SchemaFactory.createForClass(ConfiguredVariableFile);

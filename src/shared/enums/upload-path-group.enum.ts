@@ -6,13 +6,14 @@
  */
 export enum UploadPathGroup {
   /**
-   * Uploads a researcher or a reviewer makes while working on a proposal. MII already relies on
-   * these paths, so an outage must not refuse them.
+   * The upload paths from before Phase 1: what a researcher or a reviewer uploads while working on a
+   * proposal, and the alert banner logo. MII already relies on these paths, so an outage must not
+   * refuse them. The name is historical; `UPLOAD_PATH_RULES` lists the members.
    */
   ProposalUploads = 'PROPOSAL_UPLOADS',
   /**
-   * Uploads that configure the platform itself, made by an administrator. Nobody's proposal work
-   * depends on one going through, so an outage refuses them.
+   * The upload paths Phase 1 added: the data dictionary, the Method A template and the marked
+   * template of an application. Nothing of today's work depends on them, so an outage refuses them.
    */
   ConfigurationUploads = 'CONFIGURATION_UPLOADS',
 }

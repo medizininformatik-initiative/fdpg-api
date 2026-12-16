@@ -11,10 +11,12 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
 import { LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
+import { EXAMPLE_MAX_LENGTH } from '../constants/element-limits.constants';
 import {
   BasicFieldRequired,
   BasicFieldSwitch,
@@ -22,6 +24,23 @@ import {
   FormElementType,
   WizardPage,
 } from '../enum/form-definition.enum';
+
+/** The example text of a text question: the save refuses what "Check for problems" would refuse (S11). */
+export class ExampleTextDto {
+  @Expose()
+  @IsOptional()
+  @IsString()
+  @MaxLength(EXAMPLE_MAX_LENGTH)
+  @ApiPropertyOptional({ maxLength: EXAMPLE_MAX_LENGTH })
+  de?: string;
+
+  @Expose()
+  @IsOptional()
+  @IsString()
+  @MaxLength(EXAMPLE_MAX_LENGTH)
+  @ApiPropertyOptional({ maxLength: EXAMPLE_MAX_LENGTH })
+  en?: string;
+}
 
 export class FormElementOptionDto {
   @Expose()
@@ -128,9 +147,9 @@ export class FormElementDto {
   @Expose()
   @IsOptional()
   @ValidateNested()
-  @Type(() => LocalizedTextDto)
-  @ApiPropertyOptional({ type: LocalizedTextDto, description: 'Text questions only; up to 5,000 characters' })
-  example?: LocalizedTextDto;
+  @Type(() => ExampleTextDto)
+  @ApiPropertyOptional({ type: ExampleTextDto, description: 'Text questions only; up to 5,000 characters' })
+  example?: ExampleTextDto;
 
   @Expose()
   @IsOptional()
@@ -238,7 +257,13 @@ export class FormDraftSaveDto {
   @IsOptional()
   @ValidateNested()
   @Type(() => VariablesSettingsDto)
-  @ApiPropertyOptional({ type: VariablesSettingsDto })
+  @ApiPropertyOptional({
+    type: VariablesSettingsDto,
+    deprecated: true,
+    description:
+      'Ignored. Only PUT /data-source-configs/:key/free-text-settings writes the page-3 settings. Still accepted so that an ' +
+      'editor tab opened before this change is not refused.',
+  })
   variables?: VariablesSettingsDto;
 }
 

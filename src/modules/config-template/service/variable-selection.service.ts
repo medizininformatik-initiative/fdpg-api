@@ -11,7 +11,10 @@ import { ApplicationUpload } from 'src/shared/enums/upload-purpose.enum';
 import { normalizeDataSourceKey } from 'src/shared/constants/data-source-key.constants';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
-import { ConfiguredDataSourcePart } from 'src/modules/proposal/schema/sub-schema/configured-data-source-part.schema';
+import {
+  ConfiguredDataSourcePart,
+  ConfiguredVariableFile,
+} from 'src/modules/proposal/schema/sub-schema/configured-data-source-part.schema';
 import { ProposalStatus } from 'src/modules/proposal/enums/proposal-status.enum';
 import { ProposalDocument } from 'src/modules/proposal/schema/proposal.schema';
 import { ProposalCrudService } from 'src/modules/proposal/services/proposal-crud.service';
@@ -64,7 +67,8 @@ export class VariableSelectionService {
 
   /**
    * Reads the marked template, refuses what FDPG cannot use, and stores the rest with the template version it
-   * was made from. The shared upload check and the malware scan run before anything is kept.
+   * was made from. The shared upload check and the malware scan run before the file is read (S8); a file that
+   * is then refused is deleted again. Only the part's file reference is written, atomically (S4).
    */
   async upload(
     proposalId: string,
@@ -84,34 +88,44 @@ export class VariableSelectionService {
     if (!template) {
       throw new ConflictException(`${part.key} has no released template to mark`);
     }
-    const content = await readMarkedFile(file.buffer);
-    const counted = this.assertUsable(content, template);
-
+    // The upload check and the scan run inside the store, before FDPG reads a byte of the content.
     const blobName = `${VARIABLE_FILE_PREFIX(proposalId)}/${uuidv4()}`;
-    await this.storageService.uploadFile(blobName, file, user, ApplicationUpload.VariableSelectionFile);
+    const scan = await this.storageService.uploadFile(blobName, file, user, ApplicationUpload.VariableSelectionFile);
 
-    const replaced = part.variableFile?.blobName;
-    part.variableFile = {
-      fileName: file.originalname,
-      fileSize: file.size ?? file.buffer.length,
-      mimetype: file.mimetype as SupportedMimetype,
-      blobName,
-      templateVersion: template.version,
-      uploadedAt: new Date(),
-      markedCount: counted ? content.markedCount : undefined,
-      markedRows: counted ? content.markedRows : undefined,
-    };
-    proposal.markModified('configuredDataSources');
+    let variableFile: ConfiguredVariableFile;
+    let replaced: Awaited<ReturnType<ProposalCrudService['replaceVariableFile']>>;
     try {
-      await proposal.save();
+      const content = await readMarkedFile(file.buffer);
+      const counted = this.assertUsable(content, template);
+      variableFile = {
+        fileName: file.originalname,
+        fileSize: file.size ?? file.buffer.length,
+        mimetype: file.mimetype as SupportedMimetype,
+        blobName,
+        templateVersion: template.version,
+        uploadedAt: new Date(),
+        markedCount: counted ? content.markedCount : undefined,
+        markedRows: counted ? content.markedRows : undefined,
+        unscanned: !scan?.scanned,
+      };
+      replaced = await this.proposalCrudService.replaceVariableFile(
+        proposalId,
+        part.key,
+        variableFile,
+        EDITABLE_STATUSES,
+      );
     } catch (error) {
       // The application still points at the file it had, so the new one goes with the failure.
       await this.removeBlob(blobName);
       throw error;
     }
-    await this.removeBlob(replaced);
+    if (!replaced) {
+      await this.removeBlob(blobName);
+      throw new ConflictException('The application changed while the file was uploaded; nothing was stored');
+    }
+    await this.removeBlob(replaced.previous?.blobName);
 
-    return this.toDto(part, template);
+    return this.toDto({ ...part, variableFile }, template);
   }
 
   /** The marked file the application holds, as the researcher uploaded it. */
@@ -134,12 +148,17 @@ export class VariableSelectionService {
     const proposal = await this.proposalCrudService.findDocument(proposalId, user, undefined, true);
     this.assertEditable(proposal);
     const part = this.partOf(proposal, rawKey);
-    const removed = part.variableFile?.blobName;
-    part.variableFile = undefined;
-    proposal.markModified('configuredDataSources');
-    await proposal.save();
-    await this.removeBlob(removed);
-    return this.toDto(part);
+    const removed = await this.proposalCrudService.replaceVariableFile(
+      proposalId,
+      part.key,
+      undefined,
+      EDITABLE_STATUSES,
+    );
+    if (!removed) {
+      throw new ConflictException('The application changed in the meantime; nothing was removed');
+    }
+    await this.removeBlob(removed.previous?.blobName);
+    return this.toDto({ ...part, variableFile: undefined });
   }
 
   /**
@@ -227,6 +246,7 @@ export class VariableSelectionService {
           uploadedAt: part.variableFile.uploadedAt,
           markedCount: part.variableFile.markedCount,
           markedRows: part.variableFile.markedRows,
+          scanned: part.variableFile.unscanned === false,
         }
       : undefined;
     return {

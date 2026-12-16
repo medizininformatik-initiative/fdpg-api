@@ -9,7 +9,7 @@ import { ValidationException } from 'src/exceptions/validation/validation.except
  * word to the caller, and still handed to the public bucket. Both refusals propagate, the type
  * check's and the scan gate's; every other rejection keeps the existing tolerance.
  */
-const isUploadRefusal = (reason: unknown): boolean =>
+export const isUploadRefusal = (reason: unknown): boolean =>
   isUploadException(reason) || reason instanceof ValidationException;
 
 export const rethrowUploadRejection = (results: PromiseSettledResult<unknown>[]): void => {

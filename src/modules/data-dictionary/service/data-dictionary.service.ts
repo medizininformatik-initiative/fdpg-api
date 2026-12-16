@@ -1,6 +1,14 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { isValidObjectId, Model } from 'mongoose';
+import { isValidObjectId, Model, mongo } from 'mongoose';
+import { UploadException } from 'src/exceptions/upload/upload.exception';
 import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
 import { ConfigReleaseService } from 'src/modules/config-release/config-release.service';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
@@ -9,6 +17,8 @@ import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 import { normalizeDataSourceKey } from 'src/shared/constants/data-source-key.constants';
 import { hasLocalizedText, LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
+import { ValidationErrorInfo } from 'src/shared/dto/validation/validation-error-info.dto';
+import { UploadError } from 'src/shared/enums/upload-error.enum';
 import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { CheckableFile, checkUpload } from 'src/shared/utils/check-upload.util';
@@ -37,6 +47,13 @@ const WITHOUT_VARIABLES = { variables: 0 };
 
 /** Names the wave file in the upload log. Its content is stored in the database, never as an object. */
 const WAVE_FILE_OBJECT_NAME = 'data-source-configs/wave-file';
+/**
+ * The largest stored wave file, in bytes of the database document. MongoDB refuses a document over 16 MiB; the parsed
+ * list with its report can be larger than the file itself, so the size is checked before the write (S11).
+ */
+export const MAX_WAVE_FILE_DOCUMENT_BYTES = 15_000_000;
+/** The largest wave file the upload route accepts, in bytes. */
+export const MAX_WAVE_FILE_BYTES = 15_000_000;
 
 /** The same JSON for the same content, whatever the order of the keys. */
 const stableJson = (value: unknown): string => {
@@ -141,7 +158,7 @@ export class DataDictionaryService {
       : parsed.problems;
     const released = parsed.readable ? this.currentReleased(others, parsed.wave) : undefined;
 
-    const created = await this.waveFileModel.create({
+    const content = {
       dataSourceKey: key,
       readable: parsed.readable,
       wave: parsed.wave,
@@ -158,7 +175,19 @@ export class DataDictionaryService {
       fileSize: file.size ?? file.buffer.length,
       uploadedBy: user.userId,
       uploadedAt: new Date(),
-    });
+    };
+    if (mongo.BSON.calculateObjectSize(content) > MAX_WAVE_FILE_DOCUMENT_BYTES) {
+      throw new UploadException(
+        HttpStatus.PAYLOAD_TOO_LARGE,
+        new ValidationErrorInfo({
+          constraint: 'maxStoredSize',
+          message: `The file holds more than FDPG can store as one wave file (limit: ${MAX_WAVE_FILE_DOCUMENT_BYTES} bytes stored)`,
+          property: 'file',
+          code: UploadError.FileTooLarge,
+        }),
+      );
+    }
+    const created = await this.waveFileModel.create(content);
 
     await this.deleteIfStillOpen(key, replaced);
     return this.toReport({ ...created.toObject(), status: WaveFileStatus.Draft });
@@ -183,7 +212,7 @@ export class DataDictionaryService {
     rawKey: string,
     id: string,
     changeNote: LocalizedTextDto,
-    user: Pick<IRequestUser, 'userId'>,
+    user: Pick<IRequestUser, 'userId'> & Partial<Pick<IRequestUser, 'fullName'>>,
   ): Promise<WaveFileReportDto> {
     const key = await this.loadMethodBKey(rawKey);
     if (!hasLocalizedText(changeNote)) {
@@ -219,6 +248,7 @@ export class DataDictionaryService {
       wave: file.wave ?? undefined,
       changeNote: { de: changeNote.de?.trim() || undefined, en: changeNote.en?.trim() || undefined },
       requestedBy: user.userId,
+      requestedByName: user.fullName,
     });
 
     // A replacement upload may have removed the file in the meantime (no transaction on a single MongoDB node).
@@ -228,7 +258,7 @@ export class DataDictionaryService {
       { new: true, projection: WITHOUT_VARIABLES },
     );
     if (!updated) {
-      await this.configReleaseModel.deleteOne({ _id: request._id });
+      await this.configReleaseService.deleteById(String(request._id));
       throw new ConflictException('The file was replaced in the meantime');
     }
     return this.toReport({ ...updated.toObject(), status: WaveFileStatus.Pending, releaseRequest: request });

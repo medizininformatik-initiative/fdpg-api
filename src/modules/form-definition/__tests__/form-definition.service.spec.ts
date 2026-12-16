@@ -130,6 +130,38 @@ describe('FormDefinitionService', () => {
       ).rejects.toThrow('twice');
     });
 
+    it('refuses a new type for a question a released version holds (S11)', async () => {
+      model.find.mockReturnValue(
+        query([
+          {
+            state: FormDefinitionState.Released,
+            elements: [{ fieldId: KEPT_ID, type: FormElementType.SingleChoice, options: [] }],
+          },
+        ]),
+      );
+      const changed = { ...draft().elements[0], type: FormElementType.MultipleChoice };
+
+      await expect(service.saveDraft('GEMTEX', draft({ elements: [changed] }), user)).rejects.toThrow(
+        'its type cannot change',
+      );
+      expect(model.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('lets a question change its type while only a draft holds it', async () => {
+      model.find.mockReturnValue(
+        query([
+          {
+            state: FormDefinitionState.Draft,
+            openDraftOf: 'GEMTEX',
+            elements: [{ fieldId: KEPT_ID, type: FormElementType.SingleChoice, options: [] }],
+          },
+        ]),
+      );
+      const changed = { ...draft().elements[0], type: FormElementType.MultipleChoice };
+
+      await expect(service.saveDraft('GEMTEX', draft({ elements: [changed] }), user)).resolves.toBeDefined();
+    });
+
     it('leaves the stored page-3 settings alone when the save does not mention them', async () => {
       await service.saveDraft('GEMTEX', draft(), user);
       const update = model.findOneAndUpdate.mock.calls[0][1];
@@ -137,11 +169,21 @@ describe('FormDefinitionService', () => {
       expect(update.$setOnInsert).not.toHaveProperty('variables');
     });
 
-    it('writes the page-3 settings when the save carries them', async () => {
+    it('ignores page-3 settings the save carries, so an old editor tab cannot write them back (S3)', async () => {
       const variables = { freeTextRequired: true };
       await service.saveDraft('GEMTEX', draft({ variables }), user);
       const update = model.findOneAndUpdate.mock.calls[0][1];
-      expect(update.$set.variables).toEqual(variables);
+      expect(update.$set).not.toHaveProperty('variables');
+      expect(update.$setOnInsert).not.toHaveProperty('variables');
+    });
+
+    it('gives a new draft the page-3 settings of the released version it follows', async () => {
+      const released = { freeTextRequired: true, freeTextLabel: { en: 'Anything else?' } };
+      model.findOne.mockReturnValue(query({ version: 2, variables: released }));
+      await service.saveDraft('GEMTEX', draft({ variables: { freeTextRequired: false } }), user);
+      const update = model.findOneAndUpdate.mock.calls[0][1];
+      expect(update.$setOnInsert.variables).toEqual(released);
+      expect(update.$set).not.toHaveProperty('variables');
     });
   });
 

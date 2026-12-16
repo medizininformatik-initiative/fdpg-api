@@ -48,6 +48,21 @@ describe('legacy DIfE (FDPG-26)', () => {
       expect(() => refuseNewLegacyDife(mixed, mii)).toThrow(LEGACY_DIFE_NOT_OFFERED_MESSAGE);
     });
 
+    it('refuses the DIfE platform on an update of an application that does not hold DIfE (S11)', () => {
+      expect(() => refuseNewLegacyDife({ ...mii, platform: PlatformIdentifier.LegacyDife }, mii)).toThrow(
+        LEGACY_DIFE_NOT_OFFERED_MESSAGE,
+      );
+      expect(() => refuseNewLegacyDife({ platform: PlatformIdentifier.LegacyDife }, configuredDife)).toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('lets an application whose stored platform is DIfE keep it', () => {
+      expect(() =>
+        refuseNewLegacyDife({ platform: PlatformIdentifier.LegacyDife }, { platform: PlatformIdentifier.LegacyDife }),
+      ).not.toThrow();
+    });
+
     it('lets an old DIfE application keep what it holds', () => {
       expect(() => refuseNewLegacyDife(oldDife, oldDife)).not.toThrow();
       expect(() => refuseNewLegacyDife({ platform: PlatformIdentifier.LegacyDife }, oldDife)).not.toThrow();

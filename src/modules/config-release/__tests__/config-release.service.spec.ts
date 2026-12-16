@@ -9,7 +9,7 @@ import { ConfigReleaseKind, ConfigReleaseStatus } from '../enum/config-release.e
 const ID = '65a000000000000000000001';
 const FILE_ID = '65b000000000000000000001';
 
-const admin = { userId: 'admin-fdpg', singleKnownRole: Role.Admin } as IRequestUser;
+const admin = { userId: 'admin-fdpg', fullName: 'Ada Admin', singleKnownRole: Role.Admin } as IRequestUser;
 const dsAdmin = {
   userId: 'dsadmin-gemtex',
   singleKnownRole: Role.DataSourceAdmin,
@@ -263,6 +263,23 @@ describe('ConfigReleaseService', () => {
       );
     });
 
+    it("stores the requester's name beside the user id, and gives both back (S11)", async () => {
+      releaseModel.create.mockResolvedValue({ toObject: () => request({ requestedByName: 'Dana Source' }) });
+
+      const result = await service.create({
+        dataSourceKey: 'GEMTEX',
+        kind: ConfigReleaseKind.FormVersion,
+        targetId: 'form-1',
+        requestedBy: 'dsadmin-gemtex',
+        requestedByName: ' Dana Source ',
+      });
+
+      expect(releaseModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ requestedBy: 'dsadmin-gemtex', requestedByName: 'Dana Source' }),
+      );
+      expect(result).toMatchObject({ requestedBy: 'dsadmin-gemtex', requestedByName: 'Dana Source' });
+    });
+
     it('turns the index refusal into 409, in the words of the kind', async () => {
       releaseModel.create.mockRejectedValue(new mongo.MongoServerError({ code: 11000, message: 'E11000' }));
 
@@ -432,7 +449,11 @@ describe('ConfigReleaseService', () => {
       expect(releaseModel.findOneAndUpdate).toHaveBeenCalledWith(
         { _id: ID, status: ConfigReleaseStatus.Pending },
         expect.objectContaining({
-          $set: expect.objectContaining({ status: ConfigReleaseStatus.Released, decidedBy: 'admin-fdpg' }),
+          $set: expect.objectContaining({
+            status: ConfigReleaseStatus.Released,
+            decidedBy: 'admin-fdpg',
+            decidedByName: 'Ada Admin',
+          }),
         }),
         expect.anything(),
       );

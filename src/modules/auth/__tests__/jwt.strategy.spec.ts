@@ -84,6 +84,19 @@ describe('JwtStrategy', () => {
       expect(result.singleKnownRole).toEqual(Role.DataSourceAdmin);
     });
 
+    it('should read the claim as a list when Keycloak sends it from a multivalued mapper (S11)', async () => {
+      const req = { headers: { 'x-selected-role': Role.FdpgMember } } as unknown as Request;
+      const payload = {
+        sub: 'test-user-id',
+        realm_access: { roles: [Role.FdpgMember] },
+        assignedDataSources: ['mii', ' GEMTEX;dife ', 'GEMTEX'],
+      };
+
+      const result = await strategy.validate(req, payload);
+      expect(result.dataSourceKeys).toEqual(['MII', 'GEMTEX', 'DIFE']);
+      expect(result.assignedDataSources).toEqual([PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife]);
+    });
+
     it('should give no data source keys when the claim is missing', async () => {
       let req = { headers: {} } as unknown as Request;
       req.headers['x-selected-role'] = Role.DataSourceAdmin;

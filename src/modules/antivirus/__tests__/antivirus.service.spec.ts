@@ -11,7 +11,7 @@ import { AntivirusConfig } from '../antivirus.config';
 import { SCANNER_UNAVAILABLE_MESSAGE } from '../antivirus.constants';
 import { AntivirusService } from '../antivirus.service';
 import { ScanVerdict } from '../clamav.client';
-import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
+import { ApplicationUpload, ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { DirectUpload, UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
 import {
   antivirus_daemon_size_limit_total,
@@ -293,6 +293,8 @@ describe('AntivirusService', () => {
       ['a direct proposal upload', DirectUpload.GeneralAppendix],
       ['a use-case upload', UseCaseUpload.ContractDraft],
       ['a report attachment', UseCaseUpload.ReportUpload],
+      // A path from before Phase 1, so it stays open like the proposal uploads (S8, decision 11).
+      ['the banner logo', ConfigUpload.AlertBannerLogo],
     ])('keeps %s and records it as not scanned', async (_label, purpose) => {
       const service = serviceWith(defaults);
 
@@ -301,12 +303,16 @@ describe('AntivirusService', () => {
       });
     });
 
-    it('refuses the banner logo, the only configuration upload today', async () => {
+    it.each([
+      ConfigUpload.DataDictionaryWaveFile,
+      ConfigUpload.VariableTemplate,
+      ApplicationUpload.VariableSelectionFile,
+    ])('refuses %s, a Phase 1 path', async (purpose) => {
       const service = serviceWith(defaults);
 
-      await expect(
-        service.assertFileIsAcceptable(fileOf('content'), { purpose: ConfigUpload.AlertBannerLogo }),
-      ).rejects.toBeInstanceOf(VirusScannerUnavailableException);
+      await expect(service.assertFileIsAcceptable(fileOf('content'), { purpose })).rejects.toBeInstanceOf(
+        VirusScannerUnavailableException,
+      );
     });
 
     it('treats bytes promoted between buckets, which carry no purpose, as a proposal upload', async () => {
@@ -351,7 +357,7 @@ describe('AntivirusService', () => {
       const service = withClient(new AntivirusService(config({ failOpenProposalUploads: true })), scan);
 
       await expect(
-        service.assertFileIsAcceptable(fileOf('content'), { purpose: ConfigUpload.AlertBannerLogo }),
+        service.assertFileIsAcceptable(fileOf('content'), { purpose: ConfigUpload.VariableTemplate }),
       ).rejects.toBeInstanceOf(VirusScannerUnavailableException);
     });
 

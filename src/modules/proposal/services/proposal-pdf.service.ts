@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
 import { AdminConfigService } from 'src/modules/admin/admin-config.service';
 import { FeasibilityService } from 'src/modules/feasibility/feasibility.service';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
@@ -21,6 +23,8 @@ import { SelectedCohort } from '../schema/sub-schema/user-project/selected-cohor
 @Injectable()
 export class ProposalPdfService {
   constructor(
+    @InjectModel(Proposal.name)
+    private proposalModel: Model<ProposalDocument>,
     private feasibilityService: FeasibilityService,
     private adminConfigService: AdminConfigService,
     private storageService: StorageService,
@@ -113,9 +117,15 @@ export class ProposalPdfService {
           const pdfBlobName = getBlobName(proposal._id, UseCaseUpload.ProposalPDF);
           await this.storageService.uploadFile(pdfBlobName, pdfFile, user);
           const pdfUpload = new UploadDto(pdfBlobName, pdfFile, UseCaseUpload.ProposalPDF, user);
-          addUpload(proposal, pdfUpload);
 
-          await proposal.save();
+          // One atomic push, never a save of `proposal`: by now that document is stale. Saving it raised the
+          // version, so a vote or status change that had loaded the application in the meantime failed with a
+          // VersionError (TC-32). The push leaves the version alone and also serves two timers of one application.
+          // `updatedAt` moves as the save's hook moved it.
+          await this.proposalModel.updateOne(
+            { _id: proposal._id },
+            { $push: { uploads: pdfUpload }, $set: { updatedAt: new Date() } },
+          );
         };
 
         // We schedule the task to release the thread

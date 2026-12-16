@@ -1,7 +1,7 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClassTransformOptions, plainToClass } from 'class-transformer';
-import { Model } from 'mongoose';
+import { Error as MongooseError, Model } from 'mongoose';
 import { SharedService } from 'src/shared/shared.service';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { getOwner } from 'src/shared/utils/get-owner.util';
@@ -37,7 +37,10 @@ import { DataSourceConfigService } from 'src/modules/data-source-config/service/
 import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
 import { VariablesSettingsService } from 'src/modules/form-definition/variables-settings.service';
 import { normalizeDataSourceKey } from 'src/shared/constants/data-source-key.constants';
-import { ConfiguredDataSourcePart } from '../schema/sub-schema/configured-data-source-part.schema';
+import {
+  ConfiguredDataSourcePart,
+  ConfiguredVariableFile,
+} from '../schema/sub-schema/configured-data-source-part.schema';
 import { refuseNewLegacyDife, refuseWriteToLegacyDife } from '../utils/legacy-dife.util';
 import { ProposalType } from '../enums/proposal-type.enum';
 import { SyncStatus } from '../enums/sync-status.enum';
@@ -200,6 +203,72 @@ export class ProposalCrudService {
     }
   }
 
+  /**
+   * Writes or clears the page-3 marked file of one configured part, and nothing else, in one atomic update
+   * (S4). The application is never saved as a whole here, so a save of the wizard that runs at the same time
+   * neither fails on it nor is overwritten by it.
+   * @param editableStatuses the statuses in which the file may change; checked in the same update
+   * @returns the file the part held before, or `null` when the application left those statuses or no longer
+   *   holds the part
+   */
+  async replaceVariableFile(
+    proposalId: string,
+    key: string,
+    variableFile: ConfiguredVariableFile | undefined,
+    editableStatuses: readonly ProposalStatus[],
+  ): Promise<{ previous?: ConfiguredVariableFile } | null> {
+    const before = await this.proposalModel
+      .findOneAndUpdate(
+        { _id: proposalId, status: { $in: editableStatuses }, configuredDataSources: { $elemMatch: { key } } },
+        variableFile
+          ? { $set: { 'configuredDataSources.$.variableFile': variableFile, updatedAt: new Date() } }
+          : { $unset: { 'configuredDataSources.$.variableFile': 1 }, $set: { updatedAt: new Date() } },
+        { new: false, projection: { configuredDataSources: 1 } },
+      )
+      .lean();
+    if (!before) {
+      return null;
+    }
+    const part = (before.configuredDataSources ?? []).find((candidate) => candidate.key === key);
+    return { previous: part?.variableFile ?? undefined };
+  }
+
+  /**
+   * The wizard's save carries the marked file it loaded, because the parts are written as a whole. A file the
+   * upload route wrote after that load must not be overwritten by it (S4): the save then finds no document and
+   * answers 409, and the wizard's next save starts from the current state.
+   */
+  private guardVariableFiles(proposal: ProposalDocument, storedParts: ConfiguredDataSourcePart[]): void {
+    const guarded = storedParts.filter((stored) =>
+      (proposal.configuredDataSources ?? []).some((part) => part.key === stored.key),
+    );
+    if (!guarded.length) {
+      return;
+    }
+    proposal.$where = {
+      $and: guarded.map((stored) => ({
+        configuredDataSources: {
+          $elemMatch: {
+            key: stored.key,
+            'variableFile.blobName': stored.variableFile?.blobName ?? { $exists: false },
+          },
+        },
+      })),
+    };
+  }
+
+  /** True when a part's marked file is no longer the one the save loaded. */
+  private async hasVariableFileChanged(proposalId: string, storedParts: ConfiguredDataSourcePart[]): Promise<boolean> {
+    if (!storedParts.length) {
+      return false;
+    }
+    const current = await this.proposalModel.findById(proposalId, { configuredDataSources: 1 }).lean();
+    return storedParts.some((stored) => {
+      const part = (current?.configuredDataSources ?? []).find((candidate) => candidate.key === stored.key);
+      return part?.variableFile?.blobName !== stored.variableFile?.blobName;
+    });
+  }
+
   // Only RegistrationFormCopyService marks a registration as copied, so the
   // value a request body sends is replaced by the server-owned one.
   private keepServerOwnedRegisterInfo(
@@ -349,7 +418,20 @@ export class ProposalCrudService {
     addFinalCheckConfirmation(toBeUpdated, confirmedFinalCheck, user);
     addHistoryItemForStatus(toBeUpdated, user, oldStatus);
 
-    const saveResult = await toBeUpdated.save();
+    this.guardVariableFiles(toBeUpdated, storedConfiguredParts);
+    let saveResult: ProposalDocument;
+    try {
+      saveResult = await toBeUpdated.save();
+    } catch (error) {
+      const missed =
+        error instanceof MongooseError.DocumentNotFoundError || error instanceof MongooseError.VersionError;
+      if (missed && (await this.hasVariableFileChanged(proposalId, storedConfiguredParts))) {
+        throw new ConflictException(
+          'The marked file on page 3 changed while this application was saved. Nothing was saved; save again.',
+        );
+      }
+      throw error;
+    }
 
     if (isStatusChange) {
       if (!isReturn) {

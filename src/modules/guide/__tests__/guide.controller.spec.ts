@@ -25,11 +25,10 @@ describe('GuideController (FDPG-6)', () => {
     },
   );
 
-  it('lets every application role read the released version, but not a DataSourceAdmin', () => {
+  it('lets every application role and DataSourceAdmin read the released version (FDPG-17 preview)', () => {
     const roles: Role[] = Reflect.getMetadata(ROLES_KEY, GuideController.prototype.getCurrent);
-    expect(roles).toEqual(APPLICATION_ROLES);
+    expect(roles).toEqual([...APPLICATION_ROLES, Role.DataSourceAdmin]);
     expect(roles).toContain(Role.Researcher);
-    expect(roles).not.toContain(Role.DataSourceAdmin);
   });
 
   it('passes each call on, with the user for the writes', async () => {

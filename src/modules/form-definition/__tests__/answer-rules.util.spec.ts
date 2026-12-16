@@ -1,6 +1,6 @@
 import { FormElementType } from '../enum/form-definition.enum';
 import { FormElement } from '../schema/form-definition.schema';
-import { AnswerProblemCode, checkAnswers } from '../utils/answer-rules.util';
+import { AnswerProblemCode, checkAnswers, withoutUnfitAnswers } from '../utils/answer-rules.util';
 
 const options = [
   { optionId: 'yes', label: { de: 'Ja', en: 'Yes' } },
@@ -150,9 +150,21 @@ describe('checkAnswers (FDPG-10, NF-A18)', () => {
     });
   });
 
-  it('does not check or require a retired question; its old answer stays', () => {
+  it('does not require a retired question', () => {
     const retired = [element('old', FormElementType.ShortText, { required: true, retired: true, maxLength: 1 })];
-    expect(checkAnswers(retired, { old: 'too long' }, { requireComplete: true })).toEqual([]);
+    expect(checkAnswers(retired, {}, { requireComplete: true })).toEqual([]);
+  });
+
+  it('takes an answer to a retired question as an unknown field, so it is never stored unchecked (S5)', () => {
+    const retired = [
+      element('old', FormElementType.ShortText, { retired: true, maxLength: 1 }),
+      element('choice', FormElementType.SingleChoice, { retired: true, options }),
+    ];
+    expect(checkAnswers(retired, { old: 'x'.repeat(100_000), 'choice.specify': 'text' })).toEqual([
+      { code: AnswerProblemCode.UnknownField, fieldId: 'old' },
+      { code: AnswerProblemCode.UnknownField, fieldId: 'choice.specify' },
+    ]);
+    expect(withoutUnfitAnswers(retired, { old: 'x', 'choice.specify': 'text' })).toEqual({});
   });
 
   it('takes no answer to a heading or an information text (FDPG-12)', () => {

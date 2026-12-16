@@ -254,7 +254,8 @@ const readField = (
     error(ProblemCode.FieldWithoutName, path);
     return undefined;
   }
-  const name = field.name;
+  // Trimmed as the researcher's selection is trimmed, so " age" can be chosen as "age" (S11).
+  const name = field.name.trim();
   unknownProperties(field, KNOWN_PROPERTIES.field, path, name);
 
   const { title, description, type, constraints, categories, categoriesOrdered, missingValues } = field;
@@ -401,10 +402,14 @@ const readField = (
         metadataExtra[QUESTIONNAIRE_PROPERTY] = questionnaireValue;
       }
     }
+    // Trimmed like the variable names they point to.
     if (Array.isArray(derived_from)) {
-      derivedFrom = derived_from.map(text).filter(Boolean);
+      derivedFrom = derived_from
+        .map(text)
+        .filter(Boolean)
+        .map((original) => original.trim());
     } else if (text(derived_from)) {
-      derivedFrom = [text(derived_from)];
+      derivedFrom = [text(derived_from).trim()];
     }
     // An entry that is not a name cannot be used: the value is kept as received.
     if (

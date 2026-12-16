@@ -60,7 +60,7 @@ const markedFile = (templateVersion = 2) => ({
 });
 
 describe('VariableSelectionService', () => {
-  const proposalCrudService = { findDocument: jest.fn() };
+  const proposalCrudService = { findDocument: jest.fn(), replaceVariableFile: jest.fn() };
   const configTemplateService = { findReleased: jest.fn() };
   const storageService = { uploadFile: jest.fn(), deleteBlob: jest.fn(), getObject: jest.fn() };
   const service = new VariableSelectionService(
@@ -69,13 +69,29 @@ describe('VariableSelectionService', () => {
     storageService as never,
   );
 
-  /** An application document with one configured part, as the proposal module hands it over. */
-  const proposal = (part: Record<string, unknown> = {}, status = ProposalStatus.Draft) => ({
-    status,
-    configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: {}, ...part }],
-    markModified: jest.fn(),
-    save: jest.fn().mockResolvedValue(undefined),
-  });
+  /**
+   * An application document with one configured part, as the proposal module hands it over. The stored part is
+   * also what the atomic write finds as the file held before.
+   */
+  const proposal = (part: Record<string, unknown> = {}, status = ProposalStatus.Draft) => {
+    proposalCrudService.replaceVariableFile.mockResolvedValue({ previous: part.variableFile });
+    return {
+      status,
+      configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: {}, ...part }],
+      markModified: jest.fn(),
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+  };
+
+  /** The file reference the upload wrote, through the one atomic write. */
+  const writtenFile = () => proposalCrudService.replaceVariableFile.mock.calls[0]?.[2];
+
+  /** A refused file was stored for the check and the scan, then deleted, and the application was never written. */
+  const expectStoredAndDeleted = () => {
+    const [blobName] = storageService.uploadFile.mock.calls[0];
+    expect(storageService.deleteBlob).toHaveBeenCalledWith(blobName);
+    expect(proposalCrudService.replaceVariableFile).not.toHaveBeenCalled();
+  };
 
   beforeEach(() => {
     jest.resetAllMocks();
@@ -114,7 +130,66 @@ describe('VariableSelectionService', () => {
       ]);
       expect(blobName).not.toContain('GEMTEX');
       expect(page.file?.templateVersion).toBe(2);
-      expect(document.save).toHaveBeenCalled();
+      // Only the part's file is written, atomically and only while the application is being written (S4).
+      expect(proposalCrudService.replaceVariableFile).toHaveBeenCalledWith(
+        PROPOSAL_ID,
+        'GEMTEX',
+        expect.objectContaining({ blobName, templateVersion: 2, markedCount: 1 }),
+        [ProposalStatus.Draft, ProposalStatus.Rework],
+      );
+      expect(document.save).not.toHaveBeenCalled();
+    });
+
+    it('checks and scans the file before reading it (S8)', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+      storageService.uploadFile.mockRejectedValue(new BadRequestException('content does not match'));
+      const macros = await workbookWith(COLUMNS, [['Age', 'Years', 'x']], { macros: true });
+
+      await expect(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(macros, 'marked.xlsx'), USER)).rejects.toThrow(
+        'content does not match',
+      );
+      expect(proposalCrudService.replaceVariableFile).not.toHaveBeenCalled();
+    });
+
+    it('says the file was scanned only when the scan ran (S2)', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal());
+      storageService.uploadFile.mockResolvedValue({ scanned: true });
+      const scanned = await service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(), USER);
+      expect([scanned.file?.scanned, writtenFile().unscanned]).toEqual([true, false]);
+
+      proposalCrudService.replaceVariableFile.mockClear();
+      storageService.uploadFile.mockResolvedValue({ scanned: false });
+      const kept = await service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(), USER);
+      expect([kept.file?.scanned, writtenFile().unscanned]).toEqual([false, true]);
+    });
+
+    it('never says a file was scanned when it was stored before the flag existed', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal({ variableFile: markedFile() }));
+      const page = await service.find(PROPOSAL_ID, 'GEMTEX', USER);
+      expect(page.file?.scanned).toBe(false);
+    });
+
+    it('deletes the new file when the application left the editable statuses meanwhile', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal({ variableFile: markedFile() }));
+      proposalCrudService.replaceVariableFile.mockResolvedValue(null);
+
+      await expect(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(), USER)).rejects.toThrow(ConflictException);
+
+      const [blobName] = storageService.uploadFile.mock.calls[0];
+      expect(storageService.deleteBlob).toHaveBeenCalledWith(blobName);
+      expect(storageService.deleteBlob).not.toHaveBeenCalledWith('proposal/p/VARIABLE_SELECTION_FILE/old');
+    });
+
+    it('removes the file the part held at the moment of the write, not the one it was loaded with', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(proposal({ variableFile: markedFile() }));
+      proposalCrudService.replaceVariableFile.mockResolvedValue({
+        previous: { ...markedFile(), blobName: 'proposal/p/VARIABLE_SELECTION_FILE/newer' },
+      });
+
+      await service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(), USER);
+
+      expect(storageService.deleteBlob).toHaveBeenCalledWith('proposal/p/VARIABLE_SELECTION_FILE/newer');
+      expect(storageService.deleteBlob).toHaveBeenCalledTimes(1);
     });
 
     it('removes the file it replaced', async () => {
@@ -146,14 +221,14 @@ describe('VariableSelectionService', () => {
 
     // The data source's own template is opened on upload; the researcher's was not, so a macro workbook
     // renamed to .xlsx reached the application.
-    it('refuses a workbook with macros and stores nothing', async () => {
+    it('refuses a workbook with macros and keeps nothing', async () => {
       proposalCrudService.findDocument.mockResolvedValue(proposal());
       const macros = await workbookWith(COLUMNS, [['Age', 'Years', 'x']], { macros: true });
 
       const code = await refusalOf(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(macros, 'marked.xlsx'), USER));
 
       expect(code).toBe(BadRequestError.VariableFileHasMacros);
-      expect(storageService.uploadFile).not.toHaveBeenCalled();
+      expectStoredAndDeleted();
     });
 
     it('refuses a file whose columns do not match the released template', async () => {
@@ -163,7 +238,7 @@ describe('VariableSelectionService', () => {
       const code = await refusalOf(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(own), USER));
 
       expect(code).toBe(BadRequestError.VariableFileColumnsDoNotMatch);
-      expect(storageService.uploadFile).not.toHaveBeenCalled();
+      expectStoredAndDeleted();
     });
 
     it('takes a file that carries the template columns and more', async () => {
@@ -182,7 +257,7 @@ describe('VariableSelectionService', () => {
       const code = await refusalOf(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(nothing), USER));
 
       expect(code).toBe(BadRequestError.VariableFileNothingMarked);
-      expect(storageService.uploadFile).not.toHaveBeenCalled();
+      expectStoredAndDeleted();
     });
 
     // A template in the data source's own layout says nothing about what a marked file should look like.
@@ -230,7 +305,19 @@ describe('VariableSelectionService', () => {
 
     expect(page.file).toBeUndefined();
     expect(storageService.deleteBlob).toHaveBeenCalledWith('proposal/p/VARIABLE_SELECTION_FILE/old');
-    expect(document.save).toHaveBeenCalled();
+    expect(proposalCrudService.replaceVariableFile).toHaveBeenCalledWith(PROPOSAL_ID, 'GEMTEX', undefined, [
+      ProposalStatus.Draft,
+      ProposalStatus.Rework,
+    ]);
+    expect(document.save).not.toHaveBeenCalled();
+  });
+
+  it('removes nothing when the application left the editable statuses meanwhile', async () => {
+    proposalCrudService.findDocument.mockResolvedValue(proposal({ variableFile: markedFile() }));
+    proposalCrudService.replaceVariableFile.mockResolvedValue(null);
+
+    await expect(service.remove(PROPOSAL_ID, 'GEMTEX', USER)).rejects.toThrow(ConflictException);
+    expect(storageService.deleteBlob).not.toHaveBeenCalled();
   });
 
   it('has nothing to download while no file was uploaded', async () => {
@@ -277,7 +364,7 @@ describe('VariableSelectionService', () => {
 
   it('removes a file it stored when the application cannot be saved', async () => {
     const application = proposal();
-    application.save.mockRejectedValue(new Error('write failed'));
+    proposalCrudService.replaceVariableFile.mockRejectedValue(new Error('write failed'));
     proposalCrudService.findDocument.mockResolvedValue(application);
 
     await expect(service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(), USER)).rejects.toThrow('write failed');

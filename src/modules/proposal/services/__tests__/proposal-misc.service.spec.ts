@@ -30,6 +30,8 @@ import { updateFdpgChecklist } from '../../utils/add-fdpg-checklist.util';
 import { findByKeyNested } from 'src/shared/utils/find-by-key-nested.util';
 import { getError } from 'test/get-error';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+import { LEGACY_DIFE_READ_ONLY_MESSAGE } from '../../utils/legacy-dife.util';
 import { ProposalTypeOfUse } from '../../enums/proposal-type-of-use.enum';
 import { SchedulerService } from 'src/modules/scheduler/scheduler.service';
 import { DueDateEnum } from '../../enums/due-date.enum';
@@ -2251,6 +2253,41 @@ describe('ProposalMiscService', () => {
       await expect(
         proposalMiscService.updateDizDetails(proposalId, dizDetailsId, updateDto, request.user),
       ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
+  describe('the read-only lock of old DIfE applications on the site write paths (decision 2, S7)', () => {
+    const dizUser = {
+      userId: 'userId',
+      roles: [Role.DizMember],
+      singleKnownRole: Role.DizMember,
+      miiLocation: 'UKL',
+      isFromLocation: true,
+      isKnownLocation: true,
+    } as any;
+    const legacyDife = () =>
+      ({
+        ...getProposalDocument(),
+        selectedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife],
+        dizDetails: [{ _id: 'dizDetailsId', location: 'UKL' }],
+        dizApprovedLocations: ['UKL'],
+        uacApprovedLocations: ['UKL'],
+      }) as any;
+
+    it.each([
+      [
+        'updateAdditionalInformationForLocation',
+        () => proposalMiscService.updateAdditionalInformationForLocation(proposalId, {} as any, dizUser),
+      ],
+      ['setDeadlines', () => proposalMiscService.setDeadlines(proposalId, {} as any, dizUser)],
+      ['createDizDetails', () => proposalMiscService.createDizDetails(proposalId, {} as any, dizUser)],
+      ['updateDizDetails', () => proposalMiscService.updateDizDetails(proposalId, 'dizDetailsId', {} as any, dizUser)],
+    ])('refuses %s for a site and saves nothing', async (_name, call) => {
+      const proposal = legacyDife();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposal);
+
+      await expect(call()).rejects.toThrow(new BadRequestException(LEGACY_DIFE_READ_ONLY_MESSAGE));
+      expect(proposal.save).not.toHaveBeenCalled();
     });
   });
 });

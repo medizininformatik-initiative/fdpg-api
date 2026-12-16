@@ -11,7 +11,8 @@ import { Role } from 'src/shared/enums/role.enum';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
 import { SupportedMimetype } from '../../enums/supported-mime-type.enum';
-import { ProposalDocument } from '../../schema/proposal.schema';
+import { getModelToken } from '@nestjs/mongoose';
+import { Proposal, ProposalDocument } from '../../schema/proposal.schema';
 import { ProposalPdfService } from '../proposal-pdf.service';
 
 const user = {
@@ -43,6 +44,7 @@ describe('generated proposal PDF and the scan gate', () => {
   let feasibilityService: { getQueryContentById: jest.Mock };
   let scheduledTask: () => Promise<void>;
   const putObject = jest.fn().mockResolvedValue({});
+  const proposalModel = { updateOne: jest.fn().mockResolvedValue({}) };
 
   const proposalDocument = () =>
     ({
@@ -69,6 +71,7 @@ describe('generated proposal PDF and the scan gate', () => {
       providers: [
         ProposalPdfService,
         StorageService,
+        { provide: getModelToken(Proposal.name), useValue: proposalModel },
         { provide: ConfigService, useValue: { get: (key: string) => S3_CONFIG[key] } },
         { provide: AntivirusService, useValue: antivirusService },
         {
@@ -105,7 +108,8 @@ describe('generated proposal PDF and the scan gate', () => {
 
     expect(antivirusService.assertFileIsAcceptable).not.toHaveBeenCalled();
     expect(putObject).toHaveBeenCalledTimes(1);
-    expect(document.save).toHaveBeenCalledTimes(1);
+    expect(proposalModel.updateOne).toHaveBeenCalledTimes(1);
+    expect(document.save).not.toHaveBeenCalled();
   });
 
   it('does not mark the generated PDF as kept unscanned, because the gate never applied to it', async () => {

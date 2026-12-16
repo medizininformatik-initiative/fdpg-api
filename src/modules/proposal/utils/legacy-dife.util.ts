@@ -34,12 +34,18 @@ export const isConfiguredApplication = (proposal: { configuredDataSources?: read
   (proposal?.configuredDataSources?.length ?? 0) > 0;
 
 /**
- * Refuses the built-in DIfE in a new application, or in an application that does not hold it yet (400).
- * `stored` is the application before the change; leave it out for a create.
+ * Refuses the built-in DIfE in a new application, or in an application that does not hold it yet (400), whether
+ * it is asked for in `selectedDataSources` or in `platform`. `stored` is the application before the change;
+ * leave it out for a create.
  */
 export const refuseNewLegacyDife = (requested: WithDataSources, stored?: WithDataSources): void => {
-  const asksForDife = holdsLegacyDife(requested) || (requested?.platform === PlatformIdentifier.LegacyDife && !stored);
-  if (asksForDife && !holdsLegacyDife(stored)) {
+  const heldBefore = holdsLegacyDife(stored);
+  const addsToList = holdsLegacyDife(requested) && !heldBefore;
+  const setsPlatform =
+    requested?.platform === PlatformIdentifier.LegacyDife &&
+    stored?.platform !== PlatformIdentifier.LegacyDife &&
+    !heldBefore;
+  if (addsToList || setsPlatform) {
     throw new BadRequestException(LEGACY_DIFE_NOT_OFFERED_MESSAGE);
   }
 };

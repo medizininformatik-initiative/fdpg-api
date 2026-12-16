@@ -1,7 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
-import { UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
+import { DirectUpload, UseCaseUpload } from 'src/modules/proposal/enums/upload-type.enum';
 import { ApplicationUpload, ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { ALL_UPLOAD_MIMETYPES, IMAGE_UPLOAD_MIMETYPES } from 'src/shared/constants/upload-types';
+import { getUploadPathGroup, TypeMismatchRule, UPLOAD_PATH_RULES } from 'src/shared/constants/upload-path-group';
+import { UploadPathGroup } from 'src/shared/enums/upload-path-group.enum';
 import { ContentProbeResult, ProbeVerdict } from '../content-probe.util';
 import { ContentTypeDetectionResult, ContentTypeVerdict } from '../detect-content-type.util';
 import {
@@ -53,6 +55,50 @@ describe('resolveUploadCheckModeFor', () => {
     expect(resolveUploadCheckModeFor(UseCaseUpload.ContractDraft, { UPLOAD_TYPE_CHECK_MODE: 'enforce' })).toBe(
       UploadCheckMode.Enforce,
     );
+  });
+
+  // Decision 11: today's paths only log a mismatch by default; the data dictionary reports it in its own list.
+  it.each([
+    ...Object.values(DirectUpload),
+    ...Object.values(UseCaseUpload),
+    ConfigUpload.AlertBannerLogo,
+    ConfigUpload.DataDictionaryWaveFile,
+  ])('observes for %s by default', (purpose) => {
+    expect(resolveUploadCheckModeFor(purpose, {})).toBe(UploadCheckMode.Observe);
+  });
+});
+
+describe('UPLOAD_PATH_RULES, the one table of upload paths (S8)', () => {
+  it('has a rule for every purpose', () => {
+    const purposes = [
+      ...Object.values(DirectUpload),
+      ...Object.values(UseCaseUpload),
+      ...Object.values(ConfigUpload),
+      ...Object.values(ApplicationUpload),
+    ];
+    expect(Object.keys(UPLOAD_PATH_RULES).sort()).toEqual([...new Set(purposes)].sort());
+  });
+
+  it('keeps every path from before Phase 1, the alert banner logo included, open during an outage', () => {
+    const existing = [...Object.values(DirectUpload), ...Object.values(UseCaseUpload), ConfigUpload.AlertBannerLogo];
+    existing.forEach((purpose) => {
+      expect([purpose, getUploadPathGroup(purpose)]).toEqual([purpose, UploadPathGroup.ProposalUploads]);
+      expect([purpose, UPLOAD_PATH_RULES[purpose].typeMismatch]).toEqual([purpose, TypeMismatchRule.ByMode]);
+    });
+  });
+
+  it('closes every Phase 1 path during an outage', () => {
+    [
+      ConfigUpload.DataDictionaryWaveFile,
+      ConfigUpload.VariableTemplate,
+      ApplicationUpload.VariableSelectionFile,
+    ].forEach((purpose) =>
+      expect([purpose, getUploadPathGroup(purpose)]).toEqual([purpose, UploadPathGroup.ConfigurationUploads]),
+    );
+  });
+
+  it('treats bytes without a purpose as a path from before Phase 1', () => {
+    expect(getUploadPathGroup(undefined)).toBe(UploadPathGroup.ProposalUploads);
   });
 });
 

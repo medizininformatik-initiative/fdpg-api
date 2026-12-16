@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, mongo } from 'mongoose';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
@@ -36,8 +36,11 @@ import { DataSourceConfigStatus, ReadinessItem, VariableMethod } from '../enum/d
 import { DataSourceConfig, DataSourceConfigDocument } from '../schema/data-source-config.schema';
 import { filterOfferedDataSources, OfferedDataSourceSearch } from '../utils/offered-data-source-search.util';
 
-/** A collection that stores a data source's key in its field `dataSourceKey`. */
-type KeyHolderModel = Model<{ dataSourceKey: string }>;
+/** A collection that stores a data source's key in one of its fields. */
+type KeyHolderModel = Model<Record<string, unknown>>;
+
+/** The fields that hold a data source's key. */
+type KeyHolderField = 'dataSourceKey' | 'openDraftOf';
 
 /** The release that page 3 needs, per variable method; Method C needs none (FDPG-26). */
 const VARIABLES_RELEASE_KIND: Partial<Record<VariableMethod, ConfigReleaseKind>> = {
@@ -51,11 +54,14 @@ const ROLES_WITH_DATA_SOURCE_KEYS: Role[] = [Role.DataSourceAdmin, Role.DataSour
 /** The records of configured data sources (F1). */
 @Injectable()
 export class DataSourceConfigService {
+  private readonly logger = new Logger(DataSourceConfigService.name);
+
   /**
-   * Every collection that stores the key in `dataSourceKey`, so a key change rewrites them (F1). A new collection
-   * that stores the key is added here; `data-source-config.service.spec.ts` fails while one is missing.
+   * Every collection and field that stores the key, so a key change rewrites them (F1). A new collection that
+   * stores the key in `dataSourceKey` is added here; `data-source-config.service.spec.ts` fails while one is
+   * missing.
    */
-  private readonly keyHolders: { collection: string; model: KeyHolderModel }[];
+  private readonly keyHolders: { collection: string; field: KeyHolderField; model: KeyHolderModel }[];
 
   constructor(
     @InjectModel(DataSourceConfig.name) private readonly configModel: Model<DataSourceConfigDocument>,
@@ -68,18 +74,39 @@ export class DataSourceConfigService {
     private readonly dataSourceService: DataSourceService,
     private readonly keycloakService: KeycloakService,
   ) {
+    const formDefinitions = this.formDefinitionModel as unknown as KeyHolderModel;
     this.keyHolders = [
-      { collection: 'form-definitions', model: this.formDefinitionModel as unknown as KeyHolderModel },
-      { collection: 'config-releases', model: this.configReleaseModel as unknown as KeyHolderModel },
-      { collection: 'wave-files', model: this.waveFileModel as unknown as KeyHolderModel },
-      { collection: 'config-templates', model: this.configTemplateModel as unknown as KeyHolderModel },
-      { collection: 'variable-guidance', model: this.variableGuidanceModel as unknown as KeyHolderModel },
+      { collection: 'form-definitions', field: 'dataSourceKey', model: formDefinitions },
+      // The editor finds the open draft by this field. Left behind, the editor of the new key would start an
+      // empty draft, and a later data source with the old key would inherit this one.
+      { collection: 'form-definitions', field: 'openDraftOf', model: formDefinitions },
+      {
+        collection: 'config-releases',
+        field: 'dataSourceKey',
+        model: this.configReleaseModel as unknown as KeyHolderModel,
+      },
+      { collection: 'wave-files', field: 'dataSourceKey', model: this.waveFileModel as unknown as KeyHolderModel },
+      {
+        collection: 'config-templates',
+        field: 'dataSourceKey',
+        model: this.configTemplateModel as unknown as KeyHolderModel,
+      },
+      {
+        collection: 'variable-guidance',
+        field: 'dataSourceKey',
+        model: this.variableGuidanceModel as unknown as KeyHolderModel,
+      },
     ];
   }
 
   /** The collections a key change rewrites, by name. */
   get keyHolderCollections(): string[] {
-    return this.keyHolders.map((holder) => holder.collection);
+    return [...new Set(this.keyHolders.map((holder) => holder.collection))];
+  }
+
+  /** The fields a key change rewrites, as `collection.field`. */
+  get keyHolderFields(): string[] {
+    return this.keyHolders.map((holder) => `${holder.collection}.${holder.field}`);
   }
 
   /** Admin's list: every record, with the date its Hub record was withdrawn where it was. */
@@ -203,9 +230,10 @@ export class DataSourceConfigService {
    * Changes the key of a data source that was never switched on (F1, team lead 9 December 2026).
    *
    * The collections that store the key are rewritten first and the record last. Local MongoDB has no replica set,
-   * so there is no transaction: if the call stops half-way, repeating it finishes the change, because the record
-   * still holds the old key and the rewritten collections no longer do. If the record changed in between (switched
-   * on, or the new key taken), the collections are set back and the call answers 409.
+   * so there is no transaction. If a rewrite fails, or the record changed in between (switched on, or the new key
+   * taken), the collections are set back to the old key and the call fails, so it can be repeated. A process that
+   * stops half-way cannot set them back: the record keeps the old key, a repeat answers 409 because the new key is
+   * held, and the fields of `keyHolders` that hold the new key must be set back to the old one by hand.
    */
   async changeKey(rawKey: string, rawNewKey: string): Promise<DataSourceConfigGetDto> {
     const record = await this.loadRecord(rawKey);
@@ -221,8 +249,17 @@ export class DataSourceConfigService {
     if (await this.configModel.exists({ key: newKey })) {
       throw new ConflictException(`The key ${newKey} already belongs to a data source`);
     }
+    // Data left under the new key would be merged with this data source's and moved with it on a rollback.
+    if (await this.isKeyHeld(newKey)) {
+      throw new ConflictException(`Stored data of an earlier data source still uses the key ${newKey}`);
+    }
 
-    await this.rewriteKeyHolders(oldKey, newKey);
+    try {
+      await this.rewriteKeyHolders(oldKey, newKey);
+    } catch (error) {
+      await this.setKeyHoldersBack(newKey, oldKey);
+      throw error;
+    }
 
     let changed = false;
     try {
@@ -526,9 +563,33 @@ export class DataSourceConfigService {
   }
 
   private async rewriteKeyHolders(fromKey: string, toKey: string): Promise<void> {
-    for (const { model } of this.keyHolders) {
-      await model.updateMany({ dataSourceKey: fromKey }, { $set: { dataSourceKey: toKey } });
+    for (const { model, field } of this.keyHolders) {
+      await model.updateMany({ [field]: fromKey }, { $set: { [field]: toKey } });
     }
+  }
+
+  /**
+   * Undoes a failed rewrite. The new key held nothing before (`isKeyHeld`), so everything under it is this data
+   * source's. A failure here is logged and the first error is the one the caller gets.
+   */
+  private async setKeyHoldersBack(newKey: string, oldKey: string): Promise<void> {
+    try {
+      await this.rewriteKeyHolders(newKey, oldKey);
+    } catch (rollbackError) {
+      this.logger.error(
+        `The key change from ${oldKey} to ${newKey} failed and could not be set back; stored data under ${newKey} must be set back to ${oldKey} by hand`,
+        rollbackError instanceof Error ? rollbackError.stack : String(rollbackError),
+      );
+    }
+  }
+
+  private async isKeyHeld(key: string): Promise<boolean> {
+    for (const { model, field } of this.keyHolders) {
+      if (await model.exists({ [field]: key })) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private trimText(text: LocalizedTextDto): LocalizedTextDto {

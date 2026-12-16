@@ -1,15 +1,16 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpStatus, NotFoundException } from '@nestjs/common';
+import { UploadException } from 'src/exceptions/upload/upload.exception';
 import { VirusScannerUnavailableException } from 'src/exceptions/upload/upload.exception';
 import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-release/enum/config-release.enum';
 import { VariableMethod } from 'src/modules/data-source-config/enum/data-source-config.enum';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { WaveFileStatus } from '../enum/data-dictionary.enum';
-import { DataDictionaryService } from '../service/data-dictionary.service';
-import { toBuffer, wavePackageOf } from './wave-package.fixture';
+import { DataDictionaryService, MAX_WAVE_FILE_DOCUMENT_BYTES } from '../service/data-dictionary.service';
+import { field, toBuffer, wavePackageOf } from './wave-package.fixture';
 
 const FILE_ID = '65b000000000000000000001';
-const USER = { userId: 'dsadmin-rki' };
+const USER = { userId: 'dsadmin-rki', fullName: 'Rita Panel' };
 
 const uploaded = (buffer: Buffer, originalname = 'x.json', mimetype = SupportedMimetype.Json) => ({
   originalname,
@@ -44,7 +45,7 @@ describe('DataDictionaryService', () => {
     findOneAndUpdate: jest.fn(),
   };
   const configReleaseModel = { find: jest.fn(), deleteOne: jest.fn() };
-  const configReleaseService = { create: jest.fn() };
+  const configReleaseService = { create: jest.fn(), deleteById: jest.fn() };
   const dataSourceConfigService = { findByKey: jest.fn() };
   const antivirusService = { assertFileIsAcceptable: jest.fn() };
   const service = new DataDictionaryService(
@@ -128,6 +129,19 @@ describe('DataDictionaryService', () => {
       expect(waveFileModel.create).not.toHaveBeenCalled();
     });
 
+    it('answers 413, and stores nothing, when the stored list would pass the database limit (S11)', async () => {
+      given([storedFile({ _id: 'old' })]);
+      const buffer = toBuffer(
+        wavePackageOf('2024', [field({ description: 'x'.repeat(MAX_WAVE_FILE_DOCUMENT_BYTES) })]),
+      );
+
+      const error = await service.upload('RKI_PANEL', uploaded(buffer), USER).catch((thrown) => thrown);
+      expect(error).toBeInstanceOf(UploadException);
+      expect(error.getStatus()).toBe(HttpStatus.PAYLOAD_TOO_LARGE);
+      expect(waveFileModel.create).not.toHaveBeenCalled();
+      expect(waveFileModel.deleteMany).not.toHaveBeenCalled();
+    });
+
     it('deletes a replaced draft only while it is unchanged since it was read', async () => {
       const updatedAt = new Date('2026-12-10T09:00:00Z');
       given([storedFile({ _id: 'old', updatedAt })]);
@@ -198,9 +212,16 @@ describe('DataDictionaryService', () => {
         'replaced in the meantime',
       );
       expect(configReleaseService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ changeNote: { de: undefined, en: 'note' }, wave: '2024', targetId: FILE_ID }),
+        expect.objectContaining({
+          changeNote: { de: undefined, en: 'note' },
+          wave: '2024',
+          targetId: FILE_ID,
+          requestedByName: 'Rita Panel',
+        }),
       );
-      expect(configReleaseModel.deleteOne).toHaveBeenCalledWith({ _id: 'request' });
+      // The request is taken back through config-release, the one module that writes requests (decision 16).
+      expect(configReleaseService.deleteById).toHaveBeenCalledWith('request');
+      expect(configReleaseModel.deleteOne).not.toHaveBeenCalled();
     });
 
     it('passes on any other database error', async () => {

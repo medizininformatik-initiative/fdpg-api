@@ -146,8 +146,8 @@ export class AdminConfigService {
       // policy has to be applied here: nothing on the storage path ever sees this file.
       await checkUpload(this.logger, logo, ConfigUpload.AlertBannerLogo, ALERT_LOGO_OBJECT_NAME);
 
-      // Scanned before encoding. The purpose decides what an outage does, and this one is a new
-      // upload path, so the upload is refused rather than kept unscanned.
+      // Scanned before encoding. The purpose decides what an outage does: the logo is a path from
+      // before Phase 1, so it follows the proposal uploads' setting (S8).
       await this.antivirusService.assertFileIsAcceptable(logo, {
         context: ALERT_LOGO_OBJECT_NAME,
         purpose: ConfigUpload.AlertBannerLogo,

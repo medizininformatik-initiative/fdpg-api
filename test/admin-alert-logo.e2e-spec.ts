@@ -153,13 +153,30 @@ describe('alert banner logo (end to end)', () => {
       expect(updateOne).not.toHaveBeenCalled();
     });
 
-    it('refuses the upload during a scanner outage while the proposal uploads stay open', async () => {
+    // The logo is a path from before Phase 1, so a scanner outage treats it as the proposal uploads (S8).
+    it('keeps the upload during a scanner outage while the proposal uploads stay open', async () => {
       await createApp({
         AV_ENABLED: 'true',
         AV_HOST: '127.0.0.1',
         AV_PORT: '1',
         AV_TIMEOUT_MS: '500',
         AV_FAIL_OPEN_PROPOSAL_UPLOADS: 'true',
+        AV_FAIL_OPEN_CONFIGURATION_UPLOADS: 'false',
+      });
+
+      await attach(PNG).expect(204);
+
+      expect(persistedUpdate().logoBase64).toBe(`data:image/png;base64,${PNG.toString('base64')}`);
+    });
+
+    it('refuses the upload during a scanner outage when the proposal uploads fail closed', async () => {
+      await createApp({
+        AV_ENABLED: 'true',
+        AV_HOST: '127.0.0.1',
+        AV_PORT: '1',
+        AV_TIMEOUT_MS: '500',
+        AV_FAIL_OPEN_PROPOSAL_UPLOADS: 'false',
+        AV_FAIL_OPEN_CONFIGURATION_UPLOADS: 'true',
       });
 
       const response = await attach(PNG).expect(503);

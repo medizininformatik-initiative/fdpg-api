@@ -277,7 +277,21 @@ describe('parseWavePackage', () => {
 
     it('DUPLICATE_NAME also for names that differ only by surrounding spaces', () => {
       const problem = only(wavePackage([field(), ageField(), field({ name: ' sex ' })]), ProblemCode.DuplicateName);
-      expect(problem).toMatchObject({ variable: ' sex ', params: { firstPath: 'resources[0].schema.fields[0].name' } });
+      expect(problem).toMatchObject({ variable: 'sex', params: { firstPath: 'resources[0].schema.fields[0].name' } });
+    });
+
+    it('stores a name and its derived-from names without surrounding spaces (S11)', () => {
+      const parsed = parseWavePackage(
+        toBuffer(
+          wavePackage([
+            field({ name: ' sex ' }),
+            ageField({ metadata_fdpg: { ...ageField().metadata_fdpg, derived_from: [' sex '] } }),
+          ]),
+        ),
+      );
+      expect(parsed.problems).toEqual([]);
+      expect(parsed.variables.map((variable) => variable.name)).toEqual(['sex', 'age']);
+      expect(parsed.variables[1].derivedFrom).toEqual(['sex']);
     });
 
     it('UNKNOWN_TYPE', () => {

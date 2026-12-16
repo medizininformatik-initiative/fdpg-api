@@ -18,14 +18,14 @@ import { GuideService } from './guide.service';
 /**
  * The shared guide page (page 2) and final-check statements (page 9) of applications to configured data sources
  * (FDPG-6). Admin edits and releases them; the FDPG office does not. Every application role reads the released
- * version. The routes mirror FDPG-7's proposed `_global` form definition (`INTERFACES.md` section 12).
+ * version, and so does DataSourceAdmin, for pages 2 and 9 of "Preview as researcher" (FDPG-17). The routes mirror FDPG-7's proposed `_global` form definition (`INTERFACES.md` section 12).
  */
 @ApiController('guide')
 export class GuideController {
   constructor(private readonly guideService: GuideService) {}
 
   @Get('current')
-  @Auth(...APPLICATION_ROLES)
+  @Auth(...APPLICATION_ROLES, Role.DataSourceAdmin)
   @ApiOperation({ summary: 'The released guide page and statements (newest version)' })
   @ApiOkResponse({ type: GuideVersionGetDto })
   @ApiNotFoundResponse({ description: 'Nothing has been released yet' })

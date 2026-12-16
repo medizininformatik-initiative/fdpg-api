@@ -27,12 +27,13 @@ import {
   ApiOperation,
   ApiParam,
 } from '@nestjs/swagger';
+import { rememberRouteUploadLimit } from 'src/exceptions/upload/payload-too-large-exception.filter';
 import { ApiController } from 'src/shared/decorators/api-controller.decorator';
 import { DataSourceAccess } from 'src/shared/decorators/data-source-access.decorator';
 import { Role } from 'src/shared/enums/role.enum';
 import { FdpgRequest } from 'src/shared/types/request-user.interface';
 import { WaveFileGetDto, WaveFileReleaseRequestCreateDto, WaveFileReportDto } from './dto/wave-file.dto';
-import { DataDictionaryService } from './service/data-dictionary.service';
+import { DataDictionaryService, MAX_WAVE_FILE_BYTES } from './service/data-dictionary.service';
 
 const FORMAT_DESCRIPTION =
   'One Frictionless Data Package (v2) per wave, in one JSON file. Variables are the fields of every resource with an ' +
@@ -79,9 +80,11 @@ export class DataDictionaryController {
   @UseInterceptors(
     FileInterceptor('file', {
       // Below MongoDB's 16 MB document limit, since the stored file holds every variable: a larger file gets 413, not
-      // a failed save. Also below the Kubernetes ingress's 25 MB, so the error reaches the user.
-      limits: { fileSize: 15_000_000 },
-      fileFilter: (_req, file, callback) => {
+      // a failed save. The service checks the stored size too, which can be larger than the file. Also below the
+      // Kubernetes ingress's 25 MB, so the error reaches the user.
+      limits: { fileSize: MAX_WAVE_FILE_BYTES },
+      fileFilter: (request, file, callback) => {
+        rememberRouteUploadLimit(request, MAX_WAVE_FILE_BYTES);
         // https://github.com/expressjs/multer/pull/1102#issuecomment-1214736616
         if (!/[^\u0000-ÿ]/.test(file.originalname)) {
           file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
@@ -106,7 +109,7 @@ export class DataDictionaryController {
   @ApiBadRequestResponse({ description: 'No file, or not a JSON text file (upload check)' })
   @ApiConflictResponse({ description: 'A file of the same wave waits for release, or the data source is not Method B' })
   @ApiForbiddenResponse({ description: 'MII, or a key that is not assigned to the account' })
-  @ApiPayloadTooLargeResponse({ description: 'The file is larger than 15 MB' })
+  @ApiPayloadTooLargeResponse({ description: 'The file is larger than 15 MB, or its stored list would be' })
   @ApiServiceUnavailableResponse({ description: 'The malware scanner is not available (upload check)' })
   async upload(
     @Param('key') key: string,

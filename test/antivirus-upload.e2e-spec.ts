@@ -46,11 +46,12 @@ class UploadTestController {
     return { success: true };
   }
 
-  // A purpose from the other group, to show that the gate reads the group and not the destination.
+  // A purpose from the other group, to show that the gate reads the group and not the destination. The wave
+  // file is a Phase 1 configuration upload whose type check only observes, so the scan decides alone.
   @Post('configuration')
-  @UseInterceptors(FileInterceptor('file', createMulterOptions(ConfigUpload.AlertBannerLogo)))
+  @UseInterceptors(FileInterceptor('file', createMulterOptions(ConfigUpload.DataDictionaryWaveFile)))
   async uploadConfiguration(@UploadedFile() file: Express.Multer.File) {
-    await this.storageService.uploadFile('configuration-blob', file, user, ConfigUpload.AlertBannerLogo);
+    await this.storageService.uploadFile('configuration-blob', file, user, ConfigUpload.DataDictionaryWaveFile);
     return { success: true };
   }
 }
@@ -104,14 +105,14 @@ describe('upload scan gate (end to end)', () => {
     return app;
   };
 
-  // An image, because the report-upload purpose these routes declare accepts only images and the
-  // route interceptor applies that list before any handler runs.
-  const upload = (route: 'private' | 'public' | 'configuration', content: Buffer | string, filename = 'report.png') =>
+  // An image, because the report-upload purpose of the proposal routes accepts only images and the route
+  // interceptor applies that list before any handler runs; JSON for the wave-file purpose of the other route.
+  const upload = (route: 'private' | 'public' | 'configuration', content: Buffer | string, filename?: string) =>
     request(app.getHttpServer())
       .post(`/uploads/${route}`)
       .attach('file', Buffer.isBuffer(content) ? content : Buffer.from(content), {
-        filename,
-        contentType: 'image/png',
+        filename: filename ?? (route === 'configuration' ? 'panel.json' : 'report.png'),
+        contentType: route === 'configuration' ? 'application/json' : 'image/png',
       });
 
   beforeEach(() => {

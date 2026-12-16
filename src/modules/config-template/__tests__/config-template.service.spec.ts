@@ -9,7 +9,7 @@ import { uploadedFile, xlsxWith } from './template-fixture';
 
 const ID = '65c000000000000000000001';
 const OTHER_ID = '65c000000000000000000002';
-const USER = { userId: 'dsadmin-gemtex' } as never;
+const USER = { userId: 'dsadmin-gemtex', fullName: 'Dana Source' } as never;
 
 const storedTemplate = (overrides: Record<string, unknown> = {}) => ({
   _id: ID,
@@ -203,6 +203,7 @@ describe('ConfigTemplateService', () => {
         targetId: ID,
         changeNote: { en: 'The first template' },
         requestedBy: 'dsadmin-gemtex',
+        requestedByName: 'Dana Source',
       });
       expect(result.status).toBe(TemplateStatus.Pending);
     });

@@ -1,6 +1,7 @@
 import { StreamableFile } from '@nestjs/common';
 import { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
 import { Response } from 'express';
+import { rememberRouteUploadLimit } from 'src/exceptions/upload/payload-too-large-exception.filter';
 import { MAX_VARIABLE_FILE_BYTES } from 'src/shared/constants/upload-types';
 import { TemplateDownload } from './service/config-template.service';
 
@@ -12,7 +13,8 @@ import { TemplateDownload } from './service/config-template.service';
  */
 export const templateMulterOptions = (): MulterOptions => ({
   limits: { fileSize: MAX_VARIABLE_FILE_BYTES },
-  fileFilter: (_request, file, callback) => {
+  fileFilter: (request, file, callback) => {
+    rememberRouteUploadLimit(request, MAX_VARIABLE_FILE_BYTES);
     // https://github.com/expressjs/multer/pull/1102#issuecomment-1214736616
     if (!/[^\u0000-ÿ]/.test(file.originalname)) {
       file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');

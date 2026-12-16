@@ -71,6 +71,7 @@ export class FormVersionService {
       targetId: String(draft._id),
       changeNote: dto.changeNote,
       requestedBy: user.userId,
+      requestedByName: user.fullName,
     });
 
     // There is no transaction: a save of the draft may have come between the two writes. The request is

@@ -20,6 +20,8 @@ import { ProposalSyncService } from '../proposal-sync.service';
 import { MongooseModule } from '@nestjs/mongoose';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { CacheModule } from '@nestjs/cache-manager';
+import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
+import { VariablesSettingsService } from 'src/modules/form-definition/variables-settings.service';
 import { BadRequestException } from '@nestjs/common';
 import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 import { ProposalType } from '../../enums/proposal-type.enum';
@@ -110,6 +112,15 @@ describeWithMongo(
     { provide: FhirAuthenticationClient, useValue: { obtainToken: jest.fn() } },
     { provide: KeycloakClient, useValue: { obtainToken: jest.fn() } },
     { provide: StorageService, useValue: mockStorageService },
+    // The configured-form checks are out of these tests: answers and the page-3 text are taken as they are sent.
+    {
+      provide: FormDefinitionService,
+      useValue: { checkConfiguredAnswers: jest.fn(async (part) => part.answers ?? {}) },
+    },
+    {
+      provide: VariablesSettingsService,
+      useValue: { checkText: jest.fn(async (part) => part.variableText?.trim() || undefined) },
+    },
     { provide: DataSourceConfigService, useValue: mockDataSourceConfigService },
     GuideService,
     ResearcherDictionaryService,
@@ -440,6 +451,110 @@ describeWithMongo(
         );
         const stored = await proposalModel.findById(id).lean();
         expect(stored.configuredDataSources).toEqual([{ key: 'GEMTEX', formVersion: 3, answers: { a: 'b' } }]);
+      });
+
+      describe('the marked file of page 3 (S4)', () => {
+        const markedFile = (name: string) => ({
+          fileName: `${name}.xlsx`,
+          fileSize: 10,
+          mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          blobName: `proposal/x/VARIABLE_SELECTION_FILE/${name}`,
+          templateVersion: 1,
+          uploadedAt: new Date(),
+          unscanned: true,
+        });
+        const save = (id: string, answers: Record<string, unknown>) =>
+          proposalCrudService.update(
+            id,
+            {
+              _id: id,
+              status: ProposalStatus.Draft,
+              selectedDataSources: [],
+              configuredDataSources: [{ key: 'GEMTEX', formVersion: 3, answers }],
+            } as any,
+            mockUser,
+          );
+        const draftWithPart = async (abbreviation: string) => {
+          const created = await createDraft(abbreviation, {
+            configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: { a: 'old' } }],
+          });
+          return created._id.toString();
+        };
+
+        it('writes only the file of the part, and keeps the answers and the version', async () => {
+          const id = await draftWithPart('S4-ONLY');
+          const before = await proposalModel.findById(id).lean();
+
+          const result = await proposalCrudService.replaceVariableFile(id, 'GEMTEX', markedFile('one') as any, [
+            ProposalStatus.Draft,
+          ]);
+
+          expect(result).toEqual({ previous: undefined });
+          const stored = await proposalModel.findById(id).lean();
+          expect(stored.configuredDataSources[0]).toEqual(
+            expect.objectContaining({
+              answers: { a: 'old' },
+              variableFile: expect.objectContaining({ blobName: 'proposal/x/VARIABLE_SELECTION_FILE/one' }),
+            }),
+          );
+          expect((stored as any).__v).toBe((before as any).__v);
+        });
+
+        it('answers with the file it replaced, and clears it on removal', async () => {
+          const id = await draftWithPart('S4-PREV');
+          await proposalCrudService.replaceVariableFile(id, 'GEMTEX', markedFile('one') as any, [ProposalStatus.Draft]);
+
+          const replaced = await proposalCrudService.replaceVariableFile(id, 'GEMTEX', markedFile('two') as any, [
+            ProposalStatus.Draft,
+          ]);
+          expect(replaced.previous?.blobName).toBe('proposal/x/VARIABLE_SELECTION_FILE/one');
+
+          const removed = await proposalCrudService.replaceVariableFile(id, 'GEMTEX', undefined, [
+            ProposalStatus.Draft,
+          ]);
+          expect(removed.previous?.blobName).toBe('proposal/x/VARIABLE_SELECTION_FILE/two');
+          const stored = await proposalModel.findById(id).lean();
+          expect(stored.configuredDataSources[0].variableFile).toBeUndefined();
+        });
+
+        it('writes nothing once the application left the editable statuses, or for a part it does not hold', async () => {
+          const id = await draftWithPart('S4-STATUS');
+
+          await expect(
+            proposalCrudService.replaceVariableFile(id, 'GEMTEX', markedFile('one') as any, [ProposalStatus.Rework]),
+          ).resolves.toBeNull();
+          await expect(
+            proposalCrudService.replaceVariableFile(id, 'OTHER', markedFile('one') as any, [ProposalStatus.Draft]),
+          ).resolves.toBeNull();
+          const stored = await proposalModel.findById(id).lean();
+          expect(stored.configuredDataSources[0].variableFile).toBeUndefined();
+        });
+
+        it('keeps the uploaded file when a save that loaded the application earlier lands after it (409)', async () => {
+          const id = await draftWithPart('S4-RACE');
+          const realFind = proposalCrudService.findDocument.bind(proposalCrudService);
+          const spy = jest.spyOn(proposalCrudService, 'findDocument').mockImplementationOnce(async (...args) => {
+            const loaded = await realFind(...args);
+            // The upload lands between the wizard's load and its save.
+            await proposalCrudService.replaceVariableFile(id, 'GEMTEX', markedFile('new') as any, [
+              ProposalStatus.Draft,
+            ]);
+            return loaded;
+          });
+
+          await expect(save(id, { a: 'from the wizard' })).rejects.toThrow(ConflictException);
+          spy.mockRestore();
+
+          const stored = await proposalModel.findById(id).lean();
+          expect(stored.configuredDataSources[0].variableFile?.blobName).toBe('proposal/x/VARIABLE_SELECTION_FILE/new');
+          expect(stored.configuredDataSources[0].answers).toEqual({ a: 'old' });
+
+          // The wizard's next save starts from the current state and keeps the file.
+          await save(id, { a: 'from the wizard' });
+          const saved = await proposalModel.findById(id).lean();
+          expect(saved.configuredDataSources[0].answers).toEqual({ a: 'from the wizard' });
+          expect(saved.configuredDataSources[0].variableFile?.blobName).toBe('proposal/x/VARIABLE_SELECTION_FILE/new');
+        });
       });
 
       it('refuses a data source researchers cannot choose', async () => {

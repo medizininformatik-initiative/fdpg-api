@@ -15,6 +15,9 @@ import { UseCaseUpload } from '../../enums/upload-type.enum';
 import { SupportedMimetype } from '../../enums/supported-mime-type.enum';
 import { ParticipantType } from '../../enums/participant-type.enum';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+import { getModelToken } from '@nestjs/mongoose';
+import { Proposal } from '../../schema/proposal.schema';
+import { addUpload } from '../../utils/proposal.utils';
 
 jest.mock('class-transformer', () => {
   const original = jest.requireActual('class-transformer');
@@ -44,6 +47,7 @@ describe('ProposalPdfService', () => {
   let schedulerRegistry: jest.Mocked<SchedulerRegistry>;
   let feasibilityService: jest.Mocked<FeasibilityService>;
   let adminConfigService: jest.Mocked<AdminConfigService>;
+  const proposalModel = { updateOne: jest.fn() };
 
   const request = {
     user: {
@@ -128,6 +132,7 @@ describe('ProposalPdfService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ProposalPdfService,
+        { provide: getModelToken(Proposal.name), useValue: proposalModel },
         {
           provide: StorageService,
           useValue: {
@@ -200,6 +205,63 @@ describe('ProposalPdfService', () => {
         proposalDocument.selectedDataSources,
       );
       expect(pdfEngineService.createProposalPdf).not.toBeUndefined();
+    });
+  });
+
+  describe('createProposalPdf', () => {
+    const runScheduledTasks = async () => {
+      const timeouts = schedulerRegistry.addTimeout.mock.calls.length;
+      jest.advanceTimersByTime(600);
+      // The task awaits several promises; let them settle.
+      for (let i = 0; i < 20; i++) {
+        await Promise.resolve();
+      }
+      return timeouts;
+    };
+
+    it('pushes the PDF in one atomic write and never saves the stale document (TC-32)', async () => {
+      const proposal = {
+        ...getProposalDocument(),
+        _id: 'proposalId',
+        selectedDataSources: [PlatformIdentifier.Mii],
+        toObject: () => ({}),
+      } as any as ProposalDocument;
+
+      await proposalPdfService.createProposalPdf(proposal, request.user);
+      expect(await runScheduledTasks()).toBe(1);
+
+      expect(storageService.uploadFile).toHaveBeenCalledWith(
+        'blobName',
+        expect.objectContaining({ mimetype: SupportedMimetype.Pdf }),
+        request.user,
+      );
+      expect(proposalModel.updateOne).toHaveBeenCalledTimes(1);
+      expect(proposalModel.updateOne).toHaveBeenCalledWith(
+        { _id: 'proposalId' },
+        {
+          $push: {
+            uploads: expect.objectContaining({ blobName: 'blobName', type: UseCaseUpload.ProposalPDF }),
+          },
+          $set: { updatedAt: expect.any(Date) },
+        },
+      );
+      expect(proposal.save).not.toHaveBeenCalled();
+      expect(addUpload).not.toHaveBeenCalled();
+    });
+
+    it('writes one upload per data source, each atomically', async () => {
+      const proposal = {
+        ...getProposalDocument(),
+        _id: 'proposalId',
+        selectedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife],
+        toObject: () => ({}),
+      } as any as ProposalDocument;
+
+      await proposalPdfService.createProposalPdf(proposal, request.user);
+      expect(await runScheduledTasks()).toBe(2);
+
+      expect(proposalModel.updateOne).toHaveBeenCalledTimes(2);
+      expect(proposal.save).not.toHaveBeenCalled();
     });
   });
 

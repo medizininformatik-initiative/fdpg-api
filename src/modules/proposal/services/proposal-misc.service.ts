@@ -81,6 +81,7 @@ import { HistoryEventType } from '../enums/history-event.enum';
 import { ProposalSyncService } from './proposal-sync.service';
 import { Logger } from '@nestjs/common';
 import { refuseConfiguredHandInOutsidePageNine } from '../utils/final-check.util';
+import { refuseWriteToLegacyDife } from '../utils/legacy-dife.util';
 
 @Injectable()
 export class ProposalMiscService {
@@ -353,6 +354,8 @@ export class ProposalMiscService {
     user: IRequestUser,
   ): Promise<void> {
     const toBeUpdated = await this.proposalCrudService.findDocument(proposalId, user);
+    // This write loads the application without `willBeModified`, so the DIfE lock is applied here (decision 2).
+    refuseWriteToLegacyDife(toBeUpdated, user);
 
     validateUpdateAdditionalInformationAccess(toBeUpdated, user);
 
@@ -377,6 +380,8 @@ export class ProposalMiscService {
     if (!proposal) {
       throw new NotFoundException('Proposal not found');
     }
+    // This write loads the application without `willBeModified`, so the DIfE lock is applied here (decision 2).
+    refuseWriteToLegacyDife(proposal, user);
 
     // Ensure only FdpgMember can modify deadlines
     if (![Role.FdpgMember, Role.DataSourceMember].some((allowedRole) => user.singleKnownRole === allowedRole)) {
@@ -832,6 +837,8 @@ export class ProposalMiscService {
     if (!proposal) {
       throw new NotFoundException('Proposal not found');
     }
+    // This write loads the application without `willBeModified`, so the DIfE lock is applied here (decision 2).
+    refuseWriteToLegacyDife(proposal, user);
 
     const userLocationDoc = await this.locationService.findById(user.miiLocation);
     const userLocation = userLocationDoc?.toObject() as Location;
@@ -878,6 +885,8 @@ export class ProposalMiscService {
     if (!proposal) {
       throw new NotFoundException('Proposal not found');
     }
+    // This write loads the application without `willBeModified`, so the DIfE lock is applied here (decision 2).
+    refuseWriteToLegacyDife(proposal, user);
 
     const userLocationDoc = await this.locationService.findById(user.miiLocation);
     const userLocation = userLocationDoc?.toObject() as Location;
