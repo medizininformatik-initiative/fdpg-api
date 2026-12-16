@@ -5,6 +5,7 @@ import { Proposal } from 'src/modules/proposal/schema/proposal.schema';
 import { ProposalWithoutContent } from '../../types/proposal-without-content.type';
 import { ITemplateEmail } from 'src/modules/email/types/email.interface';
 import { getLocaleDateString } from 'src/shared/utils/date.utils';
+import { projectDisplayName } from 'src/modules/proposal/utils/project-name.util';
 
 export const getDeadlineEmailContent = (deadlineType: DueDateEnum, date: Date | null): EmailParameterMap => {
   switch (deadlineType) {
@@ -52,7 +53,7 @@ export const deadlineEmail = (
     categories,
     templateId: 63,
     params: {
-      projectAbbreviation: proposal.projectAbbreviation,
+      projectAbbreviation: projectDisplayName(proposal),
       projectLink: projectLink,
 
       conditionDeadlineFdpgCheckChanged: !!emailParameterMap['conditionDeadlineFdpgCheckChanged'],

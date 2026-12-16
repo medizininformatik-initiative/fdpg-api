@@ -53,6 +53,7 @@ import { dizAllowedQuery } from '../utils/proposal-filter/diz/diz-filter.util';
 import { uacAllowedQuery } from '../utils/proposal-filter/uac/uac-filter.util';
 import { isSameEmail } from 'src/shared/utils/email.util';
 import { ResearcherDictionaryService } from 'src/modules/data-dictionary/service/researcher-dictionary.service';
+import { hasText } from '../utils/optional-basic-fields.util';
 
 @Injectable()
 export class ProposalCrudService {
@@ -483,23 +484,31 @@ export class ProposalCrudService {
     const plain = proposal.toObject();
     const toBeSaved = plainToClass(ProposalCreateDto, plain, { strategy: 'excludeAll' });
 
-    // Determine duplicate number
-    let i = 0;
+    // An application to a configured data source without an abbreviation is copied without one (FDPG-7).
+    if (hasText(proposal.projectAbbreviation)) {
+      // Determine duplicate number
+      let i = 0;
 
-    do {
-      i++;
-    } while (
-      !(await this.checkUnique({
-        projectAbbreviation: `${proposal.projectAbbreviation}-Copy(${i})`,
-      }))
-    );
+      do {
+        i++;
+      } while (
+        !(await this.checkUnique({
+          projectAbbreviation: `${proposal.projectAbbreviation}-Copy(${i})`,
+        }))
+      );
 
-    toBeSaved.projectAbbreviation = `${proposal.projectAbbreviation}-Copy(${i})`;
+      toBeSaved.projectAbbreviation = `${proposal.projectAbbreviation}-Copy(${i})`;
+    }
 
     return this.create(toBeSaved, user, plain.configuredDataSources ?? []);
   }
 
   async checkUnique(checkUniqueProposalDto: CheckUniqueProposalDto, id?: string): Promise<boolean> {
+    // An empty abbreviation is never stored, so it clashes with none (FDPG-7). Without this, the query would lose
+    // its only condition and find any application.
+    if (!hasText(checkUniqueProposalDto.projectAbbreviation)) {
+      return true;
+    }
     const queryFilter: Partial<Record<keyof Proposal, any>> = {
       ...checkUniqueProposalDto,
     };

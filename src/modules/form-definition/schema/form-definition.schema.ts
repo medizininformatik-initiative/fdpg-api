@@ -17,6 +17,13 @@ export class FormElementOption {
   /** "Other, please specify": choosing it opens a short text (FDPG-10). At most one option per question. */
   @Prop({ type: Boolean })
   specify?: boolean;
+
+  /**
+   * Info text behind the "?" next to an option of the "Type of use" question (FDPG-7). Drafts and versions stored
+   * before it existed have none; then the option shows no "?".
+   */
+  @Prop({ type: LocalizedTextSchema })
+  help?: LocalizedText;
 }
 
 export const FormElementOptionSchema = SchemaFactory.createForClass(FormElementOption);

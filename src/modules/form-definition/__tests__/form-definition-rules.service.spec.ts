@@ -68,11 +68,24 @@ describe('FormDefinitionService rules', () => {
         ],
       });
       const rows = new Map(saved.basicFields.map((row) => [row.key, row]));
-      expect(saved.basicFields).toHaveLength(10);
+      expect(saved.basicFields).toHaveLength(13);
       expect(rows.get('projectTitle')).toEqual({ key: 'projectTitle', enabled: true, required: true });
       expect(rows.get('participants').required).toBe(false);
       expect(rows.get('projectFunding')).toEqual({ key: 'projectFunding', enabled: false, required: false });
       expect(rows.get('fundingReferenceNumber').enabled).toBe(false);
+    });
+
+    it('asks the three fields added later and never requires them, even when a draft says so (FDPG-7)', async () => {
+      const saved = await save({
+        basicFields: [
+          { key: 'projectAbbreviation', enabled: false, required: true },
+          { key: 'projectDuration', enabled: true, required: true },
+        ],
+      });
+      const rows = new Map(saved.basicFields.map((row) => [row.key, row]));
+      expect(rows.get('projectAbbreviation')).toEqual({ key: 'projectAbbreviation', enabled: false, required: false });
+      expect(rows.get('projectDuration')).toEqual({ key: 'projectDuration', enabled: true, required: false });
+      expect(rows.get('projectResponsible')).toEqual({ key: 'projectResponsible', enabled: true, required: false });
     });
 
     it('still refuses an unknown basic field before applying the rules', async () => {
@@ -97,6 +110,29 @@ describe('FormDefinitionService rules', () => {
       });
       expect(own(saved.elements)[0].fieldId).toBe(FIELD);
       expect(own(saved.elements)[0].options[0].optionId).toBe(OPTION);
+    });
+
+    it('stores the info texts of the "Type of use" options and drops them on other questions (FDPG-7)', async () => {
+      const saved = await save({
+        elements: [
+          {
+            basicField: 'typeOfUse',
+            page: 5,
+            order: 0,
+            type: FormElementType.MultipleChoice,
+            label: { en: 'Type of use' },
+            options: [
+              { label: { en: 'Platform' }, help: { de: 'Auf dem Server', en: 'On the server' } },
+              { label: { en: 'Extract' } },
+            ],
+          },
+          { ...element, fieldId: FIELD, options: [{ optionId: OPTION, label: { en: 'Adults' }, help: { en: 'Dropped' } }] },
+        ] as never,
+      });
+      const typeOfUse = saved.elements.find((candidate) => candidate.basicField === 'typeOfUse');
+      expect(typeOfUse.options[0].help).toEqual({ de: 'Auf dem Server', en: 'On the server' });
+      expect(typeOfUse.options[1]).not.toHaveProperty('help');
+      expect(own(saved.elements)[0].options[0]).not.toHaveProperty('help');
     });
 
     it('refuses a field id the data source never gave out', async () => {

@@ -84,7 +84,10 @@ export const checkOwnQuestions = (
   const fieldsByPage = new Map<number, number>();
   const count = (page: number) => fieldsByPage.set(page, (fieldsByPage.get(page) ?? 0) + 1);
   const enabledBasicFields = new Set(basicFields.filter((row) => row.enabled).map((row) => row.key));
-  BASIC_FIELD_CATALOGUE.filter((field) => enabledBasicFields.has(field.key)).forEach((field) => count(field.page));
+  // A basic field counts on the page researchers fill it on: the project abbreviation is on page 1.
+  BASIC_FIELD_CATALOGUE.filter((field) => enabledBasicFields.has(field.key)).forEach((field) =>
+    count(field.researcherPage ?? field.page),
+  );
   questions.forEach((element) => count(element.page));
 
   [...fieldsByPage.entries()]

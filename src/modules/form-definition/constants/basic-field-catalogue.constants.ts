@@ -5,19 +5,29 @@ export interface IBasicField {
   key: string;
   /** Item of client document D2 "Felder Basisantrag". */
   d2: string;
+  /** The page whose basic-field switches list it in the form editor and the preview. */
   page: WizardPage;
+  /** Where researchers fill it, when that is not `page`. */
+  researcherPage?: WizardPage;
   switch: BasicFieldSwitch;
   required: BasicFieldRequired;
   /** For `WITH_PARENT`: the field it depends on. */
   parent?: string;
   /** Where today's proposal keeps the answer; empty when the configured data source keeps its own answer. */
   storage?: string;
+  /**
+   * Added to the catalogue after forms were stored (FDPG-7, agreed with TMF). A stored draft or version without a row
+   * for it asks the field and does not require it, which is what the catalogue's default row says; "Check for
+   * problems" does not report the missing row.
+   */
+  addedLater?: boolean;
 }
 
 /**
  * The basic fields of a configured application form (FDPG-7), from D2 and W-4 decision 3, in the order
  * the prototype shows them (`mockups/kit/db.js`, `basicFields`). Labels and limits are today's and come
- * from the web app's locale files, not from here.
+ * from the web app's locale files, not from here. Project abbreviation, project duration and project responsible
+ * are basic fields a data source can switch off and that are never required (Jira FDPG-7, "Agreed with TMF").
  */
 export const BASIC_FIELD_CATALOGUE: readonly IBasicField[] = [
   {
@@ -26,6 +36,18 @@ export const BASIC_FIELD_CATALOGUE: readonly IBasicField[] = [
     page: WizardPage.DataUsage,
     switch: BasicFieldSwitch.AlwaysOn,
     required: BasicFieldRequired.Always,
+  },
+  {
+    key: 'projectAbbreviation',
+    d2: '1.2',
+    // Researchers fill it on page 1, before they choose a data source; the editor lists it with the project
+    // details, as the prototype does (`mockups/kit/actions-datasource.js`, EXTRA_BASIC).
+    page: WizardPage.ProjectDetails,
+    researcherPage: WizardPage.DataSources,
+    switch: BasicFieldSwitch.OnOff,
+    required: BasicFieldRequired.Never,
+    storage: 'projectAbbreviation',
+    addedLater: true,
   },
   {
     key: 'projectTitle',
@@ -49,6 +71,15 @@ export const BASIC_FIELD_CATALOGUE: readonly IBasicField[] = [
     switch: BasicFieldSwitch.OnOff,
     required: BasicFieldRequired.DataSourceChooses,
     storage: 'userProject.generalProjectInformation.keywords',
+  },
+  {
+    key: 'projectDuration',
+    d2: '1.2',
+    page: WizardPage.ProjectDetails,
+    switch: BasicFieldSwitch.OnOff,
+    required: BasicFieldRequired.Never,
+    storage: 'userProject.generalProjectInformation.projectDuration',
+    addedLater: true,
   },
   {
     key: 'projectFunding',
@@ -82,6 +113,15 @@ export const BASIC_FIELD_CATALOGUE: readonly IBasicField[] = [
     switch: BasicFieldSwitch.AlwaysOn,
     required: BasicFieldRequired.Always,
     storage: 'applicant.institute',
+  },
+  {
+    key: 'projectResponsible',
+    d2: '1.3',
+    page: WizardPage.Participants,
+    switch: BasicFieldSwitch.OnOff,
+    required: BasicFieldRequired.Never,
+    storage: 'projectResponsible',
+    addedLater: true,
   },
   {
     key: 'participants',

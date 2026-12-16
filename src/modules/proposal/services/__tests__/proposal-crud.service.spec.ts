@@ -985,6 +985,30 @@ describe('ProposalCrudService', () => {
       expect(proposalCrudService.create).toHaveBeenCalledWith(expectedProposal, request.user, []);
       expect(result).toEqual(expectedProposal);
     });
+
+    it('copies an application to a configured data source without an abbreviation without one (FDPG-7)', async () => {
+      const parts = [{ key: 'GEMTEX', formVersion: 1, answers: {} }];
+      const proposal = {
+        _id: 'proposalId',
+        status: ProposalStatus.Draft,
+        configuredDataSources: parts,
+        toObject: function () {
+          return JSON.parse(JSON.stringify(this));
+        },
+      } as any as ProposalDocument;
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposal);
+      jest.spyOn(proposalCrudService, 'checkUnique');
+      jest
+        .spyOn(proposalCrudService, 'create')
+        .mockImplementationOnce((toBeSaved, _user) => Promise.resolve(toBeSaved as any as ProposalGetDto));
+
+      await proposalCrudService.duplicate('proposalId', request.user);
+
+      expect(proposalCrudService.checkUnique).not.toHaveBeenCalled();
+      const [toBeSaved, , copiedParts] = (proposalCrudService.create as jest.Mock).mock.calls[0];
+      expect(toBeSaved.projectAbbreviation).toBeUndefined();
+      expect(copiedParts).toEqual(parts);
+    });
   });
 
   describe('checkUnique', () => {
@@ -1005,6 +1029,16 @@ describe('ProposalCrudService', () => {
       expect(result).toEqual(false);
       expect(ProposalModel.exists).toHaveBeenCalledWith(filter);
     });
+
+    test.each(['', '   ', undefined])(
+      'finds no clash for an empty abbreviation, which is never stored (FDPG-7): %p',
+      async (projectAbbreviation?: string) => {
+        const result = await proposalCrudService.checkUnique({ projectAbbreviation } as CheckUniqueProposalDto, 'id');
+
+        expect(result).toBe(true);
+        expect(ProposalModel.exists).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('getStatistics', () => {

@@ -32,6 +32,7 @@ import { getIsDoneOverview } from '../../utils/is-done-overview.util';
 import { getProjectComponentsForOutput } from '../../utils/project-components.util';
 import { getMostAdvancedState } from '../../utils/validate-access.util';
 import { IsUniqueAbbreviation } from '../../validators/is-unique-abbreviation.validator';
+import { isAbbreviationLeftEmpty, mustValidateResponsible } from '../../utils/optional-basic-fields.util';
 import { IsDoneOverviewGetDto } from '../is-done-overview';
 import { UploadGetDto } from '../upload.dto';
 import { ApplicantDto } from './applicant.dto';
@@ -92,7 +93,13 @@ const getSignedTransform = (proposal: ProposalGetDto) => {
 
 @Exclude()
 export class ProposalBaseDto {
+  /**
+   * Required for MII and DIfE as today. An application to a configured data source may leave it empty (FDPG-7); an
+   * empty one is not stored, so the unique index, which covers only stored abbreviations, never refuses it.
+   */
   @Expose()
+  @Transform(({ value, obj }) => (isAbbreviationLeftEmpty({ ...obj, projectAbbreviation: value }) ? undefined : value))
+  @ValidateIf((o: ProposalBaseDto) => !isAbbreviationLeftEmpty(o))
   @IsNotEmptyString()
   @MaxLength(25)
   @Matches(PROPOSAL_SHORTCUT_REGEX)
@@ -112,7 +119,9 @@ export class ProposalBaseDto {
   @UiNested(() => ApplicantDto)
   applicant: ApplicantDto;
 
+  /** Required for MII and DIfE as today; checked for a configured data source only once answered (FDPG-7). */
   @Expose()
+  @ValidateIf((o: ProposalBaseDto) => mustValidateResponsible(o))
   @ValidateNested()
   @IsObject()
   @UiNested(() => ProjectResponsibleDto)

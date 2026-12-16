@@ -4,6 +4,7 @@ import { EmailCategory } from 'src/modules/email/types/email-category.enum';
 import { ITemplateEmail } from 'src/modules/email/types/email.interface';
 import { Proposal } from 'src/modules/proposal/schema/proposal.schema';
 import { Role } from 'src/shared/enums/role.enum';
+import { projectDisplayName } from 'src/modules/proposal/utils/project-name.util';
 
 export const getProposalMessageAnswerCreationEmailForOwner = (
   validContacts: string[],
@@ -16,7 +17,7 @@ export const getProposalMessageAnswerCreationEmailForOwner = (
   categories: [EmailCategory.CommentTask],
   templateId: 22,
   params: {
-    projectAbbreviation: proposal.projectAbbreviation,
+    projectAbbreviation: projectDisplayName(proposal),
     timestamp: answer.createdAt.toISOString(),
     projectLink: proposalUrl,
   },
@@ -33,7 +34,7 @@ export const getProposalMessageAnswerCreationEmailForFdpg = (
   categories: [EmailCategory.CommentTask],
   templateId: answer.owner?.role === Role.Researcher ? 23 : 24,
   params: {
-    projectAbbreviation: proposal.projectAbbreviation,
+    projectAbbreviation: projectDisplayName(proposal),
     timestamp: answer.createdAt.toISOString(),
     projectLink: proposalUrl,
   },
@@ -50,7 +51,7 @@ export const getProposalMessageAnswerCreationEmailForDiz = (
   categories: [EmailCategory.CommentTask],
   templateId: 25,
   params: {
-    projectAbbreviation: proposal.projectAbbreviation,
+    projectAbbreviation: projectDisplayName(proposal),
     timestamp: answer.createdAt.toISOString(),
     projectLink: proposalUrl,
   },
@@ -67,7 +68,7 @@ export const getProposalMessageAnswerCreationEmailForUac = (
   categories: [EmailCategory.CommentTask],
   templateId: 25,
   params: {
-    projectAbbreviation: proposal.projectAbbreviation,
+    projectAbbreviation: projectDisplayName(proposal),
     timestamp: answer.createdAt.toISOString(),
     projectLink: proposalUrl,
   },

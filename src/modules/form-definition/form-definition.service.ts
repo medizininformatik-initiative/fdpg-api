@@ -311,7 +311,12 @@ export class FormDefinitionService {
           throw new BadRequestException(`Option ${optionId} appears twice in field ${fieldId}`);
         }
         optionIds.add(optionId);
-        return option.specify ? { optionId, label: option.label, specify: true } : { optionId, label: option.label };
+        return {
+          optionId,
+          label: option.label,
+          ...(option.specify ? { specify: true } : {}),
+          ...(option.help ? { help: option.help } : {}),
+        };
       });
 
       return {

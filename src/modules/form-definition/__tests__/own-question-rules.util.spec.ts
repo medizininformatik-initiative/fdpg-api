@@ -108,15 +108,26 @@ describe('own-question rules (FDPG-9)', () => {
     });
 
     it('counts the basic fields switched on for the page', () => {
-      // Page 6 holds five basic fields; with all on, 11 own questions make 16 fields.
+      // Researchers fill six basic fields on page 6; with all on, 10 own questions make 16 fields.
       const basicFields = normalizeBasicFields();
-      const own = Array.from({ length: 11 }, (_, i) => question(`q${i}`, 6));
+      const own = Array.from({ length: 10 }, (_, i) => question(`q${i}`, 6));
       expect(checkOwnQuestions(own, basicFields).warnings.map((w) => w.code)).toEqual([
         OwnQuestionProblemCode.PageOverLimit,
       ]);
 
       const fewerBasic = basicFields.map((row) => (row.key === 'keywords' ? { ...row, enabled: false } : row));
       expect(checkOwnQuestions(own, fewerBasic).warnings).toEqual([]);
+    });
+
+    it('counts the project abbreviation on page 1, where researchers fill it, not on page 6 (FDPG-7)', () => {
+      const basicFields = normalizeBasicFields();
+      const withoutAbbreviation = basicFields.map((row) =>
+        row.key === 'projectAbbreviation' ? { ...row, enabled: false } : row,
+      );
+      // 9 own questions and six basic fields make 15 on page 6: no warning, with or without the abbreviation.
+      const own = Array.from({ length: 9 }, (_, i) => question(`q${i}`, 6));
+      expect(checkOwnQuestions(own, basicFields).warnings).toEqual([]);
+      expect(checkOwnQuestions(own, withoutAbbreviation).warnings).toEqual([]);
     });
 
     it('does not count retired questions towards the limit', () => {

@@ -62,6 +62,18 @@ export class FormElementOptionDto {
     description: '"Other, please specify": choosing it opens a short text. At most one per question.',
   })
   specify?: boolean;
+
+  @Expose()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LocalizedTextDto)
+  @ApiPropertyOptional({
+    type: LocalizedTextDto,
+    description:
+      'Info text behind the "?" next to an option of the "Type of use" question (FDPG-7). Empty in both ' +
+      'languages: no "?". The API drops it on the options of every other question.',
+  })
+  help?: LocalizedTextDto;
 }
 
 export class FormElementConditionDto {

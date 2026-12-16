@@ -92,6 +92,22 @@ describe('basic-field rules (FDPG-7, W-4 decision 3)', () => {
       ]);
     });
 
+    it('does not report the fields added later when a draft stored before them has no row (FDPG-7)', () => {
+      const added = ['projectAbbreviation', 'projectDuration', 'projectResponsible'];
+      const rows = normalizeBasicFields().filter((row) => !added.includes(row.key));
+      expect(checkBasicFields(rows)).toEqual([]);
+    });
+
+    it('reports a field added later that is required, switched on or off (FDPG-7)', () => {
+      const rows = byKey(normalizeBasicFields());
+      rows.set('projectAbbreviation', { key: 'projectAbbreviation', enabled: true, required: true });
+      rows.set('projectResponsible', { key: 'projectResponsible', enabled: false, required: true });
+      expect(checkBasicFields([...rows.values()])).toEqual([
+        { code: BasicFieldProblemCode.RequiredNever, page: 6, params: { key: 'projectAbbreviation' } },
+        { code: BasicFieldProblemCode.RequiredWhileOff, page: 7, params: { key: 'projectResponsible' } },
+      ]);
+    });
+
     it('reports a broken rule for every kind', () => {
       const rows = byKey(normalizeBasicFields());
       rows.set('projectTitle', { key: 'projectTitle', enabled: false, required: false });

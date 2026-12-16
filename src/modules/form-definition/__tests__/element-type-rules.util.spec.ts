@@ -231,3 +231,59 @@ describe('help texts (FDPG-24)', () => {
     ]);
   });
 });
+
+describe('info texts of the "Type of use" options (FDPG-7)', () => {
+  const typeOfUse = (options: FormElement['options']) =>
+    element({ basicField: 'typeOfUse', page: 5, type: FormElementType.MultipleChoice, options });
+  const withHelp = (optionId: string, help: { de?: string; en?: string }) => ({ ...option(optionId), help });
+
+  it('keeps the info text of a "Type of use" option', () => {
+    const result = normalizeElementType(typeOfUse([withHelp('o1', { de: 'Info', en: 'Info' }), option('o2')]));
+    expect(result.options[0].help).toEqual({ de: 'Info', en: 'Info' });
+    expect(result.options[1]).not.toHaveProperty('help');
+  });
+
+  it('drops an info text that is blank in both languages', () => {
+    const result = normalizeElementType(typeOfUse([withHelp('o1', { de: ' ', en: '' }), option('o2')]));
+    expect(result.options[0]).not.toHaveProperty('help');
+  });
+
+  it('drops the info text of an option of any other question', () => {
+    const result = normalizeElementType(
+      element({ type: FormElementType.MultipleChoice, options: [withHelp('o1', { de: 'Info', en: 'Info' }), option('o2')] }),
+    );
+    expect(result.options[0]).not.toHaveProperty('help');
+  });
+
+  it('keeps "please specify" next to an info text', () => {
+    const result = normalizeElementType(
+      typeOfUse([{ ...withHelp('o1', { en: 'Info' }), specify: true }, option('o2')]),
+    );
+    expect(result.options[0]).toEqual({ optionId: 'o1', label: { de: 'Ja', en: 'Yes' }, specify: true, help: { en: 'Info' } });
+  });
+
+  it('accepts options without an info text and with one in both languages', () => {
+    const problems = checkElementTypes([typeOfUse([withHelp('o1', { de: 'Info', en: 'Info' }), option('o2')])]);
+    expect(problems).toEqual({ errors: [], warnings: [] });
+  });
+
+  it('warns about an info text in one language only, naming the option and the language', () => {
+    const problems = checkElementTypes([typeOfUse([withHelp('o1', { de: 'Nur Deutsch' }), option('o2')])]);
+    expect(problems.warnings).toEqual([
+      {
+        code: ElementTypeProblemCode.OptionHelpLanguageMissing,
+        fieldId: 'f1',
+        page: 5,
+        params: { optionId: 'o1', language: 'en' },
+      },
+    ]);
+    expect(problems.errors).toEqual([]);
+  });
+
+  it('does not check info texts on the options of other questions', () => {
+    const problems = checkElementTypes([
+      element({ type: FormElementType.MultipleChoice, options: [withHelp('o1', { de: 'Nur Deutsch' }), option('o2')] }),
+    ]);
+    expect(problems.warnings).toEqual([]);
+  });
+});

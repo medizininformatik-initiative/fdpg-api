@@ -7,7 +7,7 @@ import { BasicFieldRequired, BasicFieldSwitch } from '../enum/form-definition.en
  * `admin.formProblem_<code>`; `params.key` names the basic field.
  */
 export enum BasicFieldProblemCode {
-  /** The draft has no row for a catalogue field. */
+  /** The draft has no row for a catalogue field (fields added to the catalogue later excepted). */
   Missing = 'BASIC_FIELD_MISSING',
   /** An always-on field is switched off. */
   AlwaysOn = 'BASIC_FIELD_ALWAYS_ON',
@@ -84,7 +84,10 @@ export const checkBasicFields = (rows: BasicFieldRow[] = []): FormProblemDto[] =
   for (const field of BASIC_FIELD_CATALOGUE) {
     const row = byKey.get(field.key);
     if (!row) {
-      problem(BasicFieldProblemCode.Missing, field);
+      // A field added to the catalogue later takes its default row (on, not required), which breaks no rule.
+      if (!field.addedLater) {
+        problem(BasicFieldProblemCode.Missing, field);
+      }
       continue;
     }
 

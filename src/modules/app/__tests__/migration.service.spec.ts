@@ -82,6 +82,9 @@ jest.mock('../migrations', () => ({
   Migration023: jest.fn().mockImplementation(() => ({
     up: jest.fn(),
     down: jest.fn(),
+  })),  Migration024: jest.fn().mockImplementation(() => ({
+    up: jest.fn(),
+    down: jest.fn(),
   })),
 }));
 

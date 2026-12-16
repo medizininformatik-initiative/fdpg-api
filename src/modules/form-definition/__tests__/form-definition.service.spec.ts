@@ -54,15 +54,31 @@ describe('FormDefinitionService', () => {
   });
 
   describe('the basic-field catalogue', () => {
-    it('holds the ten fields of D2 with unique keys', () => {
+    it('holds the ten fields of D2 and the three agreed later, with unique keys', () => {
       const keys = service.getBasicFields().map((field) => field.key);
-      expect(keys).toHaveLength(10);
-      expect(new Set(keys).size).toBe(10);
+      expect(keys).toHaveLength(13);
+      expect(new Set(keys).size).toBe(13);
     });
 
-    it('never lets a data source require the start time or the participants', () => {
+    it('never lets a data source require the start time, the participants, or the three fields agreed later', () => {
       const never = BASIC_FIELD_CATALOGUE.filter((field) => field.required === BasicFieldRequired.Never);
-      expect(never.map((field) => field.key).sort()).toEqual(['desiredStartTime', 'participants']);
+      expect(never.map((field) => field.key).sort()).toEqual([
+        'desiredStartTime',
+        'participants',
+        'projectAbbreviation',
+        'projectDuration',
+        'projectResponsible',
+      ]);
+    });
+
+    it('lets a data source switch off project abbreviation, duration and responsible (FDPG-7)', () => {
+      const byKey = new Map(BASIC_FIELD_CATALOGUE.map((field) => [field.key, field]));
+      for (const key of ['projectAbbreviation', 'projectDuration', 'projectResponsible']) {
+        expect(byKey.get(key)).toMatchObject({ switch: BasicFieldSwitch.OnOff, addedLater: true });
+      }
+      expect(byKey.get('projectAbbreviation')).toMatchObject({ page: 6, researcherPage: 1 });
+      expect(byKey.get('projectDuration').page).toBe(6);
+      expect(byKey.get('projectResponsible').page).toBe(7);
     });
 
     it('names an existing parent for every field that depends on one', () => {

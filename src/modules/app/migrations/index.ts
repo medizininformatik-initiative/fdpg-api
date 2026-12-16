@@ -15,3 +15,4 @@ export * from './019.migration';
 export * from './020.migration';
 export * from './021.migration';
 export * from './023.migration';
+export * from './024.migration';

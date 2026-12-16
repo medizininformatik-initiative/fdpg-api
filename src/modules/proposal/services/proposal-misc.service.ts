@@ -82,6 +82,7 @@ import { ProposalSyncService } from './proposal-sync.service';
 import { Logger } from '@nestjs/common';
 import { refuseConfiguredHandInOutsidePageNine } from '../utils/final-check.util';
 import { refuseWriteToLegacyDife } from '../utils/legacy-dife.util';
+import { projectFileName } from '../utils/project-name.util';
 
 @Injectable()
 export class ProposalMiscService {
@@ -707,7 +708,7 @@ export class ProposalMiscService {
 
     const csvBuffer = await this.generateLocationCsv(proposalId, user);
 
-    const filename = `${new Date().toISOString().split('T')[0]}-location-contracting-info-${proposal.projectAbbreviation}.csv`;
+    const filename = `${new Date().toISOString().split('T')[0]}-location-contracting-info-${projectFileName(proposal)}.csv`;
 
     const tempFile: Express.Multer.File = {
       buffer: csvBuffer,
@@ -930,10 +931,6 @@ export class ProposalMiscService {
       throw new NotFoundException('No uploads found for this proposal');
     }
 
-    if (!proposal.projectAbbreviation) {
-      throw new NotFoundException('Project abbreviation not found for this proposal');
-    }
-
     const zip = new JSZip();
 
     const excludedTypes: string[] = [
@@ -974,7 +971,8 @@ export class ProposalMiscService {
     }
 
     const zipBuffer = await zip.generateAsync({ type: 'nodebuffer' });
-    return { zipBuffer, projectAbbreviation: proposal.projectAbbreviation };
+    // An application to a configured data source may have no abbreviation (FDPG-7): its id names the file then.
+    return { zipBuffer, projectAbbreviation: projectFileName(proposal) };
   }
 
   async updateApplicantParticipantRole(

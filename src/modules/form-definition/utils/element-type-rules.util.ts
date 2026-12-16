@@ -7,6 +7,7 @@ import {
 } from '../constants/element-limits.constants';
 import { FormElementDto, FormProblemDto } from '../dto/form-definition.dto';
 import { CHOICE_ELEMENT_TYPES, FormElementType, isAnswerableType } from '../enum/form-definition.enum';
+import { isTypeOfUse } from './type-of-use.util';
 
 /**
  * Problem codes of the element-type rules (FDPG-10, FDPG-12, FDPG-23, FDPG-24). The web app shows them through the text key
@@ -34,6 +35,11 @@ export enum ElementTypeProblemCode {
    * Researchers in that language see the other language's text, as with labels.
    */
   HelpLanguageMissing = 'HELP_LANGUAGE_MISSING',
+  /**
+   * Warning: the info text of a "Type of use" option exists in one language only (FDPG-7); `params.optionId` and
+   * `params.language` name the option and the missing language.
+   */
+  OptionHelpLanguageMissing = 'OPTION_HELP_LANGUAGE_MISSING',
 }
 
 /** The language without a text when exactly one language has one, else undefined. */
@@ -50,17 +56,22 @@ const missingLanguage = (text?: LocalizedTextDto): 'de' | 'en' | undefined => {
  * Keeps only what an element's type uses, so a question whose type changed in the editor carries nothing
  * of its old type: options and "please specify" for choices; answer limit and example text for text
  * questions, with the default limit when none is set; the information text for an information text. Headings
- * and information texts are never required and have no help text (FDPG-12, FDPG-24). Runs on save, before
- * the ids are given.
+ * and information texts are never required and have no help text (FDPG-12, FDPG-24). Only the options of "Type of
+ * use" keep an info text, and only one with text in a language (FDPG-7). Runs on save, before the ids are given.
  */
 export const normalizeElementType = <T extends Partial<FormElementDto>>(element: T): T => {
   const isChoice = CHOICE_ELEMENT_TYPES.includes(element.type);
   const isText = TEXT_ELEMENT_TYPES.includes(element.type);
   const isAnswerable = isAnswerableType(element.type);
+  const keepsOptionHelp = isTypeOfUse(element);
   return {
     ...element,
     options: isChoice
-      ? (element.options ?? []).map(({ specify, ...option }) => (specify ? { ...option, specify: true } : option))
+      ? (element.options ?? []).map(({ specify, help, ...option }) => ({
+          ...option,
+          ...(specify ? { specify: true } : {}),
+          ...(keepsOptionHelp && hasLocalizedText(help) ? { help } : {}),
+        }))
       : undefined,
     maxLength: isText ? (element.maxLength ?? TEXT_LIMITS[element.type].default) : undefined,
     example: isText ? element.example : undefined,
@@ -73,7 +84,7 @@ export const normalizeElementType = <T extends Partial<FormElementDto>>(element:
 type CheckedElement = Pick<
   FormElementDto,
   'fieldId' | 'page' | 'type' | 'options' | 'maxLength' | 'example' | 'text' | 'help' | 'retired'
->;
+> & { basicField?: string };
 
 /**
  * Checks each own question against the rules of its type for "Check for problems" (FDPG-10).
@@ -109,6 +120,13 @@ export const checkElementTypes = (
             code: ElementTypeProblemCode.OptionLabelLanguageMissing,
             ...where,
             params: { optionId: option.optionId, language: option.label.de?.trim() ? 'en' : 'de' },
+          });
+        }
+        if (isTypeOfUse(element) && missingLanguage(option.help)) {
+          warnings.push({
+            code: ElementTypeProblemCode.OptionHelpLanguageMissing,
+            ...where,
+            params: { optionId: option.optionId, language: missingLanguage(option.help) },
           });
         }
       }
