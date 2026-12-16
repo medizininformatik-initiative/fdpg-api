@@ -44,6 +44,12 @@ describe('DataSourceConfigController', () => {
     });
   });
 
+  it('lists every record for the FDPG office with its key, names, status and method only (FDPG-17)', async () => {
+    const shown = { key: 'GEMTEX', shortName: 'GeMTeX', name: { en: 'GeMTeX' }, status: 'ACTIVE', variableMethod: 'A' };
+    service.findAll.mockResolvedValue([{ ...shown, dataHolderIds: ['h1'], hubWithdrawnAt: new Date() }]);
+    await expect(controller.getAll(requestAs(Role.FdpgMember))).resolves.toEqual([shown]);
+  });
+
   describe('getOne', () => {
     it('gives a DataSourceAdmin the key in upper case while no record exists', async () => {
       service.findByKey.mockResolvedValue(null);

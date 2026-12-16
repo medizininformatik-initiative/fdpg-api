@@ -103,6 +103,20 @@ describe('DataSourceAccessGuard', () => {
     });
   });
 
+  describe('FDPG office', () => {
+    const office = { roles: [Role.FdpgMember], singleKnownRole: Role.FdpgMember, dataSourceKeys: [] };
+
+    it('opens every configured data source on a route that names it (FDPG-17)', () => {
+      reflector.getAllAndOverride.mockReturnValue([Role.DataSourceAdmin, Role.Admin, Role.FdpgMember]);
+      expect(guard.canActivate(contextFor(office, { key: 'GEMTEX' }))).toBe(true);
+    });
+
+    it('is refused on every other route', () => {
+      reflector.getAllAndOverride.mockReturnValue([Role.DataSourceAdmin, Role.Admin]);
+      expect(() => guard.canActivate(contextFor(office, { key: 'GEMTEX' }))).toThrow(ForbiddenException);
+    });
+  });
+
   it('checks only the selected role on a route without a key', () => {
     expect(guard.canActivate(contextFor(dataSourceAdmin([])))).toBe(true);
     expect(() => guard.canActivate(contextFor(dataSourceAdmin([], Role.FdpgMember)))).toThrow(ForbiddenException);
