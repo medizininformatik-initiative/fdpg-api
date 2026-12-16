@@ -184,3 +184,27 @@ sets into `reports/coverage/`. This is what the CI pipeline runs.
 yarn lint    # ESLint over src, apps, libs and test, applying fixes
 yarn format  # Prettier over src and test
 ```
+
+## Known limitations
+
+These apply to the Phase 1 delivery A build (December 2026).
+
+- Upload scanning is off unless an environment sets `AV_ENABLED=true` (see "Malware scanning").
+  With it off, files are stored and recorded as not scanned.
+- Pictures in the guide page, in a data source's notes and in the template guidance must be PNG or
+  JPEG, at most 2 MB. The type is read from the file's first bytes, not from its name. SVG is
+  refused, because it can carry script and uploads are not scanned. Turning scanning on does not
+  change this rule.
+- Pictures are not printed in the PDF. The PDF shows the confirmed final-check statements, not the
+  guide page or the notes.
+- A picture that is uploaded but never saved into a guide draft, notes or guidance stays in storage
+  and in the `text-images` collection. Nothing removes it.
+- PDFs are rendered by `fdpg-pdf-service` from the print application of `fdpg-webapp`. For a
+  configured application the API sends the data source's own part, the data holders asked and the
+  statements per data source. A PDF shows them only after the print application that the PDF
+  service uses has been rebuilt from the matching `fdpg-webapp` revision.
+- The data-holder choice (`dataHolderIds` on a configured part of an application) applies only to
+  a data source with more than one data holder. For a data source with one data holder the API
+  stores nothing. An absent choice means "All data holders".
+- MII and old DIfE applications have no guide page (page 2) and no final check (page 9), and no
+  setting adds these pages for them. Only applications to configured data sources get them.
