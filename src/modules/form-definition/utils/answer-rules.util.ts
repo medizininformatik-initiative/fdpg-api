@@ -18,7 +18,10 @@ export enum AnswerProblemCode {
   UnknownOption = 'ANSWER_UNKNOWN_OPTION',
   /** Not a calendar date in the form `YYYY-MM-DD`. */
   InvalidDate = 'ANSWER_INVALID_DATE',
-  /** A required question has no answer. Checked only when the application is handed in. */
+  /**
+   * A required question has no answer, or an "Other, please specify" option is chosen without its text.
+   * Checked only when the application is handed in.
+   */
   Required = 'ANSWER_REQUIRED',
   /** A "please specify" text without its option chosen. */
   SpecifyNotAllowed = 'ANSWER_SPECIFY_NOT_ALLOWED',
@@ -32,7 +35,10 @@ export enum AnswerProblemCode {
 export type ConfiguredAnswers = Record<string, unknown>;
 
 export interface IAnswerCheckOptions {
-  /** Hand-in: every required question must be answered. A saved, unfinished application may leave them empty. */
+  /**
+   * Hand-in: every required question must be answered, and a chosen "Other, please specify" needs its text, also
+   * in an optional question. A saved, unfinished application may leave them empty.
+   */
   requireComplete?: boolean;
   /**
    * Hand-in only: the application as it will be stored, so the basic fields the data source made required are
@@ -116,6 +122,8 @@ export const checkAnswers = (
     const specifyText = answers[specifyAnswerKey(fieldId)];
     if (!isEmpty(specifyText)) {
       problems.push(...checkSpecify(element, value, specifyText));
+    } else if (requireComplete && isSpecifyChosen(element, value) && isElementVisible(element, byFieldId, answers)) {
+      problems.push({ code: AnswerProblemCode.Required, fieldId });
     }
   }
 
@@ -173,12 +181,16 @@ const checkValue = (element: AnsweredElement, value: unknown): FormProblemDto[] 
   }
 };
 
+/** Whether the question's "Other, please specify" option is chosen. */
+const isSpecifyChosen = (element: AnsweredElement, value: unknown): boolean => {
+  const specifyOption = (element.options ?? []).find((option) => option.specify);
+  return Boolean(specifyOption && chosenOptionIds(element, value)?.includes(specifyOption.optionId));
+};
+
 /** The "please specify" text: a string of up to 500 characters, only while its option is chosen. */
 const checkSpecify = (element: AnsweredElement, value: unknown, specifyText: unknown): FormProblemDto[] => {
   const { fieldId } = element;
-  const specifyOption = (element.options ?? []).find((option) => option.specify);
-  const chosen = specifyOption ? chosenOptionIds(element, value) : undefined;
-  if (!chosen?.includes(specifyOption.optionId)) {
+  if (!isSpecifyChosen(element, value)) {
     return [{ code: AnswerProblemCode.SpecifyNotAllowed, fieldId }];
   }
   if (typeof specifyText !== 'string') {
