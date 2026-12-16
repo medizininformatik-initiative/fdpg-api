@@ -241,8 +241,45 @@ export const openArchive = async (buffer: Buffer): Promise<JSZip | undefined> =>
   return zip !== undefined && Object.keys(zip.files).length > 0 ? zip : undefined;
 };
 
-/** A workbook that carries a VBA project holds macros, whatever its name and its declared type say. */
-export const hasMacros = (zip: JSZip): boolean => zip.file(/(^|\/)vbaProject\.bin$/i).length > 0;
+/**
+ * Parts that hold macros. Excel keeps its VBA project in `vbaProject.bin` and its old Excel 4.0 macro sheets under
+ * `macrosheets/`; LibreOffice keeps Basic libraries under `Basic/` and Python or JavaScript macros under `Scripts/`.
+ */
+const MACRO_PART = /(^|\/)vbaProject\.bin$|(^|\/)macrosheets\/|^Basic\/|^Scripts\//i;
+
+/** A media type in an OpenDocument manifest that names a script or a macro library. */
+const SCRIPT_MEDIA_TYPE = /script|basic|macro/i;
+
+/** The OpenDocument manifest, which lists every part a package holds with its media type. */
+const MANIFEST_PATH = 'META-INF/manifest.xml';
+
+/** True when the OpenDocument manifest lists a part under a macro folder, or a part of a script media type. */
+const manifestNamesMacros = async (zip: JSZip): Promise<boolean> => {
+  const manifest = await readPart(zip, MANIFEST_PATH);
+  if (!manifest) {
+    return false;
+  }
+  let cursor = 0;
+  for (;;) {
+    const entry = nextTag(manifest, cursor, 'manifest:file-entry');
+    if (!entry) {
+      return false;
+    }
+    cursor = entry.next;
+    const path = attributeOf(entry.tag, 'manifest:full-path') ?? '';
+    const mediaType = attributeOf(entry.tag, 'manifest:media-type') ?? '';
+    if (MACRO_PART.test(path) || SCRIPT_MEDIA_TYPE.test(mediaType)) {
+      return true;
+    }
+  }
+};
+
+/**
+ * A workbook or an OpenDocument spreadsheet that carries macros, whatever its name and its declared type say:
+ * a macro part in the archive, or a manifest entry that names one.
+ */
+export const hasMacros = async (zip: JSZip): Promise<boolean> =>
+  zip.file(MACRO_PART).length > 0 || (await manifestNamesMacros(zip));
 
 /**
  * The old binary workbook. Windows gives a .csv and a .xls the same type, so the type alone cannot tell them

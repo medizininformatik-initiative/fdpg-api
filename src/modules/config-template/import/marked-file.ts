@@ -450,7 +450,7 @@ export const readMarkedFile = async (buffer: Buffer): Promise<MarkedFileContent>
   if (!zip) {
     return readDelimitedText(buffer);
   }
-  if (hasMacros(zip)) {
+  if (await hasMacros(zip)) {
     return { ...EMPTY, macros: true };
   }
   try {

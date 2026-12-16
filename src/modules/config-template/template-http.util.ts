@@ -3,10 +3,12 @@ import { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer
 import { Response } from 'express';
 import { rememberRouteUploadLimit } from 'src/exceptions/upload/payload-too-large-exception.filter';
 import { MAX_VARIABLE_FILE_BYTES } from 'src/shared/constants/upload-types';
+import { assertNotMacroWorkbookType } from './import/template-format';
 import { TemplateDownload } from './service/config-template.service';
 
 /**
- * The multer options of the two template upload routes: the size limit, and the file name read as UTF-8.
+ * The multer options of the two template upload routes: the size limit, the file name read as UTF-8, and an
+ * Excel macro format refused by name or declared type with the macro refusal rather than as an unknown type.
  *
  * The limit is the one the workshops gave for a researcher's marked file; the data source's own template uses it
  * too, because a template large enough to pass it is already far beyond a list of variables.
@@ -18,6 +20,11 @@ export const templateMulterOptions = (): MulterOptions => ({
     // https://github.com/expressjs/multer/pull/1102#issuecomment-1214736616
     if (!/[^\u0000-ÿ]/.test(file.originalname)) {
       file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    }
+    try {
+      assertNotMacroWorkbookType(file);
+    } catch (error) {
+      return callback(error, false);
     }
     callback(null, true);
   },

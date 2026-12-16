@@ -138,12 +138,13 @@ const refuse = (code: BadRequestError, constraint: string, message: string): nev
 };
 
 /**
- * A workbook that carries a VBA project holds macros. This runs on every archive the reader can open, whatever
+ * A workbook with a VBA project, or a spreadsheet with Basic or script macros, is refused. This runs on every
+ * archive the reader can open, whatever
  * the upload declared and whatever stands in front of the archive, so a macro workbook renamed or sent as a
  * text file is refused as well.
  */
-const assertNoMacros = (zip: JSZip): void => {
-  if (hasMacros(zip)) {
+const assertNoMacros = async (zip: JSZip): Promise<void> => {
+  if (await hasMacros(zip)) {
     refuse(
       BadRequestError.VariableFileHasMacros,
       'noMacros',
@@ -166,6 +167,27 @@ export const assertNotLegacyWorkbook = (buffer: Buffer): void => {
   }
 };
 
+/** The Excel formats made to carry macros: a macro workbook, a macro template and an add-in. */
+const MACRO_WORKBOOK_EXTENSION = /\.(xlsm|xltm|xlam)$/i;
+
+/** Their declared types. Browsers report these when Excel is installed, in any case. */
+const MACRO_WORKBOOK_MIMETYPE = /^application\/vnd\.ms-excel\.(sheet|template|addin)\.macroenabled\.12$/i;
+
+/**
+ * Refuses an Excel macro format by its name or its declared type, before the upload check refuses it as an
+ * unknown type. The reader cannot say "macros" about a file it never opens, and "format not supported" gives the
+ * uploader no remedy. A macro workbook saved under another name is still found in its content.
+ */
+export const assertNotMacroWorkbookType = (file: { originalname?: string; mimetype?: string }): void => {
+  if (MACRO_WORKBOOK_EXTENSION.test(file.originalname ?? '') || MACRO_WORKBOOK_MIMETYPE.test(file.mimetype ?? '')) {
+    refuse(
+      BadRequestError.VariableFileHasMacros,
+      'noMacros',
+      'Files with macros are not accepted. Save the file as .xlsx, .ods or .csv without macros and upload it again.',
+    );
+  }
+};
+
 /** True when a header row carries every column of FDPG's layout. Extra columns change nothing. */
 export const isFdpgFormat = (columns: string[]): boolean => {
   const present = new Set(columns.map(normalizeHeading));
@@ -182,7 +204,7 @@ export const readTemplateFormat = async (buffer: Buffer, mimetype: string): Prom
   assertNotLegacyWorkbook(buffer);
   const zip = await openArchive(buffer);
   if (zip) {
-    assertNoMacros(zip);
+    await assertNoMacros(zip);
     if (mimetype !== SupportedMimetype.MsExcelX) {
       refuse(
         BadRequestError.UploadContentTypeMismatch,
