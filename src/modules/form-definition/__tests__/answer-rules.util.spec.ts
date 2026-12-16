@@ -116,8 +116,37 @@ describe('checkAnswers (FDPG-10, NF-A18)', () => {
       ]);
     });
 
-    it('accepts an empty text', () => {
+    it('accepts an empty text while the application is not handed in', () => {
       expect(codesOf({ single: 'other', 'single.specify': '' })).toEqual([]);
+    });
+
+    it.each([
+      ['single', 'other'],
+      ['multi', ['yes', 'other']],
+      ['drop', 'other'],
+    ])('needs the text at hand-in, also in an optional question (%s)', (fieldId, value) => {
+      const missing = [`${fieldId}:${AnswerProblemCode.Required}`];
+      expect(codesOf({ [fieldId]: value }, true)).toEqual(missing);
+      expect(codesOf({ [fieldId]: value, [`${fieldId}.specify`]: '  ' }, true)).toEqual(missing);
+      expect(codesOf({ [fieldId]: value, [`${fieldId}.specify`]: 'Etwas anderes' }, true)).toEqual([]);
+    });
+
+    it('needs no text at hand-in while another option is chosen', () => {
+      expect(codesOf({ single: 'yes', multi: ['no'] }, true)).toEqual([]);
+    });
+
+    it('needs no text in a hidden follow-up (FDPG-11)', () => {
+      const withFollowUp = [
+        element('trigger', FormElementType.SingleChoice, { options }),
+        element('follow', FormElementType.SingleChoice, {
+          options,
+          condition: { fieldId: 'trigger', optionIds: ['yes'] },
+        }),
+      ];
+      const problemsFor = (trigger: string) =>
+        checkAnswers(withFollowUp, { trigger, follow: 'other' }, { requireComplete: true });
+      expect(problemsFor('no')).toEqual([]);
+      expect(problemsFor('yes')).toEqual([{ code: AnswerProblemCode.Required, fieldId: 'follow' }]);
     });
   });
 
