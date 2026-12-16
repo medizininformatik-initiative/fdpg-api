@@ -69,6 +69,8 @@ describe('Route roles and DataSourceAdmin', () => {
   it('only the data-source configuration routes and the released guide name DataSourceAdmin', () => {
     const configurationControllers = [
       'DataSourceConfigController.',
+      // FDPG-57: the page "Data holders" of a data source.
+      'DataSourceHoldersController.',
       'FormDefinitionController.',
       'DataDictionaryController.',
       'ConfigReleaseController.',
@@ -78,9 +80,10 @@ describe('Route roles and DataSourceAdmin', () => {
     const withRole = routes.filter((r) => r.roles.includes(Role.DataSourceAdmin)).map((r) => r.route);
     expect(withRole.length).toBeGreaterThan(0);
     // The released guide is what every researcher sees; "Preview as researcher" shows it as pages 2 and 9 (FDPG-17).
-    expect(withRole.filter((route) => !configurationControllers.some((prefix) => route.startsWith(prefix)))).toEqual([
-      'GuideController.getCurrent',
-    ]);
+    // FDPG-6: the guide's pictures are read as the released guide is.
+    expect(
+      withRole.filter((route) => !configurationControllers.some((prefix) => route.startsWith(prefix))).sort(),
+    ).toEqual(['GuideController.getCurrent', 'GuideController.getImage']);
   });
 
   it('the FDPG office reaches two guarded routes, both for reading: the list and the preview (FDPG-17)', () => {
@@ -90,7 +93,7 @@ describe('Route roles and DataSourceAdmin', () => {
     expect(office.sort()).toEqual(['DataSourceConfigController.getAll', 'FormDefinitionController.getPreviewForms']);
   });
 
-  it('every route that names DataSourceAdmin runs the data-source access guard, except three that read', () => {
+  it('every route that names DataSourceAdmin runs the data-source access guard, except four that read', () => {
     const unguarded = routes
       .filter((r) => r.roles.includes(Role.DataSourceAdmin))
       .filter((r) => !r.guards.includes(DataSourceAccessGuard))
@@ -101,6 +104,7 @@ describe('Route roles and DataSourceAdmin', () => {
       'FormDefinitionController.getBasicFields',
       'FormDefinitionController.getReleasedVersion',
       'GuideController.getCurrent',
+      'GuideController.getImage',
     ]);
   });
 
@@ -131,6 +135,45 @@ describe('Route roles and DataSourceAdmin', () => {
         .sort();
     expect(rolesOf('GuideController.getCurrent')).toEqual([...APPLICATION_ROLES, Role.DataSourceAdmin].sort());
     expect(rolesOf('GuideController.getDraft')).toEqual([Role.Admin]);
+  });
+
+  it('the data holders of a data source: its DataSourceAdmin and Admin, behind the access guard (FDPG-57)', () => {
+    const holderRoutes = routes.filter((r) => r.route.startsWith('DataSourceHoldersController.'));
+    expect(holderRoutes.map((r) => r.route).sort()).toEqual([
+      'DataSourceHoldersController.add',
+      'DataSourceHoldersController.get',
+      'DataSourceHoldersController.getCandidates',
+      'DataSourceHoldersController.getPeople',
+      'DataSourceHoldersController.remove',
+      'DataSourceHoldersController.setPeople',
+    ]);
+    for (const route of holderRoutes) {
+      expect(route.roles.slice().sort()).toEqual([Role.Admin, Role.DataSourceAdmin].sort());
+      expect(route.guards).toContain(DataSourceAccessGuard);
+    }
+  });
+
+  it('Admin alone imports data holders, reads the readiness and decides on a withdrawn record (FDPG-26)', () => {
+    const rolesOf = (route: string) => routes.find((r) => r.route === route)?.roles;
+    expect(rolesOf('DataHolderController.import')).toEqual([Role.Admin]);
+    expect(rolesOf('DataSourceConfigController.getReadiness')).toEqual([Role.Admin]);
+    expect(rolesOf('DataSourceConfigController.decideWithdrawn')).toEqual([Role.Admin]);
+    expect(routes.find((r) => r.route === 'DataSourceConfigController.decideWithdrawn')?.guards).toContain(
+      DataSourceAccessGuard,
+    );
+  });
+
+  // FDPG-6 and FDPG-28: a picture is uploaded by the roles that edit its text and read as its text is read.
+  it('the pictures of the guide and the guidance follow the roles of their texts', () => {
+    const find = (route: string) => routes.find((r) => r.route === route);
+    const rolesOf = (route: string) => find(route)?.roles.slice().sort();
+    expect(rolesOf('GuideController.uploadImage')).toEqual([Role.Admin]);
+    expect(rolesOf('GuideController.getImage')).toEqual([...APPLICATION_ROLES, Role.DataSourceAdmin].sort());
+    for (const route of ['ConfigTemplateController.uploadGuidanceImage', 'ConfigTemplateController.getGuidanceImage']) {
+      expect(rolesOf(route)).toEqual([Role.Admin, Role.DataSourceAdmin]);
+      expect(find(route)?.guards).toContain(DataSourceAccessGuard);
+    }
+    expect(rolesOf('OfferedTemplateController.getGuidanceImage')).toEqual([...APPLICATION_ROLES].sort());
   });
 
   it('only Admin reads a Hub record by its external identifier, pending and withdrawn ones included (S11)', () => {

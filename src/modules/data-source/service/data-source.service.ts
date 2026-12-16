@@ -10,6 +10,8 @@ import {
 } from '../dto/data-source.dto';
 import { DataSource, DataSourceDocument } from '../schema/data-source.schema';
 import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
+import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+import { BUILT_IN_HUB_RECORDS } from 'src/shared/constants/data-source-key.constants';
 
 @Injectable()
 export class DataSourceService {
@@ -113,6 +115,11 @@ export class DataSourceService {
    * the record may become a data source; nothing becomes visible to researchers.
    */
   async approve(externalIdentifier: string, dataHolderIds: string[] | undefined): Promise<void> {
+    // MII stays built into FDPG and never becomes a configured data source, so its record is never approved: a data
+    // holder chosen for it would show as "waiting" in the list for good (N2).
+    if (BUILT_IN_HUB_RECORDS[String(externalIdentifier ?? '').trim()] === PlatformIdentifier.Mii) {
+      throw new BadRequestException('The Health Study Hub record of MII is built into FDPG and is not approved');
+    }
     const ids = [...new Set((dataHolderIds ?? []).map((id) => String(id).trim()).filter((id) => !!id))];
     if (!ids.length) {
       throw new BadRequestException('Choose at least one data holder');

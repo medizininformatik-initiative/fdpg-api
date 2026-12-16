@@ -38,6 +38,9 @@ export class DataHolderService {
     }
     const name = { de: dto.name.de?.trim() || undefined, en: dto.name.en?.trim() || undefined };
     const source = dto.source ?? DataHolderSource.Manual;
+    if (source === DataHolderSource.Import) {
+      throw new BadRequestException('Imported data holders come only from POST /data-holders/import');
+    }
     const hubExternalIdentifier = dto.hubExternalIdentifier?.trim() || undefined;
 
     if (source === DataHolderSource.HubContributor) {
@@ -79,6 +82,24 @@ export class DataHolderService {
       return false;
     }
     return (await this.dataHolderModel.exists({ _id: id })) !== null;
+  }
+
+  /** The given data holders, as stored; unknown ids are left out (FDPG-57). */
+  async findByIds(ids: string[]): Promise<DataHolder[]> {
+    const validIds = [...new Set(ids)].filter((id) => isValidObjectId(id));
+    if (!validIds.length) {
+      return [];
+    }
+    return this.dataHolderModel.find({ _id: { $in: validIds } }).lean();
+  }
+
+  /**
+   * Every data holder of the list with its name only, sorted by name. What a DataSourceAdmin may see of the list
+   * when adding data holders to its data source: not who else uses them (FDPG-57).
+   */
+  async findAllNames(): Promise<{ _id: string; name: LocalizedText }[]> {
+    const holders = await this.dataHolderModel.find({}, { name: 1 }).sort({ 'name.en': 1, 'name.de': 1 }).lean();
+    return holders.map((holder) => ({ _id: String(holder._id), name: holder.name }));
   }
 
   /** The names of the given data holders, by id; unknown ids are left out (page 1, FDPG-26). */
@@ -169,6 +190,8 @@ export class DataHolderService {
       note: holder.note,
       source: holder.source,
       hubExternalIdentifier: holder.hubExternalIdentifier,
+      importFileName: holder.importFileName,
+      importScanned: holder.importScanned,
       createdAt: holder.createdAt,
       usedBy: usedBy ?? { dataSourceKeys: [], hubRecords: [] },
     };

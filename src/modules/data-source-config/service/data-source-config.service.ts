@@ -11,6 +11,7 @@ import {
 } from 'src/modules/config-template/schema/variable-guidance.schema';
 import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
 import { WaveFile, WaveFileDocument } from 'src/modules/data-dictionary/schema/wave-file.schema';
+import { TextImage, TextImageDocument } from 'src/modules/guide/images/text-image.schema';
 import { DataSourceStatus } from 'src/modules/data-source/enum/data-source-status.enum';
 import { DataSourceService } from 'src/modules/data-source/service/data-source.service';
 import { FormDefinitionState } from 'src/modules/form-definition/enum/form-definition.enum';
@@ -32,8 +33,18 @@ import {
   DataSourceKeyAccountDto,
   OfferedDataSourceDto,
 } from '../dto/data-source-config.dto';
-import { DataSourceConfigStatus, ReadinessItem, VariableMethod } from '../enum/data-source-config.enum';
+import { DataSourceReadinessDto, ReadinessStepDto } from '../dto/data-source-holders.dto';
+import {
+  DataSourceChangeAction,
+  DataSourceConfigStatus,
+  ReadinessItem,
+  ReadinessState,
+  VariableMethod,
+  WithdrawnChoice,
+} from '../enum/data-source-config.enum';
+import { DataSourceChange } from '../schema/data-source-change.schema';
 import { DataSourceConfig, DataSourceConfigDocument } from '../schema/data-source-config.schema';
+import { actorName, ChangeActor, changeBy } from './data-source-holders.service';
 import { filterOfferedDataSources, OfferedDataSourceSearch } from '../utils/offered-data-source-search.util';
 
 /** A collection that stores a data source's key in one of its fields. */
@@ -70,6 +81,7 @@ export class DataSourceConfigService {
     @InjectModel(WaveFile.name) private readonly waveFileModel: Model<WaveFileDocument>,
     @InjectModel(ConfigTemplate.name) private readonly configTemplateModel: Model<ConfigTemplateDocument>,
     @InjectModel(VariableGuidance.name) private readonly variableGuidanceModel: Model<VariableGuidanceDocument>,
+    @InjectModel(TextImage.name) private readonly textImageModel: Model<TextImageDocument>,
     private readonly dataHolderService: DataHolderService,
     private readonly dataSourceService: DataSourceService,
     private readonly keycloakService: KeycloakService,
@@ -96,6 +108,8 @@ export class DataSourceConfigService {
         field: 'dataSourceKey',
         model: this.variableGuidanceModel as unknown as KeyHolderModel,
       },
+      // The pictures of a data source's guidance for researchers (FDPG-28).
+      { collection: 'text-images', field: 'dataSourceKey', model: this.textImageModel as unknown as KeyHolderModel },
     ];
   }
 
@@ -140,7 +154,12 @@ export class DataSourceConfigService {
     return this.toDto(record, withdrawn.get(record.hubExternalIdentifier));
   }
 
-  async create(dto: DataSourceConfigCreateDto): Promise<DataSourceConfigGetDto> {
+  /**
+   * Creates a data source in setup (F1). From an approved Hub record, every data holder Admin chose at approval is
+   * kept, the first one first (S1, Jira FDPG-26: "When approving a record, Admin chooses one or more data holders").
+   * The change log starts with the first data holder and the others.
+   */
+  async create(dto: DataSourceConfigCreateDto, actor?: ChangeActor): Promise<DataSourceConfigGetDto> {
     const key = this.checkKey(dto.key);
 
     const shortName = dto.shortName?.trim();
@@ -152,13 +171,26 @@ export class DataSourceConfigService {
     }
 
     const hubExternalIdentifier = dto.hubExternalIdentifier?.trim() || undefined;
-    if (hubExternalIdentifier) {
-      await this.checkHubRecordCanBecomeDataSource(hubExternalIdentifier);
-    }
+    const approvedHolderIds = hubExternalIdentifier
+      ? await this.checkHubRecordCanBecomeDataSource(hubExternalIdentifier)
+      : [];
 
     if (!(await this.dataHolderService.exists(dto.firstDataHolderId))) {
       throw new BadRequestException('The first data holder is not in the list of data holders');
     }
+
+    // A data holder removed from the list since the approval is left out rather than kept as a dangling id.
+    const candidateIds = [...new Set([dto.firstDataHolderId, ...approvedHolderIds])];
+    const names = await this.dataHolderService.findNames(candidateIds);
+    const dataHolderIds = candidateIds.filter((id) => id === dto.firstDataHolderId || names.has(id));
+    const at = new Date();
+    const changes: DataSourceChange[] = dataHolderIds.map((id) =>
+      changeBy(actor, at, {
+        action: id === dto.firstDataHolderId ? DataSourceChangeAction.First : DataSourceChangeAction.Added,
+        dataHolderId: id,
+        dataHolderName: names.get(id),
+      }),
+    );
 
     try {
       const created = await this.configModel.create({
@@ -169,7 +201,8 @@ export class DataSourceConfigService {
         hubExternalIdentifier,
         variableMethod: dto.variableMethod,
         firstDataHolderId: dto.firstDataHolderId,
-        dataHolderIds: [dto.firstDataHolderId],
+        dataHolderIds,
+        changes,
         status: DataSourceConfigStatus.InSetup,
       });
       return this.toDto(created.toObject());
@@ -375,6 +408,65 @@ export class DataSourceConfigService {
   }
 
   /**
+   * "Before researchers see it" on the registry page (FDPG-26; TMF row: "a DataSourceAdmin with access, the released
+   * template or data dictionary, the first released form version, 'Active'"). The same checks as the "Active" switch.
+   * When Keycloak cannot be read, the account step is UNKNOWN rather than failing the page.
+   */
+  async getReadiness(rawKey: string): Promise<DataSourceReadinessDto> {
+    const record = await this.loadRecord(rawKey);
+    const [account, formVersions, variablesReleased] = await Promise.all([
+      this.hasDataSourceAdminAccount(record.key).then(
+        (has) => (has ? ReadinessState.Done : ReadinessState.Missing),
+        (error) => {
+          this.logger.warn(`Keycloak could not be read for the readiness of ${record.key}: ${error?.message}`);
+          return ReadinessState.Unknown;
+        },
+      ),
+      this.findLatestReleasedFormVersions([record.key]),
+      this.findKeysWithReleasedVariables([record.key]),
+    ]);
+    const state = (done: boolean) => (done ? ReadinessState.Done : ReadinessState.Missing);
+    const steps: ReadinessStepDto[] = [
+      { item: ReadinessItem.DataSourceAdminAccount, state: account },
+      { item: ReadinessItem.VariablesReleased, state: state(this.variablesReady(record, variablesReleased)) },
+      { item: ReadinessItem.FormVersionReleased, state: state(formVersions.has(record.key)) },
+      { item: 'ACTIVE', state: state(record.status === DataSourceConfigStatus.Active) },
+    ];
+    return { steps, variablesNeeded: !!VARIABLES_RELEASE_KIND[record.variableMethod] };
+  }
+
+  /**
+   * Admin's choice on a data source whose Hub record left the Health Study Hub (FDPG-26, decision 3). "Keep visible"
+   * changes nothing and records that Admin saw it. "Hide" pauses the data source as the "Active" switch does (one
+   * never switched on stays in setup). The choice goes into the change log; a later choice replaces the earlier one.
+   */
+  async decideWithdrawn(rawKey: string, choice: WithdrawnChoice, actor: ChangeActor): Promise<DataSourceConfigGetDto> {
+    const record = await this.loadRecord(rawKey);
+    const withdrawn = record.hubExternalIdentifier
+      ? await this.dataSourceService.findWithdrawnDates([record.hubExternalIdentifier])
+      : new Map<string, Date>();
+    if (!withdrawn.has(record.hubExternalIdentifier)) {
+      throw new ConflictException('The Health Study Hub record of this data source was not withdrawn');
+    }
+
+    const at = new Date();
+    const set: Partial<DataSourceConfig> = {
+      withdrawnDecision: { choice, at, byUserId: actor?.userId, byName: actorName(actor) },
+    };
+    if (choice === WithdrawnChoice.Hide && record.status === DataSourceConfigStatus.Active) {
+      set.status = DataSourceConfigStatus.Paused;
+    }
+    const change = changeBy(actor, at, {
+      action:
+        choice === WithdrawnChoice.Hide
+          ? DataSourceChangeAction.WithdrawnHide
+          : DataSourceChangeAction.WithdrawnKeepVisible,
+    });
+    await this.configModel.updateOne({ key: record.key }, { $set: set, $push: { changes: change } });
+    return this.getByKey(record.key);
+  }
+
+  /**
    * Page 1 (FDPG-26): every data source researchers can choose now. "Active" is on and the first form version and,
    * for Method A and B, the template or a wave file are released. The DataSourceAdmin account was checked when Admin
    * switched the data source on; it is not read from Keycloak on every page view.
@@ -546,7 +638,7 @@ export class DataSourceConfigService {
    * A Hub record becomes a data source only when Admin approved it and it is still in the Hub. The MII record
    * never does. A second data source from the same record is refused by the unique index (409).
    */
-  private async checkHubRecordCanBecomeDataSource(hubExternalIdentifier: string): Promise<void> {
+  private async checkHubRecordCanBecomeDataSource(hubExternalIdentifier: string): Promise<string[]> {
     if (BUILT_IN_HUB_RECORDS[hubExternalIdentifier] === PlatformIdentifier.Mii) {
       throw new BadRequestException('The Health Study Hub record of MII cannot become a configured data source');
     }
@@ -560,6 +652,7 @@ export class DataSourceConfigService {
     if (record.withdrawnAt) {
       throw new BadRequestException('The Health Study Hub record was withdrawn from the Hub');
     }
+    return record.dataHolderIds ?? [];
   }
 
   private async rewriteKeyHolders(fromKey: string, toKey: string): Promise<void> {
@@ -622,6 +715,13 @@ export class DataSourceConfigService {
       status: record.status,
       createdAt: record.createdAt,
       hubWithdrawnAt,
+      withdrawnDecision: record.withdrawnDecision
+        ? {
+            choice: record.withdrawnDecision.choice,
+            at: record.withdrawnDecision.at,
+            byName: record.withdrawnDecision.byName,
+          }
+        : undefined,
     };
   }
 }

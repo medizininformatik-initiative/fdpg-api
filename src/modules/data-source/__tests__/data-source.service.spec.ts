@@ -109,6 +109,12 @@ describe('DataSourceService', () => {
       expect(crudService.approve).toHaveBeenCalledWith('TEST-001', ['h1', 'h2']);
     });
 
+    it('refuses the Health Study Hub record of MII before reading it (N2)', async () => {
+      await expect(service.approve('nfdi4health-29863', ['h1'])).rejects.toThrow('record of MII');
+      expect(crudService.findByExternalIdentifier).not.toHaveBeenCalled();
+      expect(crudService.approve).not.toHaveBeenCalled();
+    });
+
     it.each([[undefined], [[]], [['  ']]])('refuses an approval without a data holder (%j)', async (ids) => {
       await expect(service.approve('TEST-001', ids as any)).rejects.toThrow(BadRequestException);
       expect(crudService.approve).not.toHaveBeenCalled();

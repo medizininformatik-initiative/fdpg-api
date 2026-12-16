@@ -2,6 +2,12 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import { LocalizedText, LocalizedTextSchema } from 'src/shared/schema/localized-text.schema';
 import { DataSourceConfigStatus, VariableMethod } from '../enum/data-source-config.enum';
+import {
+  DataSourceChange,
+  DataSourceChangeSchema,
+  WithdrawnDecision,
+  WithdrawnDecisionSchema,
+} from './data-source-change.schema';
 
 export type DataSourceConfigDocument = DataSourceConfig & Document;
 
@@ -46,6 +52,21 @@ export class DataSourceConfig {
 
   @Prop({ type: [String], default: [] })
   dataHolderIds: string[];
+
+  /**
+   * The people of each data holder (FDPG-57; TMF rows E-4 and P): Keycloak account ids, by data-holder id. FDPG keeps
+   * the mapping; Keycloak keeps only the role and `assignedDataSources`. Configuration only in Phase 1.
+   */
+  @Prop({ type: Map, of: [String], default: {} })
+  holderPeople?: Record<string, string[]>;
+
+  /** Every change of the data holders and their people, and Admin's choice on a withdrawn Hub record. */
+  @Prop({ type: [DataSourceChangeSchema], default: [] })
+  changes?: DataSourceChange[];
+
+  /** Admin's choice once the Hub record left the Health Study Hub (FDPG-26). */
+  @Prop({ type: WithdrawnDecisionSchema })
+  withdrawnDecision?: WithdrawnDecision;
 
   /**
    * Method B only (FDPG-31): the questionnaire of the data dictionary that every participant answered, for example

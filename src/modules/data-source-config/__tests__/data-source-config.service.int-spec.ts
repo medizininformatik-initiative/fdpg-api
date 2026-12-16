@@ -4,6 +4,7 @@ import { ConfigReleaseKind, ConfigReleaseStatus } from 'src/modules/config-relea
 import { ConfigRelease, ConfigReleaseSchema } from 'src/modules/config-release/schema/config-release.schema';
 import { ConfigTemplate, ConfigTemplateSchema } from 'src/modules/config-template/schema/config-template.schema';
 import { VariableGuidance, VariableGuidanceSchema } from 'src/modules/config-template/schema/variable-guidance.schema';
+import { TextImage, TextImageSchema } from 'src/modules/guide/images/text-image.schema';
 import { WaveFile, WaveFileSchema } from 'src/modules/data-dictionary/schema/wave-file.schema';
 import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
 import { DataSourceService } from 'src/modules/data-source/service/data-source.service';
@@ -30,6 +31,7 @@ describeWithMongo(
       { name: WaveFile.name, schema: WaveFileSchema },
       { name: ConfigTemplate.name, schema: ConfigTemplateSchema },
       { name: VariableGuidance.name, schema: VariableGuidanceSchema },
+      { name: TextImage.name, schema: TextImageSchema },
     ]),
     DataSourceConfigService,
     {

@@ -32,6 +32,17 @@ export class DataHolder {
   @Prop({ type: String })
   hubExternalIdentifier?: string;
 
+  /** For a data holder imported from a spreadsheet: the name of the file (FDPG-26). */
+  @Prop({ type: String })
+  importFileName?: string;
+
+  /**
+   * For an imported data holder: whether the malware scan checked the file. False while scanning is off
+   * (`PHASE1-RULES.md` decision 11).
+   */
+  @Prop({ type: Boolean })
+  importScanned?: boolean;
+
   createdAt?: Date;
   updatedAt?: Date;
 }

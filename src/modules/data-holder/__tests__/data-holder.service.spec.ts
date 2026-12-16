@@ -40,6 +40,13 @@ describe('DataHolderService', () => {
       expect(result._id).toBe('abc');
     });
 
+    it('refuses the source IMPORT: imported data holders come only from the import route (N3)', async () => {
+      await expect(service.create({ name: { en: 'X' }, source: DataHolderSource.Import })).rejects.toThrow(
+        'POST /data-holders/import',
+      );
+      expect(model.create).not.toHaveBeenCalled();
+    });
+
     it('refuses a data holder without a name', async () => {
       await expect(service.create({ name: { de: '', en: ' ' } })).rejects.toThrow(BadRequestException);
     });

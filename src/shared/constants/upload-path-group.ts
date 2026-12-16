@@ -67,6 +67,21 @@ export const UPLOAD_PATH_RULES: Readonly<Record<UploadPurpose, UploadPathRule>> 
     group: UploadPathGroup.ConfigurationUploads,
     typeMismatch: TypeMismatchRule.Refuse,
   },
+  // The pictures of the guide page and of the guidance are shown to researchers inside the portal. Their type is
+  // read from the bytes first; a file whose content contradicts that type is refused.
+  [ConfigUpload.GuideImage]: {
+    group: UploadPathGroup.ConfigurationUploads,
+    typeMismatch: TypeMismatchRule.Refuse,
+  },
+  [ConfigUpload.GuidanceImage]: {
+    group: UploadPathGroup.ConfigurationUploads,
+    typeMismatch: TypeMismatchRule.Refuse,
+  },
+  // Admin's spreadsheet of data holders is read by the API itself and was never uploaded before Phase 1 (FDPG-26).
+  [ConfigUpload.DataHolderImport]: {
+    group: UploadPathGroup.ConfigurationUploads,
+    typeMismatch: TypeMismatchRule.Refuse,
+  },
   // A researcher's marked template belongs to an application, but no application relied on this path before
   // Phase 1, so a file that could not be scanned is refused rather than kept.
   [ApplicationUpload.VariableSelectionFile]: {

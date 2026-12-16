@@ -82,6 +82,19 @@ export const MARKED_TEMPLATE_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Ob
   SupportedMimetype.MsExcelLegacy,
 ]);
 
+/**
+ * The pictures of the guide page and of the guidance for researchers (FDPG-6, FDPG-28): PNG and JPEG only. SVG is
+ * refused because it can carry script, and while scanning is off nothing else would catch it (team lead,
+ * 16 December 2026). The type is read from the file's first bytes before this list is consulted.
+ */
+export const TEXT_IMAGE_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freeze([
+  SupportedMimetype.Png,
+  SupportedMimetype.Jpeg,
+]);
+
+/** The largest picture of the guide page or of the guidance for researchers: 2 MB. */
+export const MAX_TEXT_IMAGE_BYTES = 2_000_000;
+
 /** The largest marked template a researcher may upload on page 3. */
 export const MAX_VARIABLE_FILE_BYTES = 10_000_000;
 
@@ -127,6 +140,10 @@ export const UPLOAD_ALLOWED_MIMETYPES: Readonly<Record<UploadPurpose, readonly S
   [ConfigUpload.AlertBannerLogo]: ALL_UPLOAD_MIMETYPES,
   [ConfigUpload.DataDictionaryWaveFile]: JSON_UPLOAD_MIMETYPES,
   [ConfigUpload.VariableTemplate]: TEMPLATE_UPLOAD_MIMETYPES,
+  [ConfigUpload.GuideImage]: TEXT_IMAGE_UPLOAD_MIMETYPES,
+  [ConfigUpload.GuidanceImage]: TEXT_IMAGE_UPLOAD_MIMETYPES,
+  // The same three types as the template: .xlsx, .csv, and the type Windows gives a .csv (FDPG-26).
+  [ConfigUpload.DataHolderImport]: TEMPLATE_UPLOAD_MIMETYPES,
 
   [ApplicationUpload.VariableSelectionFile]: MARKED_TEMPLATE_UPLOAD_MIMETYPES,
 });

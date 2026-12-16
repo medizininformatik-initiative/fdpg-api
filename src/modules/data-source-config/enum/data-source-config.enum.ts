@@ -29,3 +29,32 @@ export enum ReadinessItem {
   /** The first form version is released. */
   FormVersionReleased = 'FORM_VERSION_RELEASED',
 }
+
+/** The state of one step of "Before researchers see it" (FDPG-26). */
+export enum ReadinessState {
+  Done = 'DONE',
+  Missing = 'MISSING',
+  /** Keycloak could not be read, so the step cannot be checked now. */
+  Unknown = 'UNKNOWN',
+}
+
+/** What an entry under "Changes" records (FDPG-57, FDPG-26). */
+export enum DataSourceChangeAction {
+  /** Admin set the first data holder when creating the data source. */
+  First = 'FIRST',
+  Added = 'ADDED',
+  Removed = 'REMOVED',
+  People = 'PEOPLE',
+  /** The Hub record was withdrawn and Admin kept the data source visible. */
+  WithdrawnKeepVisible = 'WITHDRAWN_KEEP_VISIBLE',
+  /** The Hub record was withdrawn and Admin hid the data source. */
+  WithdrawnHide = 'WITHDRAWN_HIDE',
+}
+
+/** Admin's choice once a data source's Hub record left the Health Study Hub (FDPG-26). */
+export enum WithdrawnChoice {
+  /** Nothing changes; Admin only acknowledges the withdrawal. */
+  KeepVisible = 'KEEP_VISIBLE',
+  /** Pauses the data source, as the "Active" switch does. */
+  Hide = 'HIDE',
+}

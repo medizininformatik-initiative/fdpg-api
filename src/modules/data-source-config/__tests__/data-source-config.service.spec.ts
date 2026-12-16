@@ -6,7 +6,14 @@ import { DataSourceStatus } from 'src/modules/data-source/enum/data-source-statu
 import { Role } from 'src/shared/enums/role.enum';
 import { DataSourceConfigCreateDto } from '../dto/data-source-config.dto';
 import { ConfigReleaseKind } from 'src/modules/config-release/enum/config-release.enum';
-import { DataSourceConfigStatus, ReadinessItem, VariableMethod } from '../enum/data-source-config.enum';
+import {
+  DataSourceChangeAction,
+  DataSourceConfigStatus,
+  ReadinessItem,
+  ReadinessState,
+  VariableMethod,
+  WithdrawnChoice,
+} from '../enum/data-source-config.enum';
 import { DataSourceConfigService } from '../service/data-source-config.service';
 
 const HOLDER_ID = '65a000000000000000000001';
@@ -37,6 +44,7 @@ describe('DataSourceConfigService', () => {
   const waveFileModel = { updateMany: jest.fn(), exists: jest.fn() };
   const configTemplateModel = { updateMany: jest.fn(), exists: jest.fn() };
   const variableGuidanceModel = { updateMany: jest.fn(), exists: jest.fn() };
+  const textImageModel = { updateMany: jest.fn(), exists: jest.fn() };
   const dataHolderService = { exists: jest.fn(), findNames: jest.fn() };
   const dataSourceService = {
     getByExternalIdentifier: jest.fn(),
@@ -51,6 +59,7 @@ describe('DataSourceConfigService', () => {
     waveFileModel as never,
     configTemplateModel as never,
     variableGuidanceModel as never,
+    textImageModel as never,
     dataHolderService as never,
     dataSourceService as never,
     keycloakService as never,
@@ -68,6 +77,9 @@ describe('DataSourceConfigService', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     dataHolderService.exists.mockResolvedValue(true);
+    dataHolderService.findNames.mockImplementation(
+      async (ids: string[]) => new Map(ids.map((id) => [id, { en: `holder ${id.slice(-1)}` }])),
+    );
     dataSourceService.findWithdrawnDates.mockResolvedValue(new Map());
     model.create.mockImplementation(async (doc) => ({ toObject: () => ({ ...doc }) }));
     model.updateOne.mockResolvedValue({ modifiedCount: 1 });
@@ -120,6 +132,44 @@ describe('DataSourceConfigService', () => {
         expect(model.create).toHaveBeenCalledWith(
           expect.objectContaining({ key: 'DIFE', hubExternalIdentifier: 'nfdi4health-9' }),
         );
+      });
+
+      it('keeps every data holder chosen at approval, the first one first, and logs each (S1)', async () => {
+        const second = '65a000000000000000000002';
+        const third = '65a000000000000000000003';
+        dataSourceService.getByExternalIdentifier.mockResolvedValue({
+          status: DataSourceStatus.APPROVED,
+          dataHolderIds: [second, HOLDER_ID, third],
+        });
+
+        await service.create(validDto({ hubExternalIdentifier: 'HUB-1' }), {
+          userId: 'u-1',
+          fullName: 'Ada Admin',
+          username: 'ada',
+          singleKnownRole: Role.Admin,
+        });
+
+        const created = model.create.mock.calls[0][0];
+        expect(created.firstDataHolderId).toBe(HOLDER_ID);
+        expect(created.dataHolderIds).toEqual([HOLDER_ID, second, third]);
+        expect(created.changes.map((change) => [change.action, change.dataHolderId, change.byName])).toEqual([
+          [DataSourceChangeAction.First, HOLDER_ID, 'Ada Admin'],
+          [DataSourceChangeAction.Added, second, 'Ada Admin'],
+          [DataSourceChangeAction.Added, third, 'Ada Admin'],
+        ]);
+      });
+
+      it('leaves out a data holder chosen at approval that is no longer in the list (S1)', async () => {
+        const gone = '65a0000000000000000000ff';
+        dataSourceService.getByExternalIdentifier.mockResolvedValue({
+          status: DataSourceStatus.APPROVED,
+          dataHolderIds: [HOLDER_ID, gone],
+        });
+        dataHolderService.findNames.mockResolvedValue(new Map([[HOLDER_ID, { en: 'First' }]]));
+
+        await service.create(validDto({ hubExternalIdentifier: 'HUB-1' }));
+
+        expect(model.create.mock.calls[0][0].dataHolderIds).toEqual([HOLDER_ID]);
       });
 
       it('refuses an unknown record', async () => {
@@ -733,6 +783,96 @@ describe('DataSourceConfigService', () => {
       model.findOne.mockReturnValue(chain(record('DIFE')));
       await expect(service.findOfferedFormVersion(' dife ')).resolves.toBe(3);
       expect(model.findOne).toHaveBeenCalledWith({ key: 'DIFE', status: DataSourceConfigStatus.Active });
+    });
+  });
+
+  describe('getReadiness ("Before researchers see it", FDPG-26)', () => {
+    it('lists the four steps with their state', async () => {
+      released({ forms: { GEMTEX: 1 }, adminKeys: ['GEMTEX'] });
+      model.findOne.mockReturnValue(
+        chain(stored({ variableMethod: VariableMethod.A, status: DataSourceConfigStatus.InSetup })),
+      );
+
+      const readiness = await service.getReadiness('GEMTEX');
+
+      expect(readiness.variablesNeeded).toBe(true);
+      expect(readiness.steps).toEqual([
+        { item: ReadinessItem.DataSourceAdminAccount, state: ReadinessState.Done },
+        { item: ReadinessItem.VariablesReleased, state: ReadinessState.Missing },
+        { item: ReadinessItem.FormVersionReleased, state: ReadinessState.Done },
+        { item: 'ACTIVE', state: ReadinessState.Missing },
+      ]);
+    });
+
+    it('counts the variables as done for Method C and the account as unknown when Keycloak fails', async () => {
+      released({ forms: { GEMTEX: 2 } });
+      keycloakService.getUsersByRole.mockRejectedValue(new Error('down'));
+      model.findOne.mockReturnValue(
+        chain(stored({ variableMethod: VariableMethod.C, status: DataSourceConfigStatus.Active })),
+      );
+
+      const readiness = await service.getReadiness('GEMTEX');
+
+      expect(readiness.variablesNeeded).toBe(false);
+      expect(readiness.steps.map((step) => step.state)).toEqual([
+        ReadinessState.Unknown,
+        ReadinessState.Done,
+        ReadinessState.Done,
+        ReadinessState.Done,
+      ]);
+    });
+  });
+
+  describe('decideWithdrawn (FDPG-26)', () => {
+    const actor = { userId: 'u-1', fullName: 'Ada Admin', username: 'ada', singleKnownRole: Role.Admin };
+    const withdrawnRecord = (status: DataSourceConfigStatus) =>
+      chain(stored({ status, hubExternalIdentifier: 'HUB-1', variableMethod: VariableMethod.A }));
+
+    beforeEach(() => {
+      dataSourceService.findWithdrawnDates.mockResolvedValue(new Map([['HUB-1', new Date('2026-12-01')]]));
+    });
+
+    it('"Hide" pauses an active data source and records the choice', async () => {
+      model.findOne.mockReturnValue(withdrawnRecord(DataSourceConfigStatus.Active));
+
+      await service.decideWithdrawn('GEMTEX', WithdrawnChoice.Hide, actor);
+
+      const [filter, update] = model.updateOne.mock.calls[0];
+      expect(filter).toEqual({ key: 'GEMTEX' });
+      expect(update.$set.status).toBe(DataSourceConfigStatus.Paused);
+      expect(update.$set.withdrawnDecision).toEqual(
+        expect.objectContaining({ choice: WithdrawnChoice.Hide, byUserId: 'u-1', byName: 'Ada Admin' }),
+      );
+      expect(update.$push.changes.action).toBe(DataSourceChangeAction.WithdrawnHide);
+    });
+
+    it('"Hide" keeps a data source in setup in setup', async () => {
+      model.findOne.mockReturnValue(withdrawnRecord(DataSourceConfigStatus.InSetup));
+      await service.decideWithdrawn('GEMTEX', WithdrawnChoice.Hide, actor);
+      expect(model.updateOne.mock.calls[0][1].$set.status).toBeUndefined();
+    });
+
+    it('"Keep visible" changes nothing but the recorded choice', async () => {
+      model.findOne.mockReturnValue(withdrawnRecord(DataSourceConfigStatus.Active));
+
+      await service.decideWithdrawn('GEMTEX', WithdrawnChoice.KeepVisible, actor);
+
+      const update = model.updateOne.mock.calls[0][1];
+      expect(update.$set.status).toBeUndefined();
+      expect(update.$set.withdrawnDecision.choice).toBe(WithdrawnChoice.KeepVisible);
+      expect(update.$push.changes.action).toBe(DataSourceChangeAction.WithdrawnKeepVisible);
+    });
+
+    it('refuses a data source whose Hub record was not withdrawn', async () => {
+      dataSourceService.findWithdrawnDates.mockResolvedValue(new Map());
+      model.findOne.mockReturnValue(withdrawnRecord(DataSourceConfigStatus.Active));
+      await expect(service.decideWithdrawn('GEMTEX', WithdrawnChoice.Hide, actor)).rejects.toThrow(ConflictException);
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('refuses a data source made by hand', async () => {
+      model.findOne.mockReturnValue(chain(stored({ status: DataSourceConfigStatus.Active })));
+      await expect(service.decideWithdrawn('GEMTEX', WithdrawnChoice.Hide, actor)).rejects.toThrow(ConflictException);
     });
   });
 });

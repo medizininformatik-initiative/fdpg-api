@@ -23,6 +23,7 @@ import {
   DataSourceConfigUpdateDto,
   DataSourceKeyAccountDto,
 } from './dto/data-source-config.dto';
+import { DataSourceReadinessDto, WithdrawnDecisionDto } from './dto/data-source-holders.dto';
 import { DataSourceConfigService } from './service/data-source-config.service';
 
 /**
@@ -86,12 +87,17 @@ export class DataSourceConfigController {
   @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
   @ApiOperation({
     summary: 'Creates a configured data source',
-    description: 'From an approved Health Study Hub record or by hand. The status starts as IN_SETUP.',
+    description:
+      'From an approved Health Study Hub record or by hand. The status starts as IN_SETUP. From a Hub record, every ' +
+      'data holder chosen at approval is kept, after the first one.',
   })
   @ApiCreatedResponse({ type: DataSourceConfigGetDto })
   @ApiConflictResponse({ description: 'The key or the Hub record already has a data source' })
-  async create(@Body() dto: DataSourceConfigCreateDto): Promise<DataSourceConfigGetDto> {
-    return this.dataSourceConfigService.create(dto);
+  async create(
+    @Body() dto: DataSourceConfigCreateDto,
+    @Request() { user }: FdpgRequest,
+  ): Promise<DataSourceConfigGetDto> {
+    return this.dataSourceConfigService.create(dto, user);
   }
 
   @Patch(':key')
@@ -163,5 +169,41 @@ export class DataSourceConfigController {
     @Body() dto: DataSourceConfigActiveDto,
   ): Promise<DataSourceConfigGetDto> {
     return this.dataSourceConfigService.setActive(rawKey, dto.active);
+  }
+
+  @Get(':key/readiness')
+  @DataSourceAccess(Role.Admin)
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({
+    summary: '"Before researchers see it": the four steps and their state',
+    description:
+      'Admin only. A DataSourceAdmin with access, the released template or data dictionary (Method C needs none), ' +
+      'the first released form version, and "Active". The account step is UNKNOWN when Keycloak cannot be read.',
+  })
+  @ApiOkResponse({ type: DataSourceReadinessDto })
+  @ApiNotFoundResponse({ description: 'No record with this key' })
+  async getReadiness(@Param('key') rawKey: string): Promise<DataSourceReadinessDto> {
+    return this.dataSourceConfigService.getReadiness(rawKey);
+  }
+
+  @Patch(':key/withdrawn-decision')
+  @DataSourceAccess(Role.Admin)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @ApiParam({ name: 'key', example: 'GEMTEX' })
+  @ApiOperation({
+    summary: 'Records Admin\'s choice on a data source whose Hub record was withdrawn',
+    description:
+      'Admin only. KEEP_VISIBLE changes nothing. HIDE pauses an active data source, as the "Active" switch does. ' +
+      'The choice goes into the change log.',
+  })
+  @ApiOkResponse({ type: DataSourceConfigGetDto })
+  @ApiNotFoundResponse({ description: 'No record with this key' })
+  @ApiConflictResponse({ description: 'The Hub record of this data source was not withdrawn' })
+  async decideWithdrawn(
+    @Param('key') rawKey: string,
+    @Body() dto: WithdrawnDecisionDto,
+    @Request() { user }: FdpgRequest,
+  ): Promise<DataSourceConfigGetDto> {
+    return this.dataSourceConfigService.decideWithdrawn(rawKey, dto.choice, user);
   }
 }

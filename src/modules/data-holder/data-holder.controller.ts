@@ -1,22 +1,47 @@
-import { Body, Delete, Get, HttpCode, Param, Post, UsePipes, ValidationPipe } from '@nestjs/common';
 import {
+  Body,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseBoolPipe,
+  Post,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBadRequestResponse,
+  ApiBody,
   ApiConflictResponse,
+  ApiConsumes,
   ApiCreatedResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiPayloadTooLargeResponse,
+  ApiQuery,
+  ApiServiceUnavailableResponse,
 } from '@nestjs/swagger';
+import { templateMulterOptions } from 'src/modules/config-template/template-http.util';
 import { ApiController } from 'src/shared/decorators/api-controller.decorator';
 import { Auth } from 'src/shared/decorators/auth.decorator';
 import { Role } from 'src/shared/enums/role.enum';
+import { DataHolderImportService } from './data-holder-import.service';
 import { DataHolderService } from './data-holder.service';
-import { DataHolderCreateDto, DataHolderGetDto } from './dto/data-holder.dto';
+import { DataHolderCreateDto, DataHolderGetDto, DataHolderImportDto } from './dto/data-holder.dto';
 
 /** Admin's shared list of data holders (F1, `PHASE1-RULES.md` decision 4). */
 @ApiController('data-holders')
 export class DataHolderController {
-  constructor(private readonly dataHolderService: DataHolderService) {}
+  constructor(
+    private readonly dataHolderService: DataHolderService,
+    private readonly dataHolderImportService: DataHolderImportService,
+  ) {}
 
   @Get()
   @Auth(Role.Admin)
@@ -40,6 +65,34 @@ export class DataHolderController {
   @ApiConflictResponse({ description: 'A data holder with this name is already in the list' })
   async create(@Body() dto: DataHolderCreateDto): Promise<DataHolderGetDto> {
     return this.dataHolderService.create(dto);
+  }
+
+  @Post('import')
+  @Auth(Role.Admin)
+  @UseInterceptors(FileInterceptor('file', templateMulterOptions()))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] },
+  })
+  @ApiQuery({ name: 'preview', required: false, type: Boolean, description: 'true: read the file, store nothing' })
+  @ApiOperation({
+    summary: 'Imports data holders into the shared list from a spreadsheet (.xlsx or .csv)',
+    description:
+      'The first row holds "Name (English)", "Name (German)" and, optionally, "Note"; further columns are ignored. ' +
+      'A name already in the list, or repeated in the file, is skipped. Imported data holders get the source IMPORT ' +
+      'and the file name. With preview=true nothing is stored.',
+  })
+  @ApiCreatedResponse({ type: DataHolderImportDto })
+  @ApiBadRequestResponse({
+    description: 'No file, a type the import does not take, a content that contradicts the type, or no name column',
+  })
+  @ApiPayloadTooLargeResponse({ description: 'The file is larger than 10 MB' })
+  @ApiServiceUnavailableResponse({ description: 'The malware scanner is switched on but not available' })
+  async import(
+    @UploadedFile() file: Express.Multer.File,
+    @Query('preview', new ParseBoolPipe({ optional: true })) preview?: boolean,
+  ): Promise<DataHolderImportDto> {
+    return this.dataHolderImportService.import(file, preview === true);
   }
 
   @Delete(':id')

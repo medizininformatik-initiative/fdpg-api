@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { DataHolderController } from './data-holder.controller';
+import { DataHolderImportService } from './data-holder-import.service';
 import { DataHolderService } from './data-holder.service';
 import { DataHolder, DataHolderSchema } from './schema/data-holder.schema';
 import { DataSource, DataSourceSchema } from '../data-source/schema/data-source.schema';
@@ -17,7 +18,7 @@ import { DataSourceConfig, DataSourceConfigSchema } from '../data-source-config/
     ]),
   ],
   controllers: [DataHolderController],
-  providers: [DataHolderService],
+  providers: [DataHolderService, DataHolderImportService],
   exports: [DataHolderService],
 })
 export class DataHolderModule {}

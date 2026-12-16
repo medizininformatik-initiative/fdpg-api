@@ -25,6 +25,7 @@ describe('a Method C data source', () => {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
     dataHolderService as never,
     dataSourceService as never,
     keycloakService as never,

@@ -1,11 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Expose, Transform, Type } from 'class-transformer';
 import { IsBoolean, IsEnum, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
-import { LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
+import { HubLocalizedTextDto, LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
 import { IsValidId } from 'src/shared/validators/is-valid-id.validator';
 import { DataSourceConfigStatus, VariableMethod } from '../enum/data-source-config.enum';
 import { OFFERED_SEARCH_MAX_LENGTH } from '../utils/offered-data-source-search.util';
 import { DataSourceConfigKeyDto } from './data-source-config-key.dto';
+import { WithdrawnDecisionGetDto } from './data-source-holders.dto';
 
 /** The longest questionnaire name Admin can enter for `questionnaireAnsweredByAll`. */
 export const QUESTIONNAIRE_NAME_MAX_LENGTH = 50;
@@ -51,6 +52,10 @@ export class DataSourceConfigGetDto extends DataSourceConfigKeyDto {
   /** Admin only: set when the Hub record the data source was made from left the Health Study Hub (F1). */
   @ApiPropertyOptional()
   hubWithdrawnAt?: Date;
+
+  /** Admin only: the choice Admin made once the Hub record was withdrawn ("Keep visible" or "Hide", FDPG-26). */
+  @ApiPropertyOptional({ type: WithdrawnDecisionGetDto })
+  withdrawnDecision?: WithdrawnDecisionGetDto;
 }
 
 /**
@@ -68,15 +73,15 @@ export class DataSourceConfigUpdateDto {
   @Expose()
   @IsOptional()
   @ValidateNested()
-  @Type(() => LocalizedTextDto)
-  @ApiPropertyOptional({ type: LocalizedTextDto })
+  @Type(() => HubLocalizedTextDto)
+  @ApiPropertyOptional({ type: HubLocalizedTextDto })
   name?: LocalizedTextDto;
 
   @Expose()
   @IsOptional()
   @ValidateNested()
-  @Type(() => LocalizedTextDto)
-  @ApiPropertyOptional({ type: LocalizedTextDto, description: 'Both languages empty removes the description' })
+  @Type(() => HubLocalizedTextDto)
+  @ApiPropertyOptional({ type: HubLocalizedTextDto, description: 'Both languages empty removes the description' })
   description?: LocalizedTextDto;
 
   @Expose()
@@ -140,15 +145,15 @@ export class DataSourceConfigCreateDto {
 
   @Expose()
   @ValidateNested()
-  @Type(() => LocalizedTextDto)
-  @ApiProperty({ type: LocalizedTextDto })
+  @Type(() => HubLocalizedTextDto)
+  @ApiProperty({ type: HubLocalizedTextDto })
   name: LocalizedTextDto;
 
   @Expose()
   @IsOptional()
   @ValidateNested()
-  @Type(() => LocalizedTextDto)
-  @ApiPropertyOptional({ type: LocalizedTextDto })
+  @Type(() => HubLocalizedTextDto)
+  @ApiPropertyOptional({ type: HubLocalizedTextDto })
   description?: LocalizedTextDto;
 
   @Expose()
