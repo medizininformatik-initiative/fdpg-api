@@ -22,6 +22,7 @@ import { ProposalScheduleTypes } from 'src/modules/scheduler/types/schedule-even
 import { hasBeenInDataResearch, isReturnFromFinished } from '../utils/return-from-finished.util';
 import { buildInitialProjectComponentNames } from '../utils/project-components.util';
 import { ProjectComponent } from '../schema/sub-schema/project-component.schema';
+import { setHandInVersion } from '../utils/hand-in-version.util';
 
 @Injectable()
 export class StatusChangeService {
@@ -57,8 +58,8 @@ export class StatusChangeService {
         break;
 
       case ProposalStatus.FdpgCheck:
-        proposalAfterChanges.version.mayor++;
-        proposalAfterChanges.version.minor = 0;
+        // FDPG-6: a configured application gets 0.1 at its first hand-in; MII and old DIfE keep today's numbering.
+        setHandInVersion(proposalAfterChanges);
         if (!proposalAfterChanges.fdpgChecklist)
           proposalAfterChanges.fdpgChecklist = initChecklist({
             isRegistrationLinkSent: false,

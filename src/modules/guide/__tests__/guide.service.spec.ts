@@ -58,6 +58,7 @@ describe('GuideService (FDPG-6)', () => {
           { statementId: 'st-1', text: { de: '<p>Eins</p>', en: '<p>One</p>' } },
           { statementId: 'st-2', text: { de: '<p>Zwei</p>', en: '<p>Two</p>' } },
         ],
+        dataSources: [],
       });
       expect(model.findOne).toHaveBeenCalledWith({ state: GuideState.Released });
     });
@@ -136,6 +137,49 @@ describe('GuideService (FDPG-6)', () => {
       await expect(service.confirmFinalCheck({ guideVersion: 2, confirmedStatementIds: [] })).resolves.toEqual({
         guideVersion: 2,
         statements: [],
+        dataSources: [],
+      });
+    });
+
+    describe("a chosen data source's statements (FDPG-6)", () => {
+      const fromSource = {
+        key: 'GEMTEX',
+        formVersion: 3,
+        statements: [{ statementId: 'ds-1', text: { de: '<p>Ja</p>', en: '<p>Yes</p>' } }],
+      };
+
+      it('requires them next to the shared ones and returns them with their form version', async () => {
+        model.findOne.mockReturnValue(query(RELEASED));
+
+        await expect(
+          service.confirmFinalCheck({ guideVersion: 2, confirmedStatementIds: ['st-1', 'st-2'] }, [fromSource]),
+        ).rejects.toMatchObject({ response: { code: FinalCheckErrorCode.StatementsNotConfirmed, missing: ['ds-1'] } });
+
+        const result = await service.confirmFinalCheck(
+          { guideVersion: 2, confirmedStatementIds: ['st-1', 'st-2', 'ds-1'] },
+          [fromSource],
+        );
+        expect(result?.dataSources).toEqual([fromSource]);
+      });
+
+      it('requires them while no shared guide is released, and stores no guide version', async () => {
+        model.findOne.mockReturnValue(query(null));
+
+        await expect(service.confirmFinalCheck(undefined, [fromSource])).rejects.toMatchObject({
+          response: { code: FinalCheckErrorCode.StatementsNotConfirmed, missing: ['ds-1'] },
+        });
+        await expect(service.confirmFinalCheck({ confirmedStatementIds: ['ds-1'] }, [fromSource])).resolves.toEqual({
+          guideVersion: undefined,
+          statements: [],
+          dataSources: [fromSource],
+        });
+      });
+
+      it('leaves out a data source without statements, and needs nothing when none has any', async () => {
+        model.findOne.mockReturnValue(query(null));
+        const empty = { ...fromSource, statements: [] };
+
+        await expect(service.confirmFinalCheck(undefined, [empty])).resolves.toBeUndefined();
       });
     });
   });

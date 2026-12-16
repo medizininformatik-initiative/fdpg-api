@@ -2,42 +2,48 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
-import { v4 as uuidv4 } from 'uuid';
 import {
   FinalCheckHandInDto,
   FinalCheckStatementDto,
-  GuideBlockDto,
   GuideDraftGetDto,
   GuideDraftSaveDto,
   GuideProblemDto,
-  GuideTextDto,
   GuideVersionGetDto,
 } from './dto/guide.dto';
+import { FinalCheckErrorCode, GuideBlockType, GuideProblemCode, GuideProblemLevel, GuideState } from './enum/guide.enum';
 import {
-  FinalCheckErrorCode,
-  GUIDE_LIMITS,
-  GuideBlockType,
-  GuideProblemCode,
-  GuideProblemLevel,
-  GuideState,
-} from './enum/guide.enum';
-import { cleanFormattedText, cleanPlainText, visibleTextOf } from './formatted-text/clean-formatted-text';
-import { TEXT_IMAGE_LIMITS } from './images/text-image.enum';
-import { FinalCheckStatement, GuideBlock, GuideVersion, GuideVersionDocument } from './schema/guide-version.schema';
+  cleanGuideBlock,
+  cleanStatementList,
+  guideBlocksDto,
+  guideContentProblems,
+  guideStatementsDto,
+  imageIdsOfBlocks,
+} from './guide-content.util';
+import { FinalCheckStatement, GuideVersion, GuideVersionDocument } from './schema/guide-version.schema';
 
-/** The statements a hand-in confirmed, as they were worded in the version shown on page 9. */
-export interface IConfirmedFinalCheck {
-  guideVersion: number;
+/** One chosen data source's statements on page 9, from the form version the application holds (FDPG-6). */
+export interface IDataSourceStatements {
+  key: string;
+  formVersion: number;
   statements: FinalCheckStatement[];
 }
 
-const LANGUAGES = ['de', 'en'] as const;
+/** The statements a hand-in confirmed, as they were worded in the versions shown on page 9. */
+export interface IConfirmedFinalCheck {
+  /** The released shared guide version; empty while none is released. */
+  guideVersion?: number;
+  /** The shared statements. */
+  statements: FinalCheckStatement[];
+  /** The statements of each chosen data source that has some. */
+  dataSources: IDataSourceStatements[];
+}
+
+const copyStatements = (statements: readonly FinalCheckStatement[]): FinalCheckStatement[] =>
+  statements.map(({ statementId, text }) => ({ statementId, text: { de: text?.de, en: text?.en } }));
+
 const DUPLICATE_KEY = 11000;
 
 const isDuplicateKey = (error: unknown): boolean => (error as { code?: number })?.code === DUPLICATE_KEY;
-
-/** Which kind of text a block holds. */
-const isFormattedBlock = (type: GuideBlockType) => type === GuideBlockType.Text || type === GuideBlockType.Note;
 
 /**
  * The shared guide page (page 2) and final-check statements (page 9), kept by Admin (FDPG-6). Admin edits one
@@ -72,7 +78,7 @@ export class GuideService {
 
   /** Creates the draft or replaces its content. New statements get their id. */
   async saveDraft(dto: GuideDraftSaveDto, user: Pick<IRequestUser, 'userId'>): Promise<GuideDraftGetDto> {
-    const blocks = dto.blocks.map((block, index) => this.cleanBlock(block, index));
+    const blocks = dto.blocks.map((block, index) => cleanGuideBlock(block, index));
     const statements = await this.cleanStatements(dto.statements);
     const current = await this.findCurrent();
 
@@ -150,18 +156,27 @@ export class GuideService {
   }
 
   /**
-   * Checks the statements a researcher ticked on page 9 against the version released now (FDPG-6). Every statement
-   * of that version must be ticked; a hand-in made while an older version was shown is refused with 409 so that the
-   * researcher reads the new statements. A hand-in without any final check is refused with 400 while statements are
-   * released. Returns what to store with the application, or `undefined` while nothing is released.
+   * Checks the statements a researcher ticked on page 9 (FDPG-6): the shared ones of the guide version released now,
+   * and those of each chosen data source, from the form version the application holds. Every statement must be ticked;
+   * a hand-in made while an older shared version was shown is refused with 409 so that the researcher reads the new
+   * statements. A hand-in without any final check is refused with 400 while there are statements to confirm. Returns
+   * what to store with the application, or `undefined` while there is nothing to confirm.
    */
-  async confirmFinalCheck(handIn: FinalCheckHandInDto | undefined): Promise<IConfirmedFinalCheck | undefined> {
+  async confirmFinalCheck(
+    handIn: FinalCheckHandInDto | undefined,
+    dataSources: readonly IDataSourceStatements[] = [],
+  ): Promise<IConfirmedFinalCheck | undefined> {
     const current = await this.findCurrent();
-    if (current && !handIn) {
+    const withStatements = dataSources.filter((dataSource) => dataSource.statements.length > 0);
+    const required = [
+      ...(current?.statements ?? []),
+      ...withStatements.flatMap((dataSource) => dataSource.statements),
+    ].map((statement) => statement.statementId);
+    if (!handIn && (current || withStatements.length)) {
       throw new BadRequestException({
         code: FinalCheckErrorCode.StatementsNotConfirmed,
         message: 'Confirm every statement before you hand in the application.',
-        missing: current.statements.map((statement) => statement.statementId),
+        missing: required,
         unknown: [],
       });
     }
@@ -172,11 +187,11 @@ export class GuideService {
         guideVersion: current?.version,
       });
     }
-    if (!current) {
+    if (!current && !withStatements.length) {
       return undefined;
     }
     const confirmed = new Set(handIn?.confirmedStatementIds ?? []);
-    const known = new Set(current.statements.map((statement) => statement.statementId));
+    const known = new Set(required);
     const missing = [...known].filter((id) => !confirmed.has(id));
     const unknown = [...confirmed].filter((id) => !known.has(id));
     if (missing.length || unknown.length) {
@@ -188,23 +203,19 @@ export class GuideService {
       });
     }
     return {
-      guideVersion: current.version,
-      statements: current.statements.map(({ statementId, text }) => ({
-        statementId,
-        text: { de: text?.de, en: text?.en },
+      guideVersion: current?.version,
+      statements: copyStatements(current?.statements ?? []),
+      dataSources: withStatements.map((dataSource) => ({
+        key: dataSource.key,
+        formVersion: dataSource.formVersion,
+        statements: copyStatements(dataSource.statements),
       })),
     };
   }
 
   /** The ids of the pictures the draft's blocks refer to, so the route can check them before the save. */
   static imageIdsOf(dto: Pick<GuideDraftSaveDto, 'blocks'>): string[] {
-    return [
-      ...new Set(
-        dto.blocks
-          .filter((block) => block.type === GuideBlockType.Image && block.imageId)
-          .map((block) => block.imageId as string),
-      ),
-    ];
+    return imageIdsOfBlocks(dto.blocks);
   }
 
   /** Whether the newest released version shows this picture: then every role that reads the guide may see it. */
@@ -225,118 +236,19 @@ export class GuideService {
     return this.guideVersionModel.findOne({ state: GuideState.Draft }).lean<GuideVersion>().exec();
   }
 
-  private cleanBlock(block: GuideBlockDto, index: number): GuideBlock {
-    if (block.type === GuideBlockType.Image) {
-      const alt = this.cleanText(block.alt, false, index);
-      this.checkLength(alt, false, TEXT_IMAGE_LIMITS.altText, `Block ${index + 1}`);
-      return { type: block.type, ...(block.imageId ? { imageId: block.imageId } : {}), alt };
-    }
-    if (block.type === GuideBlockType.List) {
-      const items = (block.items ?? []).map((item) => this.cleanText(item, false, index));
-      return { type: block.type, items: items.length ? items : [{}] };
-    }
-    return { type: block.type, text: this.cleanText(block.text, isFormattedBlock(block.type), index) };
-  }
-
-  private cleanText(text: GuideTextDto | undefined, formatted: boolean, index: number) {
-    const limit = formatted ? GUIDE_LIMITS.formattedText : GUIDE_LIMITS.plainText;
-    const cleaned = Object.fromEntries(
-      LANGUAGES.map((language) => {
-        const value = formatted ? cleanFormattedText(text?.[language]) : cleanPlainText(text?.[language]);
-        return [language, value];
-      }),
-    ) as GuideTextDto;
-    this.checkLength(cleaned, formatted, limit, `Block ${index + 1}`);
-    return cleaned;
-  }
-
-  private checkLength(text: GuideTextDto, formatted: boolean, limit: number, where: string) {
-    for (const language of LANGUAGES) {
-      const length = formatted ? visibleTextOf(text[language]).length : (text[language] ?? '').length;
-      if (length > limit) {
-        throw new BadRequestException(`${where}: the ${language} text is longer than ${limit} characters`);
-      }
-    }
-  }
-
   /** Keeps known statement ids, generates new ones and refuses an id that is unknown or used twice. */
   private async cleanStatements(statements: GuideDraftSaveDto['statements']): Promise<FinalCheckStatement[]> {
     const knownIds = new Set<string>(await this.guideVersionModel.distinct('statements.statementId').exec());
-    const seen = new Set<string>();
-    return statements.map((statement, index) => {
-      const where = `Statement ${index + 1}`;
-      if (statement.statementId && !knownIds.has(statement.statementId)) {
-        throw new BadRequestException(`${where}: unknown statement id`);
-      }
-      if (statement.statementId && seen.has(statement.statementId)) {
-        throw new BadRequestException(`${where}: statement id used twice`);
-      }
-      const statementId = statement.statementId ?? uuidv4();
-      seen.add(statementId);
-      const text = Object.fromEntries(
-        LANGUAGES.map((language) => [language, cleanFormattedText(statement.text?.[language])]),
-      ) as GuideTextDto;
-      this.checkLength(text, true, GUIDE_LIMITS.statementText, where);
-      return { statementId, text };
-    });
+    return cleanStatementList(statements, knownIds);
   }
 
   /** What blocks the release (errors) and what does not (warnings), errors first. */
   problemsOf(version: Pick<GuideVersion, 'blocks' | 'statements'>): GuideProblemDto[] {
     const problems: GuideProblemDto[] = [];
-    // A missing language is a warning in the guide, where the other language stands in. In a statement it is an
-    // error: researchers confirm the statement, so they must read it in their own language (decision 10).
-    const checkText = (
-      text: GuideTextDto | undefined,
-      place: Partial<GuideProblemDto>,
-      emptyCode: GuideProblemCode,
-      missingLanguageLevel: GuideProblemLevel,
-    ) => {
-      const present = LANGUAGES.filter((language) => !!text?.[language]);
-      if (!present.length) {
-        problems.push({ level: GuideProblemLevel.Error, code: emptyCode, ...place });
-        return;
-      }
-      LANGUAGES.filter((language) => !present.includes(language)).forEach((language) =>
-        problems.push({ level: missingLanguageLevel, code: GuideProblemCode.MissingLanguage, ...place, language }),
-      );
-    };
-
     if (!version.blocks.length && !version.statements.length) {
       problems.push({ level: GuideProblemLevel.Error, code: GuideProblemCode.NothingToRelease });
     }
-    version.blocks.forEach((block, index) => {
-      if (block.type === GuideBlockType.Image) {
-        // A picture needs its alternative text in both languages (FDPG-6, agreed with TMF), so it blocks the release.
-        if (!block.imageId) {
-          problems.push({ level: GuideProblemLevel.Error, code: GuideProblemCode.EmptyBlock, block: index + 1 });
-        }
-        LANGUAGES.filter((language) => !block.alt?.[language]).forEach((language) =>
-          problems.push({
-            level: GuideProblemLevel.Error,
-            code: GuideProblemCode.MissingAltText,
-            block: index + 1,
-            language,
-          }),
-        );
-        return;
-      }
-      if (block.type === GuideBlockType.List) {
-        (block.items ?? []).forEach((item, itemIndex) =>
-          checkText(
-            item,
-            { block: index + 1, item: itemIndex + 1 },
-            GuideProblemCode.EmptyBlock,
-            GuideProblemLevel.Warning,
-          ),
-        );
-      } else {
-        checkText(block.text, { block: index + 1 }, GuideProblemCode.EmptyBlock, GuideProblemLevel.Warning);
-      }
-    });
-    version.statements.forEach((statement, index) =>
-      checkText(statement.text, { statement: index + 1 }, GuideProblemCode.EmptyStatement, GuideProblemLevel.Error),
-    );
+    problems.push(...guideContentProblems(version.blocks, version.statements));
     return [
       ...problems.filter((problem) => problem.level === GuideProblemLevel.Error),
       ...problems.filter((problem) => problem.level === GuideProblemLevel.Warning),
@@ -348,23 +260,8 @@ export class GuideService {
       state: version.state,
       version: version.version,
       basedOnVersion: version.basedOnVersion,
-      blocks: version.blocks.map((block) => {
-        if (block.type === GuideBlockType.Image) {
-          return { type: block.type, imageId: block.imageId ?? undefined, alt: this.textDto(block.alt) };
-        }
-        return {
-          type: block.type,
-          ...(block.type === GuideBlockType.List
-            ? { items: (block.items ?? []).map((item) => this.textDto(item)) }
-            : { text: this.textDto(block.text) }),
-        };
-      }),
-      statements: version.statements.map(
-        (statement): FinalCheckStatementDto => ({
-          statementId: statement.statementId,
-          text: this.textDto(statement.text),
-        }),
-      ),
+      blocks: guideBlocksDto(version.blocks),
+      statements: guideStatementsDto(version.statements) as FinalCheckStatementDto[],
       updatedAt: version.updatedAt,
       releasedAt: version.releasedAt,
     };
@@ -372,9 +269,5 @@ export class GuideService {
 
   private toDraftDto(draft: GuideVersion): GuideDraftGetDto {
     return { ...this.toDto(draft), problems: this.problemsOf(draft) };
-  }
-
-  private textDto(text: GuideTextDto | undefined): GuideTextDto {
-    return { de: text?.de ?? undefined, en: text?.en ?? undefined };
   }
 }

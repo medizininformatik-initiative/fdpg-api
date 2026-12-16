@@ -28,7 +28,7 @@ import {
   isConfiguredHandIn,
   refuseConfiguredHandInOutsidePageNine,
 } from '../utils/final-check.util';
-import { GuideService, IConfirmedFinalCheck } from 'src/modules/guide/guide.service';
+import { GuideService, IConfirmedFinalCheck, IDataSourceStatements } from 'src/modules/guide/guide.service';
 import { isReturnFromFinished } from '../utils/return-from-finished.util';
 import { CheckUniqueProposalDto } from '../dto/check-unique-proposal.dto';
 import { Role } from 'src/shared/enums/role.enum';
@@ -168,12 +168,53 @@ export class ProposalCrudService {
       part.formVersion = formVersion;
     }
     const held = stored ?? copiedParts.find((copiedPart) => normalizeDataSourceKey(copiedPart.key) === part.key);
+    part.dataHolderIds = await this.checkChosenDataHolders(part, held);
     part.waveSelections = await this.researcherDictionaryService.checkSelections(
       part.key,
       part.waveSelections,
       held?.waveSelections,
       handIn,
     );
+  }
+
+  /** FDPG-6: the statements of each configured data-source part, from the released form version the part holds. */
+  private async dataSourceStatementsOf(
+    parts: readonly { key: string; formVersion: number }[],
+  ): Promise<IDataSourceStatements[]> {
+    const forms = await Promise.all(
+      parts.map((part) => this.formDefinitionService.getReleasedVersion(part.key, part.formVersion)),
+    );
+    return forms.map((form, index) => ({
+      key: parts[index].key,
+      formVersion: parts[index].formVersion,
+      statements: (form.statements ?? []).map(({ statementId, text }) => ({
+        statementId,
+        text: { de: text?.de, en: text?.en },
+      })),
+    }));
+  }
+
+  /**
+   * The data holders a researcher chose for a configured data source (FDPG-26). None chosen means "All data
+   * holders". Only the data source's own data holders are accepted, plus those the part already held, so a data
+   * holder removed later never blocks a save. A data source with one data holder offers no choice, so none is kept.
+   * @param held the part as stored before this change, or a duplicate's original part
+   */
+  private async checkChosenDataHolders(
+    part: ConfiguredDataSourcePart,
+    held: ConfiguredDataSourcePart | undefined,
+  ): Promise<string[] | undefined> {
+    const chosen = [...new Set(part.dataHolderIds ?? [])];
+    if (!chosen.length) {
+      return undefined;
+    }
+    const config = await this.dataSourceConfigService.findByKey(part.key);
+    const own = new Set([config?.firstDataHolderId, ...(config?.dataHolderIds ?? [])].filter(Boolean));
+    const alreadyHeld = new Set(held?.dataHolderIds ?? []);
+    if (chosen.some((id) => !own.has(id) && !alreadyHeld.has(id))) {
+      throw new BadRequestException(`A chosen data holder does not hold the data source ${part.key}`);
+    }
+    return own.size > 1 || alreadyHeld.size > 0 ? chosen : undefined;
   }
 
   /**
@@ -386,7 +427,6 @@ export class ProposalCrudService {
       // FDPG-6: an application to a configured data source is handed in on page 9 with every statement ticked.
       if (isConfiguredHandIn([toBeUpdated, updateProposalDto], oldStatus, updateProposalDto.status)) {
         isConfiguredHandInNow = true;
-        confirmedFinalCheck = await this.guideService.confirmFinalCheck(finalCheck);
       }
     }
 
@@ -402,6 +442,13 @@ export class ProposalCrudService {
     mergeProposal(toBeUpdated, updateProposalDto);
     await this.checkConfiguredDataSources(toBeUpdated, storedConfiguredParts, isConfiguredHandInNow);
     await this.checkConfiguredAnswers(toBeUpdated, isConfiguredHandInNow);
+    if (isConfiguredHandInNow) {
+      // FDPG-6: the shared statements and those of each chosen data source's form version, every one ticked.
+      confirmedFinalCheck = await this.guideService.confirmFinalCheck(
+        finalCheck,
+        await this.dataSourceStatementsOf(toBeUpdated.configuredDataSources ?? []),
+      );
+    }
 
     // If FDPG edits a Published registering form that was Synced, mark it as OutOfSync
     const isFdpg = user.roles.includes(Role.FdpgMember) || user.roles.includes(Role.DataSourceMember);

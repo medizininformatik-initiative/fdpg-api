@@ -179,6 +179,7 @@ describe('ProposalCrudService', () => {
           provide: DataSourceConfigService,
           useValue: {
             findOfferedFormVersion: jest.fn(),
+            findByKey: jest.fn().mockResolvedValue(null),
           },
         },
         {
@@ -191,6 +192,8 @@ describe('ProposalCrudService', () => {
           provide: FormDefinitionService,
           useValue: {
             checkConfiguredAnswers: jest.fn(),
+            // FDPG-6: the hand-in reads the statements of the part's form version.
+            getReleasedVersion: jest.fn().mockResolvedValue({ dataSourceKey: 'GEMTEX', version: 1, statements: [] }),
           },
         },
         {
@@ -648,6 +651,25 @@ describe('ProposalCrudService', () => {
         });
       });
 
+      it("checks the statements of the part's form version with the shared ones at the hand-in (FDPG-6)", async () => {
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(storedApplication());
+        const statements = [{ statementId: 'ds-1', text: { de: 'Ja', en: 'Yes' } }];
+        formDefinitionService.getReleasedVersion.mockResolvedValueOnce({
+          key: 'GEMTEX',
+          version: 1,
+          statements,
+        } as any);
+        guideService.confirmFinalCheck.mockResolvedValueOnce({ statements: [], dataSources: [] } as any);
+        const finalCheck = { confirmedStatementIds: ['ds-1'] };
+        const update = { _id: proposalId, status: ProposalStatus.FdpgCheck, finalCheck } as any as ProposalUpdateDto;
+
+        await proposalCrudService.update(proposalId, update, request.user);
+
+        expect(guideService.confirmFinalCheck).toHaveBeenCalledWith(finalCheck, [
+          { key: 'GEMTEX', formVersion: 2, statements },
+        ]);
+      });
+
       it('stores for a duplicate only the answers its form version takes', async () => {
         const proposal = { configuredDataSources: [{ ...part, answers: { field: 'value', gone: 'x' } }] };
         formDefinitionService.checkConfiguredAnswers.mockResolvedValueOnce({ field: 'value' });
@@ -732,6 +754,71 @@ describe('ProposalCrudService', () => {
         );
 
         expect(researcherDictionaryService.checkSelections).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('the data holders a researcher chooses (FDPG-26)', () => {
+      const part = { key: 'GEMTEX', formVersion: 1, answers: {} };
+
+      const updateHolders = async (sentIds: string[] | undefined, heldIds?: string[]) => {
+        const toBeUpdated = {
+          _id: 'proposalId',
+          status: ProposalStatus.Draft,
+          selectedDataSources: [],
+          configuredDataSources: [{ ...part, dataHolderIds: heldIds }],
+          save: jest.fn().mockReturnValue({ toObject: jest.fn().mockReturnValue({}) }),
+        } as any as ProposalDocument;
+        jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(toBeUpdated);
+        (mergeProposal as jest.Mock).mockImplementationOnce((target, source) => {
+          target.configuredDataSources = source.configuredDataSources;
+        });
+        await proposalCrudService.update(
+          'proposalId',
+          {
+            _id: 'proposalId',
+            status: ProposalStatus.Draft,
+            selectedDataSources: [],
+            configuredDataSources: [{ ...part, dataHolderIds: sentIds }],
+          } as any as ProposalUpdateDto,
+          request.user,
+        );
+        return toBeUpdated.configuredDataSources[0].dataHolderIds;
+      };
+
+      const holders = (firstDataHolderId: string, dataHolderIds: string[]) =>
+        (proposalCrudService as any).dataSourceConfigService.findByKey.mockResolvedValue({
+          key: 'GEMTEX',
+          firstDataHolderId,
+          dataHolderIds,
+        });
+
+      it('keeps no choice when none is sent: "All data holders"', async () => {
+        expect(await updateHolders(undefined)).toBeUndefined();
+        expect(await updateHolders([])).toBeUndefined();
+      });
+
+      it('keeps the chosen data holders of the data source, each once', async () => {
+        holders('h1', ['h1', 'h2', 'h3']);
+
+        expect(await updateHolders(['h2', 'h3', 'h2'])).toEqual(['h2', 'h3']);
+      });
+
+      it('refuses a data holder that does not hold the data source', async () => {
+        holders('h1', ['h1', 'h2']);
+
+        await expect(updateHolders(['h2', 'other'])).rejects.toThrow(BadRequestException);
+      });
+
+      it('keeps a data holder the application already held, even once it left the data source', async () => {
+        holders('h1', ['h1', 'h2']);
+
+        expect(await updateHolders(['h2', 'h9'], ['h9'])).toEqual(['h2', 'h9']);
+      });
+
+      it('keeps no choice for a data source with one data holder', async () => {
+        holders('h1', ['h1']);
+
+        expect(await updateHolders(['h1'])).toBeUndefined();
       });
     });
 

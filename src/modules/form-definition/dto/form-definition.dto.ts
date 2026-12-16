@@ -16,12 +16,16 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { LocalizedTextDto } from 'src/shared/dto/localized-text.dto';
+import { FinalCheckStatementDto, GuideBlockDto } from 'src/modules/guide/dto/guide.dto';
 import { EXAMPLE_MAX_LENGTH } from '../constants/element-limits.constants';
 import {
   BasicFieldRequired,
   BasicFieldSwitch,
+  ElementWidth,
   FormDefinitionState,
   FormElementType,
+  ShortTextFormat,
+  TextEmphasis,
   WizardPage,
 } from '../enum/form-definition.enum';
 
@@ -152,7 +156,9 @@ export class FormElementDto {
   @Type(() => LocalizedTextDto)
   @ApiPropertyOptional({
     type: LocalizedTextDto,
-    description: 'INFO only (FDPG-12): the information text, plain text with line breaks',
+    description:
+      'INFO (FDPG-12): the information text, plain text with line breaks. FORMATTED_TEXT (FDPG-10): formatted text, ' +
+      "cleaned on save with the guide's rules",
   })
   text?: LocalizedTextDto;
 
@@ -201,6 +207,42 @@ export class FormElementDto {
 
   @Expose()
   @IsOptional()
+  @IsUUID()
+  @ApiPropertyOptional({
+    description: 'Field id of the group (FDPG-10) the element sits in, on the same page. The API drops it on a group.',
+  })
+  groupId?: string;
+
+  @Expose()
+  @IsOptional()
+  @IsEnum(ShortTextFormat)
+  @ApiPropertyOptional({
+    enum: ShortTextFormat,
+    description: 'Short text only (FDPG-10): the format checked at hand-in. Empty: any text.',
+  })
+  format?: ShortTextFormat;
+
+  @Expose()
+  @IsOptional()
+  @IsEnum(ElementWidth)
+  @ApiPropertyOptional({
+    enum: ElementWidth,
+    description:
+      'Width of the answer box (FDPG-10 basic styles): short text, date, date range, dropdown, list with suggestions',
+  })
+  width?: ElementWidth;
+
+  @Expose()
+  @IsOptional()
+  @IsEnum(TextEmphasis)
+  @ApiPropertyOptional({
+    enum: TextEmphasis,
+    description: 'How an information or formatted text stands out (FDPG-10 basic styles). Empty: a note box.',
+  })
+  emphasis?: TextEmphasis;
+
+  @Expose()
+  @IsOptional()
   @IsBoolean()
   @ApiPropertyOptional({ default: false })
   retired?: boolean;
@@ -237,6 +279,14 @@ export class VariablesSettingsDto {
   @Type(() => LocalizedTextDto)
   @ApiPropertyOptional({ type: LocalizedTextDto })
   freeTextLabel?: LocalizedTextDto;
+
+  /** Method A and B: the optional info text behind the field's "?" (FDPG-61). */
+  @Expose()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LocalizedTextDto)
+  @ApiPropertyOptional({ type: LocalizedTextDto })
+  freeTextInfo?: LocalizedTextDto;
 
   @Expose()
   @IsOptional()
@@ -303,6 +353,20 @@ export class FormDefinitionGetDto {
 
   @ApiProperty({ type: VariablesSettingsDto })
   variables: VariablesSettingsDto;
+
+  @ApiProperty({
+    type: GuideBlockDto,
+    isArray: true,
+    description: "The data source's notes on the guide page (page 2), FDPG-6. Empty when it has none.",
+  })
+  notes: GuideBlockDto[];
+
+  @ApiProperty({
+    type: FinalCheckStatementDto,
+    isArray: true,
+    description: "The data source's statements on the final check (page 9), FDPG-6. Empty when it has none.",
+  })
+  statements: FinalCheckStatementDto[];
 
   @ApiPropertyOptional({ type: LocalizedTextDto })
   changeNote?: LocalizedTextDto;

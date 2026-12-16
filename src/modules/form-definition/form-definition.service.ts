@@ -22,6 +22,8 @@ import { checkConditions, withoutHiddenAnswers } from './utils/condition-rules.u
 import { checkElementTypes, normalizeElementType } from './utils/element-type-rules.util';
 import { checkOwnQuestions, orderElements } from './utils/own-question-rules.util';
 import { checkTypeOfUse, inSentOrder, isTypeOfUse, withTypeOfUse } from './utils/type-of-use.util';
+import { checkGuideTexts } from './utils/guide-texts-rules.util';
+import { guideBlocksDto, guideStatementsDto } from '../guide/guide-content.util';
 
 /** The field and option ids a data source's earlier drafts and versions gave out (field identity). */
 interface IKnownIdentities {
@@ -157,7 +159,7 @@ export class FormDefinitionService {
     const latestReleased = await this.formModel
       .findOne({ dataSourceKey: key, state: FormDefinitionState.Released })
       .sort({ version: -1 })
-      .select({ version: 1, variables: 1 })
+      .select({ version: 1, variables: 1, notes: 1, statements: 1 })
       .lean();
 
     const saved = await this.formModel
@@ -175,6 +177,9 @@ export class FormDefinitionService {
             state: FormDefinitionState.Draft,
             basedOnVersion: latestReleased?.version,
             ...(latestReleased?.variables ? { variables: latestReleased.variables } : {}),
+            // FDPG-6: a new draft starts with the notes and statements researchers see now.
+            ...(latestReleased?.notes ? { notes: latestReleased.notes } : {}),
+            ...(latestReleased?.statements ? { statements: latestReleased.statements } : {}),
           },
         },
         { upsert: true, new: true, lean: true },
@@ -189,6 +194,7 @@ export class FormDefinitionService {
     const draft = await this.getDraft(rawKey);
     const ownQuestions = checkOwnQuestions(draft.elements, draft.basicFields, draft.basedOnVersion != null);
     const elementTypes = checkElementTypes(draft.elements);
+    const guideTexts = checkGuideTexts(draft);
     return {
       errors: [
         ...checkBasicFields(draft.basicFields),
@@ -196,8 +202,9 @@ export class FormDefinitionService {
         ...ownQuestions.errors,
         ...elementTypes.errors,
         ...checkConditions(draft.elements),
+        ...guideTexts.errors,
       ],
-      warnings: [...ownQuestions.warnings, ...elementTypes.warnings],
+      warnings: [...ownQuestions.warnings, ...elementTypes.warnings, ...guideTexts.warnings],
     };
   }
 
@@ -335,6 +342,10 @@ export class FormDefinitionService {
         condition: element.condition
           ? { fieldId: element.condition.fieldId, optionIds: [...new Set(element.condition.optionIds ?? [])] }
           : undefined,
+        groupId: element.groupId,
+        format: element.format,
+        width: element.width,
+        emphasis: element.emphasis,
         retired: element.retired ?? false,
       };
     });
@@ -350,6 +361,8 @@ export class FormDefinitionService {
       basicFields: form.basicFields ?? [],
       elements: form.elements ?? [],
       variables: form.variables ?? {},
+      notes: guideBlocksDto(form.notes ?? []),
+      statements: guideStatementsDto(form.statements ?? []),
       changeNote: form.changeNote,
       updatedAt: form.updatedAt,
     };

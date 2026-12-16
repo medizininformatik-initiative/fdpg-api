@@ -1,7 +1,19 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import { LocalizedText, LocalizedTextSchema } from 'src/shared/schema/localized-text.schema';
-import { FormDefinitionState, FormElementType } from '../enum/form-definition.enum';
+import {
+  FinalCheckStatement,
+  FinalCheckStatementSchema,
+  GuideBlock,
+  GuideBlockSchema,
+} from 'src/modules/guide/schema/guide-version.schema';
+import {
+  ElementWidth,
+  FormDefinitionState,
+  FormElementType,
+  ShortTextFormat,
+  TextEmphasis,
+} from '../enum/form-definition.enum';
 
 export type FormDefinitionDocument = FormDefinition & Document;
 
@@ -77,7 +89,10 @@ export class FormElement {
   @Prop({ type: LocalizedTextSchema })
   help?: LocalizedText;
 
-  /** The text of an information text (FDPG-12): plain text with line breaks, never HTML. Unset for the other types. */
+  /**
+   * The text of an information text (FDPG-12): plain text with line breaks, never HTML. Of a formatted text
+   * (FDPG-10): formatted text, cleaned on save. Unset for the other types.
+   */
   @Prop({ type: LocalizedTextSchema })
   text?: LocalizedText;
 
@@ -98,6 +113,22 @@ export class FormElement {
   /** Set on a follow-up question (FDPG-11). */
   @Prop({ type: FormElementConditionSchema })
   condition?: FormElementCondition;
+
+  /** The field id of the group (FDPG-10) the element sits in, on the same page. Unset on a group itself. */
+  @Prop({ type: String })
+  groupId?: string;
+
+  /** Short text only (FDPG-10): the format checked at hand-in. Unset: any text. */
+  @Prop({ type: String, enum: Object.values(ShortTextFormat) })
+  format?: ShortTextFormat;
+
+  /** The width of the answer box (FDPG-10 basic styles). Unset: full width. */
+  @Prop({ type: String, enum: Object.values(ElementWidth) })
+  width?: ElementWidth;
+
+  /** How an information or formatted text stands out (FDPG-10 basic styles). Unset: a note box. */
+  @Prop({ type: String, enum: Object.values(TextEmphasis) })
+  emphasis?: TextEmphasis;
 
   /** Retired elements stay so old answers keep their meaning; new applications do not show them. */
   @Prop({ type: Boolean, default: false })
@@ -132,6 +163,10 @@ export class VariablesSettings {
   /** Method A: the label of "Anything else about the data you need?" when changed. */
   @Prop({ type: LocalizedTextSchema })
   freeTextLabel?: LocalizedText;
+
+  /** Method A and B: the optional info text behind the field's "?" (FDPG-61). */
+  @Prop({ type: LocalizedTextSchema })
+  freeTextInfo?: LocalizedText;
 
   /** Method A: whether the free-text field is required. Method C's "Requested data" is always required. */
   @Prop({ type: Boolean, default: false })
@@ -177,6 +212,20 @@ export class FormDefinition {
 
   @Prop({ type: VariablesSettingsSchema, default: () => ({}) })
   variables: VariablesSettings;
+
+  /**
+   * The data source's notes on the guide page (page 2), shown in its own tab next to the shared guide (FDPG-6).
+   * Kept in the form editor and released with the form version. Unset on drafts and versions stored before.
+   */
+  @Prop({ type: [GuideBlockSchema], default: undefined })
+  notes?: GuideBlock[];
+
+  /**
+   * The data source's statements on the final check (page 9), which researchers tick next to the shared ones
+   * (FDPG-6). Released with the form version. Unset on drafts and versions stored before.
+   */
+  @Prop({ type: [FinalCheckStatementSchema], default: undefined })
+  statements?: FinalCheckStatement[];
 
   @Prop({ type: LocalizedTextSchema })
   changeNote?: LocalizedText;

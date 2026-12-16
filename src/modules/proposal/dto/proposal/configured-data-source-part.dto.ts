@@ -1,6 +1,19 @@
 import { Expose, Transform, Type } from 'class-transformer';
-import { IsArray, IsInt, IsObject, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { WaveSelectionDto } from './wave-selection.dto';
+
+/** A bound on the chosen data holders of one part, so one application cannot grow without bound. */
+export const MAX_CHOSEN_DATA_HOLDERS = 200;
 
 /**
  * The part of an application that belongs to one configured data source (FDPG-7). Owner: the form track.
@@ -42,4 +55,21 @@ export class ConfiguredDataSourcePartDto {
   @ValidateNested({ each: true })
   @Type(() => WaveSelectionDto)
   waveSelections?: WaveSelectionDto[];
+
+  /**
+   * The data holders the researcher asks (FDPG-26). Absent means "All data holders". The server keeps only data
+   * holders of the data source and drops the choice where the data source has one data holder.
+   */
+  @Expose()
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_CHOSEN_DATA_HOLDERS)
+  @IsString({ each: true })
+  dataHolderIds?: string[];
+
+  /** True once the researcher has opened the data source's tab of notes on page 2 (FDPG-6). */
+  @Expose()
+  @IsOptional()
+  @IsBoolean()
+  notesOpened?: boolean;
 }

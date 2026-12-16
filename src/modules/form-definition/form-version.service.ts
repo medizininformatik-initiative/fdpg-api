@@ -20,6 +20,7 @@ import { FormVersionReleaseRequestDto } from './dto/form-version.dto';
 import { EDITABLE_FORM_STATES, FormDefinitionState } from './enum/form-definition.enum';
 import { FormDefinitionService } from './form-definition.service';
 import { FormDefinition, FormDefinitionDocument } from './schema/form-definition.schema';
+import { guideBlocksDto, guideStatementsDto } from '../guide/guide-content.util';
 
 /**
  * The state changes of a form version: "Request release", Admin's release and Admin's send-back.
@@ -203,6 +204,8 @@ export class FormVersionService {
       basicFields: form.basicFields ?? [],
       elements: form.elements ?? [],
       variables: form.variables ?? {},
+      notes: guideBlocksDto(form.notes ?? []),
+      statements: guideStatementsDto(form.statements ?? []),
       changeNote: form.changeNote,
       updatedAt: form.updatedAt,
     };

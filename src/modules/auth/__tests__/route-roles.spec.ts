@@ -72,6 +72,8 @@ describe('Route roles and DataSourceAdmin', () => {
       // FDPG-57: the page "Data holders" of a data source.
       'DataSourceHoldersController.',
       'FormDefinitionController.',
+      // FDPG-6: a data source's notes (page 2) and statements (page 9) in its form editor.
+      'FormGuideTextsController.',
       'DataDictionaryController.',
       'ConfigReleaseController.',
       'ConfigTemplateController.',
@@ -86,14 +88,19 @@ describe('Route roles and DataSourceAdmin', () => {
     ).toEqual(['GuideController.getCurrent', 'GuideController.getImage']);
   });
 
-  it('the FDPG office reaches two guarded routes, both for reading: the list and the preview (FDPG-17)', () => {
+  it('the FDPG office reaches three guarded routes, all for reading: the list and the preview (FDPG-17)', () => {
     const office = routes
       .filter((r) => r.guards.includes(DataSourceAccessGuard) && r.roles.includes(Role.FdpgMember))
       .map((r) => r.route);
-    expect(office.sort()).toEqual(['DataSourceConfigController.getAll', 'FormDefinitionController.getPreviewForms']);
+    // FDPG-6: the pictures of a data source's notes, which the preview shows on page 2.
+    expect(office.sort()).toEqual([
+      'DataSourceConfigController.getAll',
+      'FormDefinitionController.getPreviewForms',
+      'FormGuideTextsController.getImage',
+    ]);
   });
 
-  it('every route that names DataSourceAdmin runs the data-source access guard, except four that read', () => {
+  it('every route that names DataSourceAdmin runs the data-source access guard, except five that read', () => {
     const unguarded = routes
       .filter((r) => r.roles.includes(Role.DataSourceAdmin))
       .filter((r) => !r.guards.includes(DataSourceAccessGuard))
@@ -103,6 +110,8 @@ describe('Route roles and DataSourceAdmin', () => {
     expect(unguarded.sort()).toEqual([
       'FormDefinitionController.getBasicFields',
       'FormDefinitionController.getReleasedVersion',
+      // FDPG-6: a picture of a released version's notes is read as the released version is.
+      'FormGuideTextsController.getReleasedImage',
       'GuideController.getCurrent',
       'GuideController.getImage',
     ]);
@@ -174,6 +183,22 @@ describe('Route roles and DataSourceAdmin', () => {
       expect(find(route)?.guards).toContain(DataSourceAccessGuard);
     }
     expect(rolesOf('OfferedTemplateController.getGuidanceImage')).toEqual([...APPLICATION_ROLES].sort());
+  });
+
+  // FDPG-6: a data source's notes and statements are written as its form is; the pictures of a released version's
+  // notes are read as the released version is.
+  it("a data source's notes and statements follow the roles of its form", () => {
+    const find = (route: string) => routes.find((r) => r.route === route);
+    const rolesOf = (route: string) => find(route)?.roles.slice().sort();
+    for (const route of ['FormGuideTextsController.save', 'FormGuideTextsController.uploadImage']) {
+      expect(rolesOf(route)).toEqual([Role.Admin, Role.DataSourceAdmin]);
+      expect(find(route)?.guards).toContain(DataSourceAccessGuard);
+    }
+    expect(rolesOf('FormGuideTextsController.getImage')).toEqual([Role.Admin, Role.DataSourceAdmin, Role.FdpgMember]);
+    expect(find('FormGuideTextsController.getImage')?.guards).toContain(DataSourceAccessGuard);
+    expect(rolesOf('FormGuideTextsController.getReleasedImage')).toEqual(
+      rolesOf('FormDefinitionController.getReleasedVersion'),
+    );
   });
 
   it('only Admin reads a Hub record by its external identifier, pending and withdrawn ones included (S11)', () => {

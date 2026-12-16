@@ -4,6 +4,11 @@ export enum TextImageKind {
   Guide = 'GUIDE',
   /** A picture of a Method A data source's guidance for researchers (page 3). */
   VariableGuidance = 'VARIABLE_GUIDANCE',
+  /**
+   * A picture of a data source's notes on the guide page (page 2), kept in its form editor (FDPG-6). Researchers see
+   * it once a released form version shows it.
+   */
+  FormNotes = 'FORM_NOTES',
 }
 
 /** Limits of the pictures, checked on the server. */

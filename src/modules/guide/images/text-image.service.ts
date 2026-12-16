@@ -26,11 +26,14 @@ export interface TextImageFile {
 const BLOB_PREFIX: Record<TextImageKind, string> = {
   [TextImageKind.Guide]: 'guide/images',
   [TextImageKind.VariableGuidance]: 'data-source-configs/guidance-images',
+  [TextImageKind.FormNotes]: 'form-definitions/notes-images',
 };
 
 const PURPOSE: Record<TextImageKind, ConfigUpload> = {
   [TextImageKind.Guide]: ConfigUpload.GuideImage,
   [TextImageKind.VariableGuidance]: ConfigUpload.GuidanceImage,
+  // A data source's notes are part of the guide page: the same upload rules as the shared guide's pictures.
+  [TextImageKind.FormNotes]: ConfigUpload.GuideImage,
 };
 
 /**

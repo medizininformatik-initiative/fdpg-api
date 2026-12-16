@@ -95,6 +95,20 @@ export class ConfiguredDataSourcePart {
   /** Method B only: the variables chosen per wave (FDPG-32). Absent on other data sources and on old applications. */
   @Prop({ type: [WaveSelectionSchema], default: undefined })
   waveSelections?: WaveSelection[];
+
+  /**
+   * The data holders the researcher asks, for a data source with more than one (FDPG-26). Absent means "All data
+   * holders", the default, as for MII's locations; absent on old applications too, so none needs a migration.
+   */
+  @Prop({ type: [String], default: undefined })
+  dataHolderIds?: string[];
+
+  /**
+   * True once the researcher has opened the data source's tab of notes on page 2 (FDPG-6), shown as "Opened".
+   * Absent before, and on old applications.
+   */
+  @Prop({ type: Boolean })
+  notesOpened?: boolean;
 }
 
 export const ConfiguredDataSourcePartSchema = SchemaFactory.createForClass(ConfiguredDataSourcePart);

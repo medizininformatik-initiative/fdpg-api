@@ -55,7 +55,7 @@ export const refuseConfiguredHandInOutsidePageNine = (
 
 /**
  * Stores the statements confirmed at this hand-in with the application version the hand-in created. Call it after
- * the status effects, which raise the version. Nothing is stored while no statements are released.
+ * the status effects, which raise the version. Nothing is stored while there were no statements to confirm.
  */
 export const addFinalCheckConfirmation = (
   proposal: Proposal,
@@ -69,8 +69,10 @@ export const addFinalCheckConfirmation = (
     ...(proposal.finalCheckConfirmations ?? []),
     {
       proposalVersion: { mayor: proposal.version.mayor, minor: proposal.version.minor },
-      guideVersion: confirmed.guideVersion,
+      ...(confirmed.guideVersion !== undefined ? { guideVersion: confirmed.guideVersion } : {}),
       statements: confirmed.statements,
+      // FDPG-6: the statements of each chosen data source, from the form version the application holds.
+      ...(confirmed.dataSources?.length ? { dataSources: confirmed.dataSources } : {}),
       confirmedAt: new Date(),
       confirmedBy: user.userId,
     },

@@ -15,6 +15,23 @@ export class ConfirmedStatement {
 
 export const ConfirmedStatementSchema = SchemaFactory.createForClass(ConfirmedStatement);
 
+/** The statements of one chosen data source, as its form version worded them (FDPG-6). */
+@Schema({ _id: false })
+export class ConfirmedDataSourceStatements {
+  /** The data source's key, named `key` as in the configured part (`ConfiguredDataSourcePart`). */
+  @Prop({ type: String, required: true })
+  key: string;
+
+  /** The released form version the application holds, whose statements were shown. */
+  @Prop({ type: Number, required: true })
+  formVersion: number;
+
+  @Prop({ type: [ConfirmedStatementSchema], default: [] })
+  statements: ConfirmedStatement[];
+}
+
+export const ConfirmedDataSourceStatementsSchema = SchemaFactory.createForClass(ConfirmedDataSourceStatements);
+
 /**
  * The final-check statements confirmed at one hand-in of an application to a configured data source (FDPG-6).
  * Every hand-in adds one entry; an entry never changes.
@@ -25,12 +42,20 @@ export class FinalCheckConfirmation {
   @Prop({ type: VersionSchema, required: true })
   proposalVersion: Version;
 
-  /** The released version of the guide page and statements shown on page 9. */
-  @Prop({ type: Number, required: true })
-  guideVersion: number;
+  /**
+   * The released version of the shared guide page and statements shown on page 9. Empty when none was released and
+   * only data sources' statements were confirmed.
+   */
+  @Prop({ type: Number })
+  guideVersion?: number;
 
+  /** The shared statements. */
   @Prop({ type: [ConfirmedStatementSchema], default: [] })
   statements: ConfirmedStatement[];
+
+  /** The statements of each chosen data source that has some (FDPG-6). Absent on entries stored before. */
+  @Prop({ type: [ConfirmedDataSourceStatementsSchema], default: undefined })
+  dataSources?: ConfirmedDataSourceStatements[];
 
   @Prop({ type: Date, required: true })
   confirmedAt: Date;

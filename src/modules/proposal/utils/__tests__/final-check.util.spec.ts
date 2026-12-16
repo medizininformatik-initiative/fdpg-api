@@ -80,7 +80,11 @@ describe('final-check.util (FDPG-6)', () => {
   });
 
   describe('addFinalCheckConfirmation', () => {
-    const confirmed = { guideVersion: 2, statements: [{ statementId: 's', text: { en: '<p>Yes</p>' } }] };
+    const confirmed = {
+      guideVersion: 2,
+      statements: [{ statementId: 's', text: { en: '<p>Yes</p>' } }],
+      dataSources: [],
+    };
 
     it('adds one entry with the application version and the researcher', () => {
       const proposal = { version: { mayor: 2, minor: 0 } } as Proposal;
@@ -96,6 +100,24 @@ describe('final-check.util (FDPG-6)', () => {
           confirmedBy: 'r-1',
         },
         expect.objectContaining({ guideVersion: 3 }),
+      ]);
+    });
+
+    it("stores each data source's statements with its form version, and no guide version when none is released", () => {
+      const proposal = { version: { mayor: 0, minor: 1 } } as Proposal;
+      const dataSources = [
+        { key: 'GEMTEX', formVersion: 3, statements: [{ statementId: 'd', text: { en: 'I agree' } }] },
+      ];
+      addFinalCheckConfirmation(proposal, { statements: [], dataSources }, { userId: 'r-1' });
+
+      expect(proposal.finalCheckConfirmations).toEqual([
+        {
+          proposalVersion: { mayor: 0, minor: 1 },
+          statements: [],
+          dataSources,
+          confirmedAt: expect.any(Date),
+          confirmedBy: 'r-1',
+        },
       ]);
     });
 
