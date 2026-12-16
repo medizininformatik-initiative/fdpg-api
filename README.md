@@ -51,6 +51,57 @@ suppression switches - has a working default in `.env`.
 `ENV` selects the runtime profile. Any value other than `production` enables Swagger UI and
 Mongoose query debugging.
 
+## File upload security
+
+Two independent checks run over every uploaded file. Both are described in full in
+[`docs/file-upload-security.md`](docs/file-upload-security.md).
+
+### Content type check
+
+The API reads the first 4100 bytes of an upload, works out what the file actually is, and compares
+that with the type the client declared. Where the signature settles nothing, a content probe looks
+inside the file. `UPLOAD_TYPE_CHECK_MODE` decides what a contradiction costs:
+
+- `observe`, the default - the contradiction is logged and the file is stored as before.
+- `enforce` - the file is refused with `400-021` (`UploadContentTypeMismatch`) and not written.
+
+Any other value, in any letter case, observes, so a typo can never make an upload path start
+refusing files. The mode applies to **every upload path at once**; there is no per-path setting. A
+detector failure never blocks an upload, and a passing check says only that the bytes carry the
+signature the declared type implies - it is not a safety guarantee.
+
+The detector is loaded through `load-esm`, which the unit tests mock. A smoke script exercises the
+real loader against the installed dependency:
+
+```bash
+node scripts/content-type-detection-smoke.js
+```
+
+### Malware scanning
+
+Every file a client uploads is streamed to ClamAV before anything is written. An infected file is
+refused and not stored, on every path and in every configuration. Six variables configure the
+scanner, plus the shared upload size limit; the names and defaults are the contract with deployment
+tooling.
+
+- `AV_ENABLED` (default `false`) - scanning stays off until an environment turns it on. With it
+  off, files are stored and recorded as not scanned.
+- `AV_HOST` (default `clamav`) - depends on where the API runs, not on where ClamAV runs. An API in
+  a container on the Compose network resolves the service name; an API on the host reaches the
+  published port as `127.0.0.1`.
+- `AV_PORT` (default `3310`) - the clamd TCP port.
+- `AV_TIMEOUT_MS` (default `30000`) - the deadline for one complete scan exchange.
+- `AV_FAIL_OPEN_PROPOSAL_UPLOADS` (default `true`) - what an unreachable scanner does to an upload
+  made against a proposal. Kept, and recorded as not scanned.
+- `AV_FAIL_OPEN_CONFIGURATION_UPLOADS` (default `false`) - the same for an upload that configures
+  the platform. Refused.
+- `UPLOAD_MAX_FILE_SIZE` (default `24000000`) - applied again at the scan gate, and must stay
+  strictly below the daemon's `StreamMaxLength`.
+
+Parsing is strict. Booleans accept only `true` and `false`, case-insensitively, and integers only
+plain decimal. A value that is present but unusable fails startup naming the variable rather than
+falling back to the default. Changing any of them needs a restart, not a release.
+
 ## Running the API
 
 ```bash
