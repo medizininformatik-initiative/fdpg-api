@@ -172,15 +172,17 @@ export class DataSourceConfigController {
   }
 
   @Get(':key/readiness')
-  @DataSourceAccess(Role.Admin)
+  @DataSourceAccess(Role.Admin, Role.DataSourceAdmin)
   @ApiParam({ name: 'key', example: 'GEMTEX' })
   @ApiOperation({
     summary: '"Before researchers see it": the four steps and their state',
     description:
-      'Admin only. A DataSourceAdmin with access, the released template or data dictionary (Method C needs none), ' +
-      'the first released form version, and "Active". The account step is UNKNOWN when Keycloak cannot be read.',
+      'Admin, or a DataSourceAdmin with the key in the account\'s assignedDataSources (the start page "My data ' +
+      'source", FDPG-13). A DataSourceAdmin with access, the released template or data dictionary (Method C needs ' +
+      'none), the first released form version, and "Active". The account step is UNKNOWN when Keycloak cannot be read.',
   })
   @ApiOkResponse({ type: DataSourceReadinessDto })
+  @ApiForbiddenResponse({ description: 'MII, or a key that is not assigned to the account' })
   @ApiNotFoundResponse({ description: 'No record with this key' })
   async getReadiness(@Param('key') rawKey: string): Promise<DataSourceReadinessDto> {
     return this.dataSourceConfigService.getReadiness(rawKey);

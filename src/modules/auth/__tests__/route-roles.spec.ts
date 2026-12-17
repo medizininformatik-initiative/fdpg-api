@@ -162,14 +162,20 @@ describe('Route roles and DataSourceAdmin', () => {
     }
   });
 
-  it('Admin alone imports data holders, reads the readiness and decides on a withdrawn record (FDPG-26)', () => {
+  it('Admin alone imports data holders and decides on a withdrawn record (FDPG-26)', () => {
     const rolesOf = (route: string) => routes.find((r) => r.route === route)?.roles;
     expect(rolesOf('DataHolderController.import')).toEqual([Role.Admin]);
-    expect(rolesOf('DataSourceConfigController.getReadiness')).toEqual([Role.Admin]);
     expect(rolesOf('DataSourceConfigController.decideWithdrawn')).toEqual([Role.Admin]);
     expect(routes.find((r) => r.route === 'DataSourceConfigController.decideWithdrawn')?.guards).toContain(
       DataSourceAccessGuard,
     );
+  });
+
+  // FDPG-13: the start page "My data source" shows the DataSourceAdmin the readiness of an assigned data source.
+  it('the readiness of a data source: Admin and its DataSourceAdmin, behind the access guard (FDPG-26, FDPG-13)', () => {
+    const route = routes.find((r) => r.route === 'DataSourceConfigController.getReadiness');
+    expect(route?.roles.slice().sort()).toEqual([Role.Admin, Role.DataSourceAdmin].sort());
+    expect(route?.guards).toContain(DataSourceAccessGuard);
   });
 
   // FDPG-6 and FDPG-28: a picture is uploaded by the roles that edit its text and read as its text is read.

@@ -2,6 +2,7 @@ import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from 'src/shared/enums/role.enum';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
+import { DataSourceConfigController } from 'src/modules/data-source-config/data-source-config.controller';
 import { DataSourceAccessGuard } from '../guards/data-source-access.guard';
 
 describe('DataSourceAccessGuard', () => {
@@ -114,6 +115,41 @@ describe('DataSourceAccessGuard', () => {
     it('is refused on every other route', () => {
       reflector.getAllAndOverride.mockReturnValue([Role.DataSourceAdmin, Role.Admin]);
       expect(() => guard.canActivate(contextFor(office, { key: 'GEMTEX' }))).toThrow(ForbiddenException);
+    });
+  });
+
+  // FDPG-13: the readiness route, read with its own decorator metadata, as Nest reads it.
+  describe('the readiness of a data source (GET :key/readiness)', () => {
+    const realGuard = new DataSourceAccessGuard(new Reflector());
+    const readinessContext = (user: Partial<IRequestUser>, key: string) =>
+      ({
+        getHandler: () => DataSourceConfigController.prototype.getReadiness,
+        getClass: () => DataSourceConfigController,
+        switchToHttp: () => ({ getRequest: () => ({ user, params: { key } }) }),
+      }) as unknown as ExecutionContext;
+
+    it("lets a DataSourceAdmin read an assigned data source's readiness", () => {
+      expect(realGuard.canActivate(readinessContext(dataSourceAdmin(['GEMTEX']), 'GEMTEX'))).toBe(true);
+    });
+
+    it("refuses a DataSourceAdmin another data source's readiness", () => {
+      expect(() => realGuard.canActivate(readinessContext(dataSourceAdmin(['GEMTEX']), 'DIFE'))).toThrow(
+        'Data source DIFE is not assigned to this account',
+      );
+    });
+
+    it('refuses MII and a DataSourceAdmin without keys', () => {
+      expect(() => realGuard.canActivate(readinessContext(dataSourceAdmin(['MII']), 'MII'))).toThrow(ForbiddenException);
+      expect(() => realGuard.canActivate(readinessContext(dataSourceAdmin([]), 'GEMTEX'))).toThrow(ForbiddenException);
+    });
+
+    it('still lets Admin read every data source, and refuses the FDPG office and researchers', () => {
+      const admin = { roles: [Role.Admin], singleKnownRole: Role.Admin, dataSourceKeys: [] };
+      expect(realGuard.canActivate(readinessContext(admin, 'DIFE'))).toBe(true);
+      const office = { roles: [Role.FdpgMember], singleKnownRole: Role.FdpgMember, dataSourceKeys: [] };
+      expect(() => realGuard.canActivate(readinessContext(office, 'GEMTEX'))).toThrow(ForbiddenException);
+      const researcher = { roles: [Role.Researcher], singleKnownRole: Role.Researcher, dataSourceKeys: ['GEMTEX'] };
+      expect(() => realGuard.canActivate(readinessContext(researcher, 'GEMTEX'))).toThrow(ForbiddenException);
     });
   });
 
