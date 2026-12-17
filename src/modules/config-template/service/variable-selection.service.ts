@@ -62,7 +62,7 @@ export class VariableSelectionService {
   async find(proposalId: string, rawKey: string, user: IRequestUser): Promise<VariableSelectionDto> {
     const proposal = await this.proposalCrudService.findDocument(proposalId, user);
     const part = this.partOf(proposal, rawKey);
-    return this.toDto(part);
+    return this.toDto(part.key, part.variableFile);
   }
 
   /**
@@ -125,7 +125,7 @@ export class VariableSelectionService {
     }
     await this.removeBlob(replaced.previous?.blobName);
 
-    return this.toDto({ ...part, variableFile }, template);
+    return this.toDto(part.key, variableFile, template);
   }
 
   /** The marked file the application holds, as the researcher uploaded it. */
@@ -158,7 +158,7 @@ export class VariableSelectionService {
       throw new ConflictException('The application changed in the meantime; nothing was removed');
     }
     await this.removeBlob(removed.previous?.blobName);
-    return this.toDto({ ...part, variableFile: undefined });
+    return this.toDto(part.key, undefined);
   }
 
   /**
@@ -234,23 +234,30 @@ export class VariableSelectionService {
   /**
    * A file made from an older template version is kept and only marked as out of date. A new template version
    * never invalidates an application's file; the warning is the researcher's to act on.
+   *
+   * Takes the key and the file, never a copy of the part: the part is a Mongoose subdocument, and a spread copy
+   * of one keeps none of its fields, so the key would be lost and the released template not found.
    */
-  private async toDto(part: ConfiguredDataSourcePart, known?: OfferedTemplateDto): Promise<VariableSelectionDto> {
-    const template = known ?? (await this.configTemplateService.findReleased(part.key));
-    const file: VariableFileDto | undefined = part.variableFile
+  private async toDto(
+    key: string,
+    variableFile: ConfiguredVariableFile | undefined,
+    known?: OfferedTemplateDto,
+  ): Promise<VariableSelectionDto> {
+    const template = known ?? (await this.configTemplateService.findReleased(key));
+    const file: VariableFileDto | undefined = variableFile
       ? {
-          fileName: part.variableFile.fileName,
-          fileSize: part.variableFile.fileSize,
-          mimetype: part.variableFile.mimetype,
-          templateVersion: part.variableFile.templateVersion,
-          uploadedAt: part.variableFile.uploadedAt,
-          markedCount: part.variableFile.markedCount,
-          markedRows: part.variableFile.markedRows,
-          scanned: part.variableFile.unscanned === false,
+          fileName: variableFile.fileName,
+          fileSize: variableFile.fileSize,
+          mimetype: variableFile.mimetype,
+          templateVersion: variableFile.templateVersion,
+          uploadedAt: variableFile.uploadedAt,
+          markedCount: variableFile.markedCount,
+          markedRows: variableFile.markedRows,
+          scanned: variableFile.unscanned === false,
         }
       : undefined;
     return {
-      key: part.key,
+      key,
       template,
       file,
       outdated: Boolean(file && template && file.templateVersion < template.version),

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { model, Schema } from 'mongoose';
 import { ValidationException } from 'src/exceptions/validation/validation.exception';
 import { ProposalStatus } from 'src/modules/proposal/enums/proposal-status.enum';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
@@ -310,6 +311,54 @@ describe('VariableSelectionService', () => {
       ProposalStatus.Rework,
     ]);
     expect(document.save).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The proposal module hands over a Mongoose document, whose parts are subdocuments. A spread copy of a
+   * subdocument keeps none of its fields, so these tests use real subdocuments, not plain objects.
+   */
+  describe('with the parts as Mongoose subdocuments', () => {
+    const SpecProposal = model(
+      'VariableSelectionSpecProposal',
+      new Schema({
+        status: String,
+        configuredDataSources: [
+          new Schema({ key: String, variableFile: { type: Object } }, { _id: false, minimize: false }),
+        ],
+      }),
+    );
+    const documentWith = (variableFile?: ReturnType<typeof markedFile>) => {
+      proposalCrudService.replaceVariableFile.mockResolvedValue({ previous: variableFile });
+      return new SpecProposal({
+        status: ProposalStatus.Draft,
+        configuredDataSources: [{ key: 'GEMTEX', variableFile }],
+      });
+    };
+
+    it('still shows the released template after the file is removed', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(documentWith(markedFile()));
+
+      const page = await service.remove(PROPOSAL_ID, 'GEMTEX', USER);
+
+      expect(configTemplateService.findReleased).toHaveBeenCalledWith('GEMTEX');
+      expect([page.key, page.template?.version, page.file]).toEqual(['GEMTEX', 2, undefined]);
+    });
+
+    it('names the data source in the answer to an upload', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(documentWith());
+
+      const page = await service.upload(PROPOSAL_ID, 'GEMTEX', uploaded(), USER);
+
+      expect([page.key, page.template?.version, page.file?.fileName]).toEqual(['GEMTEX', 2, 'marked.csv']);
+    });
+
+    it('shows the template and the file the application holds', async () => {
+      proposalCrudService.findDocument.mockResolvedValue(documentWith(markedFile()));
+
+      const page = await service.find(PROPOSAL_ID, 'GEMTEX', USER);
+
+      expect([page.key, page.template?.version, page.file?.fileName]).toEqual(['GEMTEX', 2, 'marked.xlsx']);
+    });
   });
 
   it('removes nothing when the application left the editable statuses meanwhile', async () => {
