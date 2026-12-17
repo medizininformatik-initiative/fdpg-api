@@ -12,6 +12,7 @@ import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { sanitizeForLog } from 'src/shared/utils/sanitize-for-log.util';
 import { detectTextImageType } from './image-signature.util';
+import { sanitizeSvg } from './svg-sanitize.util';
 import { TextImageUploadedDto } from './text-image.dto';
 import { TextImageErrorCode, TextImageKind } from './text-image.enum';
 import { TextImage, TextImageDocument } from './text-image.schema';
@@ -21,6 +22,13 @@ export interface TextImageFile {
   buffer: Buffer;
   mimetype: SupportedMimetype;
 }
+
+/** The file extension of the stored object's name, per detected type. */
+const EXTENSION: Record<SupportedMimetype.Png | SupportedMimetype.Jpeg | SupportedMimetype.Svg, string> = {
+  [SupportedMimetype.Png]: 'png',
+  [SupportedMimetype.Jpeg]: 'jpg',
+  [SupportedMimetype.Svg]: 'svg',
+};
 
 /** Where the files lie in the private bucket. The path carries the picture's own id, never a name a user gave. */
 const BLOB_PREFIX: Record<TextImageKind, string> = {
@@ -40,9 +48,11 @@ const PURPOSE: Record<TextImageKind, ConfigUpload> = {
  * The pictures of the guide page (FDPG-6) and of the guidance for researchers (FDPG-28). The routes check who may
  * upload and read; this service checks the file, stores it and finds it again.
  *
- * A picture is accepted only as PNG or JPEG, read from its first bytes, and only up to 2 MB. The upload then goes
- * through the shared check and the scan gate of the storage service like every other upload; while scanning is off
- * the file is stored and recorded as not scanned (PHASE1-RULES decision 11).
+ * A picture is accepted only as PNG, JPEG or SVG, read from its content, and only up to 2 MB. An SVG is stored only
+ * after everything that could run or load something is removed from it (`sanitizeSvg`), because uploads are not
+ * scanned while the antivirus is off (user decision, 17 December 2026). The upload then goes through the shared
+ * check and the scan gate of the storage service like every other upload; while scanning is off the file is stored
+ * and recorded as not scanned (PHASE1-RULES decision 11).
  */
 @Injectable()
 export class TextImageService {
@@ -67,16 +77,21 @@ export class TextImageService {
       throw new PayloadTooLargeException(`A picture may be at most ${MAX_TEXT_IMAGE_BYTES} bytes`);
     }
     const mimetype = detectTextImageType(file.buffer);
-    if (!mimetype) {
+    // An SVG is stored only in its cleaned form. Should cleaning fail, the file is refused like any unknown type.
+    const buffer = mimetype === SupportedMimetype.Svg ? sanitizeSvg(file.buffer) : file.buffer;
+    if (!mimetype || !buffer) {
       this.logger.warn({ event: 'text-image-refused', kind, declared: sanitizeForLog(file.mimetype) });
       throw new ValidationException([
         new ValidationErrorInfo({
           constraint: 'textImageType',
-          message: 'Only PNG and JPEG pictures are accepted.',
+          message: 'Only PNG, JPEG and SVG pictures are accepted.',
           property: 'file',
           code: BadRequestError.UploadMimetypeNotSupported,
         }),
       ]);
+    }
+    if (buffer !== file.buffer && buffer.length !== file.buffer.length) {
+      this.logger.log({ event: 'text-image-svg-cleaned', kind, removedBytes: file.buffer.length - buffer.length });
     }
 
     const imageId = uuidv4();
@@ -85,8 +100,10 @@ export class TextImageService {
     // real type and the stored object carries it.
     const checked = {
       ...file,
+      buffer,
+      size: buffer.length,
       mimetype,
-      originalname: `${imageId}.${mimetype === SupportedMimetype.Png ? 'png' : 'jpg'}`,
+      originalname: `${imageId}.${EXTENSION[mimetype]}`,
     };
     const scan = await this.storageService.uploadFile(blobName, checked, user, PURPOSE[kind]);
 
@@ -96,11 +113,11 @@ export class TextImageService {
       ...(dataSourceKey ? { dataSourceKey } : {}),
       blobName,
       mimetype,
-      size: file.buffer.length,
+      size: buffer.length,
       uploadedBy: user.userId,
       scanned: scan?.scanned ?? false,
     });
-    return { imageId, mimetype, size: file.buffer.length };
+    return { imageId, mimetype, size: buffer.length };
   }
 
   /** The ids among `imageIds` that are pictures of this kind (and of this data source, for the guidance). */

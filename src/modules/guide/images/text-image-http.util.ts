@@ -15,14 +15,15 @@ export const textImageMulterOptions = (): MulterOptions => ({
 });
 
 /**
- * The headers a picture is served with: the type stored at upload (PNG or JPEG, read from the bytes), shown in
- * place, never sniffed into another type, and sandboxed should a browser open it on its own.
+ * The headers every picture route sends, for every picture type: the type stored at upload (PNG, JPEG or SVG, read
+ * from the content), shown in place, never sniffed into another type, and sandboxed should a browser open it on its
+ * own. The policy lets a cleaned SVG keep its inline styles and nothing else: no script, no request, no frame.
  */
 export const TEXT_IMAGE_RESPONSE_HEADERS = (mimetype: string): Record<string, string> => ({
   'Content-Type': mimetype,
   'Content-Disposition': 'inline',
   'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': "default-src 'none'; sandbox",
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
   'Cache-Control': 'private, max-age=300',
 });
 

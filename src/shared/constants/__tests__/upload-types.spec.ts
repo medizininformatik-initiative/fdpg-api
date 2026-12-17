@@ -44,9 +44,10 @@ describe('upload types', () => {
     expect(IMAGE_UPLOAD_MIMETYPES).toContain(SupportedMimetype.Svg);
   });
 
-  // FDPG-6 and FDPG-28: SVG can carry script, and nothing scans the files while scanning is off.
-  it('takes only PNG and JPEG for the pictures of the guide and the guidance, never SVG', () => {
-    expect(TEXT_IMAGE_UPLOAD_MIMETYPES).toEqual([SupportedMimetype.Png, SupportedMimetype.Jpeg]);
+  // FDPG-6 and FDPG-28: SVG is accepted and cleaned before it is stored (user decision, 17 December 2026).
+  it('takes PNG, JPEG and SVG for the pictures of the guide and the guidance, never GIF', () => {
+    expect(TEXT_IMAGE_UPLOAD_MIMETYPES).toEqual([SupportedMimetype.Png, SupportedMimetype.Jpeg, SupportedMimetype.Svg]);
+    expect(TEXT_IMAGE_UPLOAD_MIMETYPES).not.toContain(SupportedMimetype.Gif);
     expect(UPLOAD_ALLOWED_MIMETYPES[ConfigUpload.GuideImage]).toBe(TEXT_IMAGE_UPLOAD_MIMETYPES);
     expect(UPLOAD_ALLOWED_MIMETYPES[ConfigUpload.GuidanceImage]).toBe(TEXT_IMAGE_UPLOAD_MIMETYPES);
   });

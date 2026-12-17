@@ -191,10 +191,11 @@ These apply to the Phase 1 delivery A build (December 2026).
 
 - Upload scanning is off unless an environment sets `AV_ENABLED=true` (see "Malware scanning").
   With it off, files are stored and recorded as not scanned.
-- Pictures in the guide page, in a data source's notes and in the template guidance must be PNG or
-  JPEG, at most 2 MB. The type is read from the file's first bytes, not from its name. SVG is
-  refused, because it can carry script and uploads are not scanned. Turning scanning on does not
-  change this rule.
+- Pictures in the guide page, in a data source's notes and in the template guidance must be PNG,
+  JPEG or SVG, at most 2 MB. The type is read from the file's content, not from its name. SVG is
+  accepted and sanitized: before it is stored, its script, event handlers, external references and
+  active styles are removed, and every picture is served with a sandboxing
+  Content-Security-Policy. Uploads are still not scanned (`AV_ENABLED=false`).
 - Pictures are not printed in the PDF. The PDF shows the confirmed final-check statements, not the
   guide page or the notes.
 - A picture that is uploaded but never saved into a guide draft, notes or guidance stays in storage

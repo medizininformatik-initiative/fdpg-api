@@ -55,6 +55,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.2",
     "dotenv": "^17.2.0",
+    "fast-xml-parser": "^5.3.6",
     "file-type": "21.3.2",
     "html-to-text": "^9.0.5",
     "jszip": "^3.10.1",

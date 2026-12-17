@@ -112,12 +112,13 @@ export class ConfigTemplateController {
   @ApiOperation({
     summary: 'Uploads a picture for the guidance for researchers (FDPG-28)',
     description:
-      'PNG or JPEG only, read from the first bytes of the file; SVG and every other type are refused. At most 2 MB. ' +
+      'PNG, JPEG or SVG, read from the content of the file; every other type is refused. An SVG is stored without ' +
+      'script, event handlers or external references. At most 2 MB. ' +
       'The picture shows on page 3 once the guidance is saved with it. While scanning is off the file is stored and ' +
       'recorded as not scanned.',
   })
   @ApiCreatedResponse({ type: TextImageUploadedDto })
-  @ApiBadRequestResponse({ description: 'No file, or not a PNG or JPEG picture' })
+  @ApiBadRequestResponse({ description: 'No file, or not a PNG, JPEG or SVG picture' })
   @ApiPayloadTooLargeResponse({ description: 'The file is larger than 2 MB' })
   @ApiForbiddenResponse({ description: 'MII, or a key that is not assigned to the account' })
   async uploadGuidanceImage(
@@ -133,7 +134,7 @@ export class ConfigTemplateController {
   @ApiParam({ name: 'key', example: 'GEMTEX' })
   @ApiParam({ name: 'imageId' })
   @ApiOperation({ summary: 'A picture uploaded for the guidance, saved or not, for the editor' })
-  @ApiOkResponse({ description: 'The picture, as PNG or JPEG' })
+  @ApiOkResponse({ description: 'The picture, as PNG, JPEG or SVG' })
   @ApiNotFoundResponse({ description: 'No such picture for this data source' })
   async getGuidanceImage(
     @Param('key') key: string,

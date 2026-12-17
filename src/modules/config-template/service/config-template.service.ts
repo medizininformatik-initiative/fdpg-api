@@ -116,8 +116,8 @@ export class ConfigTemplateService {
   }
 
   /**
-   * Uploads a picture for the guidance (FDPG-28). It shows on page 3 once the guidance is saved with it. PNG or JPEG
-   * only, read from the bytes, at most 2 MB.
+   * Uploads a picture for the guidance (FDPG-28). It shows on page 3 once the guidance is saved with it. PNG, JPEG
+   * or SVG, read from the content, at most 2 MB; an SVG is cleaned before it is stored.
    */
   async uploadGuidanceImage(
     rawKey: string,

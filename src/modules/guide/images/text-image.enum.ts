@@ -21,7 +21,7 @@ export const TEXT_IMAGE_LIMITS = {
 
 /** Why an upload of a picture is refused. */
 export enum TextImageErrorCode {
-  /** The file is neither PNG nor JPEG by its first bytes, whatever its name or declared type says. */
+  /** The file is not PNG or JPEG by its first bytes, nor an SVG document, whatever its name or declared type says. */
   UnsupportedType = 'TEXT_IMAGE_UNSUPPORTED_TYPE',
   /** No file in the request. */
   NoFile = 'TEXT_IMAGE_NO_FILE',

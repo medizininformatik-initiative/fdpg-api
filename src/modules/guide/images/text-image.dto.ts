@@ -9,7 +9,7 @@ export class TextImageUploadedDto {
   @ApiProperty()
   imageId: string;
 
-  @ApiProperty({ enum: [SupportedMimetype.Png, SupportedMimetype.Jpeg] })
+  @ApiProperty({ enum: [SupportedMimetype.Png, SupportedMimetype.Jpeg, SupportedMimetype.Svg] })
   mimetype: SupportedMimetype;
 
   @ApiProperty({ description: 'Bytes' })

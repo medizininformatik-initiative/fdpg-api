@@ -1,17 +1,24 @@
-import { BadRequestException, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, PayloadTooLargeException, StreamableFile } from '@nestjs/common';
 import { ValidationException } from 'src/exceptions/validation/validation.exception';
 import { SupportedMimetype } from 'src/modules/proposal/enums/supported-mime-type.enum';
 import { MAX_TEXT_IMAGE_BYTES } from 'src/shared/constants/upload-types';
 import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
 import { detectTextImageType } from '../image-signature.util';
-import { TEXT_IMAGE_RESPONSE_HEADERS, textImageMulterOptions } from '../text-image-http.util';
+import { TEXT_IMAGE_RESPONSE_HEADERS, textImageMulterOptions, textImageResponse } from '../text-image-http.util';
 import { TextImageKind } from '../text-image.enum';
 import { TextImageService } from '../text-image.service';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 2)]);
-const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script></svg>');
+const SVG = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/></svg>',
+);
 const SVG_WITH_DECLARATION = Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>');
+const SVG_WITH_SCRIPT = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><circle r="1"/></svg>',
+);
+/** Text named `.svg` that is not XML. */
+const NOT_XML = Buffer.from('<svg this is not xml');
 const GIF = Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1');
 /** A Windows program: "MZ", then the DOS stub. */
 const EXE = Buffer.concat([Buffer.from('MZ\x90\x00\x03\x00\x00\x00', 'latin1'), Buffer.alloc(64)]);
@@ -28,9 +35,14 @@ describe('detectTextImageType (FDPG-6, FDPG-28)', () => {
     expect(detectTextImageType(JPEG)).toBe(SupportedMimetype.Jpeg);
   });
 
+  it('reads SVG from the whole file, with or without an XML declaration', () => {
+    expect(detectTextImageType(SVG)).toBe(SupportedMimetype.Svg);
+    expect(detectTextImageType(SVG_WITH_DECLARATION)).toBe(SupportedMimetype.Svg);
+    expect(detectTextImageType(SVG_WITH_SCRIPT)).toBe(SupportedMimetype.Svg);
+  });
+
   it.each([
-    ['SVG', SVG],
-    ['SVG with an XML declaration', SVG_WITH_DECLARATION],
+    ['text that is not XML', NOT_XML],
     ['GIF', GIF],
     ['a Windows program', EXE],
     ['HTML', HTML],
@@ -77,6 +89,45 @@ describe('TextImageService', () => {
       );
     });
 
+    it('accepts an SVG and stores it under an .svg name', async () => {
+      const result = await service.store(TextImageKind.Guide, upload(SVG, 'drawing.svg', SupportedMimetype.Svg), USER);
+
+      expect(result.mimetype).toBe(SupportedMimetype.Svg);
+      const [blobName, stored, , purpose] = storageService.uploadFile.mock.calls[0];
+      expect(blobName).toBe(`guide/images/${result.imageId}`);
+      expect(stored.mimetype).toBe(SupportedMimetype.Svg);
+      expect(stored.originalname).toBe(`${result.imageId}.svg`);
+      expect(stored.buffer.toString()).toContain('<rect width="5" height="5">');
+      expect(purpose).toBe(ConfigUpload.GuideImage);
+      expect(imageModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ mimetype: SupportedMimetype.Svg, size: stored.buffer.length, scanned: false }),
+      );
+    });
+
+    it('stores an SVG with a script and an onload handler without them', async () => {
+      const result = await service.store(
+        TextImageKind.FormNotes,
+        upload(SVG_WITH_SCRIPT, 'drawing.svg', SupportedMimetype.Svg),
+        USER,
+        'GEMTEX',
+      );
+
+      const stored = storageService.uploadFile.mock.calls[0][1];
+      const text = stored.buffer.toString();
+      expect(text).not.toContain('script');
+      expect(text).not.toContain('onload');
+      expect(text).not.toContain('alert');
+      expect(text).toContain('<circle r="1">');
+      expect(stored.size).toBe(stored.buffer.length);
+      expect(result.size).toBe(stored.buffer.length);
+      expect(result.size).toBeLessThan(SVG_WITH_SCRIPT.length);
+    });
+
+    it('takes the SVG type from the content, even when the browser declared PNG', async () => {
+      await service.store(TextImageKind.Guide, upload(SVG, 'drawing.png', SupportedMimetype.Png), USER);
+      expect(storageService.uploadFile.mock.calls[0][1].mimetype).toBe(SupportedMimetype.Svg);
+    });
+
     it('takes the type from the bytes, not from what the browser declared', async () => {
       await service.store(TextImageKind.Guide, upload(JPEG, 'picture.png', SupportedMimetype.Png), USER);
       expect(storageService.uploadFile.mock.calls[0][1].mimetype).toBe(SupportedMimetype.Jpeg);
@@ -102,8 +153,8 @@ describe('TextImageService', () => {
     });
 
     it.each([
-      ['an SVG', SVG, 'drawing.svg', SupportedMimetype.Svg],
-      ['an SVG declared as PNG', SVG, 'drawing.png', SupportedMimetype.Png],
+      ['a file named .svg that is not XML', NOT_XML, 'drawing.svg', SupportedMimetype.Svg],
+      ['a PNG named .svg', Buffer.from('not a png either'), 'drawing.svg', SupportedMimetype.Svg],
       ['a GIF', GIF, 'anim.gif', SupportedMimetype.Gif],
       ['a renamed program', EXE, 'setup.png', SupportedMimetype.Png],
       ['an HTML page declared as JPEG', HTML, 'page.jpg', SupportedMimetype.Jpeg],
@@ -186,13 +237,28 @@ describe('the HTTP side of pictures', () => {
     expect(MAX_TEXT_IMAGE_BYTES).toBe(2_000_000);
   });
 
-  it('serves a picture in place, with its stored type, never sniffed, and sandboxed', () => {
-    expect(TEXT_IMAGE_RESPONSE_HEADERS(SupportedMimetype.Jpeg)).toEqual({
-      'Content-Type': 'image/jpeg',
+  it.each([
+    [SupportedMimetype.Png, 'image/png'],
+    [SupportedMimetype.Jpeg, 'image/jpeg'],
+    [SupportedMimetype.Svg, 'image/svg+xml'],
+  ])('serves %s in place, with its stored type, never sniffed, and sandboxed', (mimetype, contentType) => {
+    expect(TEXT_IMAGE_RESPONSE_HEADERS(mimetype)).toEqual({
+      'Content-Type': contentType,
       'Content-Disposition': 'inline',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       'Cache-Control': 'private, max-age=300',
     });
+  });
+
+  it('sets the headers on the response it serves', () => {
+    const response = { set: jest.fn() };
+    const file = textImageResponse(response as never, {
+      buffer: Buffer.from('<svg/>'),
+      mimetype: SupportedMimetype.Svg,
+    });
+
+    expect(response.set).toHaveBeenCalledWith(TEXT_IMAGE_RESPONSE_HEADERS(SupportedMimetype.Svg));
+    expect(file).toBeInstanceOf(StreamableFile);
   });
 });

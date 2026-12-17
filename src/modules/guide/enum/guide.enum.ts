@@ -16,7 +16,7 @@ export enum GuideBlockType {
   List = 'LIST',
   /** Formatted text, shown as an important note. */
   Note = 'NOTE',
-  /** An uploaded picture (PNG or JPEG) with its alternative text in German and English. */
+  /** An uploaded picture (PNG, JPEG or SVG) with its alternative text in German and English. */
   Image = 'IMAGE',
 }
 

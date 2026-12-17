@@ -99,11 +99,12 @@ export class GuideController {
   @ApiOperation({
     summary: 'Uploads a picture for an image block of the draft (FDPG-6)',
     description:
-      'PNG or JPEG only, read from the first bytes of the file; SVG and every other type are refused. At most 2 MB. ' +
+      'PNG, JPEG or SVG, read from the content of the file; every other type is refused. An SVG is stored without ' +
+      'script, event handlers or external references. At most 2 MB. ' +
       'While scanning is off the file is stored and recorded as not scanned.',
   })
   @ApiCreatedResponse({ type: TextImageUploadedDto })
-  @ApiBadRequestResponse({ description: 'No file, or not a PNG or JPEG picture' })
+  @ApiBadRequestResponse({ description: 'No file, or not a PNG, JPEG or SVG picture' })
   @ApiPayloadTooLargeResponse({ description: 'The file is larger than 2 MB' })
   async uploadImage(
     @UploadedFile() file: Express.Multer.File,
@@ -121,7 +122,7 @@ export class GuideController {
       'Admin reads every picture of the guide, the draft included. Every other role reads only the pictures of the ' +
       'newest released version, as it reads that version.',
   })
-  @ApiOkResponse({ description: 'The picture, as PNG or JPEG' })
+  @ApiOkResponse({ description: 'The picture, as PNG, JPEG or SVG' })
   @ApiNotFoundResponse({ description: 'No such picture, or not in the released version' })
   async getImage(
     @Param('imageId') imageId: string,

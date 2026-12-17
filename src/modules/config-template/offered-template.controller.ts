@@ -41,7 +41,7 @@ export class OfferedTemplateController {
   @ApiParam({ name: 'key', example: 'GEMTEX' })
   @ApiParam({ name: 'imageId' })
   @ApiOperation({ summary: "A picture of the data source's saved guidance for researchers, shown on page 3 (FDPG-28)" })
-  @ApiOkResponse({ description: 'The picture, as PNG or JPEG' })
+  @ApiOkResponse({ description: 'The picture, as PNG, JPEG or SVG' })
   @ApiNotFoundResponse({ description: 'No such data source for researchers, or the picture is not in its guidance' })
   async getGuidanceImage(
     @Param('key') key: string,

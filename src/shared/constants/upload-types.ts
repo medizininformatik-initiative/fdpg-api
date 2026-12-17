@@ -83,13 +83,15 @@ export const MARKED_TEMPLATE_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Ob
 ]);
 
 /**
- * The pictures of the guide page and of the guidance for researchers (FDPG-6, FDPG-28): PNG and JPEG only. SVG is
- * refused because it can carry script, and while scanning is off nothing else would catch it (team lead,
- * 16 December 2026). The type is read from the file's first bytes before this list is consulted.
+ * The pictures of the guide page, the data sources' notes and the guidance for researchers (FDPG-6, FDPG-28): PNG,
+ * JPEG and SVG. SVG can carry script and uploads are not scanned while the antivirus is off, so an SVG is stored only
+ * after it is cleaned (`sanitizeSvg`) and every picture is served with a sandboxing Content-Security-Policy (user
+ * decision, 17 December 2026). The type is read from the file's content before this list is consulted.
  */
 export const TEXT_IMAGE_UPLOAD_MIMETYPES: readonly SupportedMimetype[] = Object.freeze([
   SupportedMimetype.Png,
   SupportedMimetype.Jpeg,
+  SupportedMimetype.Svg,
 ]);
 
 /** The largest picture of the guide page or of the guidance for researchers: 2 MB. */

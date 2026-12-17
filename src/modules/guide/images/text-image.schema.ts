@@ -27,8 +27,8 @@ export class TextImage {
   @Prop({ type: String, required: true })
   blobName: string;
 
-  /** Read from the file's first bytes: PNG or JPEG. The picture is served with this type and no other. */
-  @Prop({ type: String, enum: [SupportedMimetype.Png, SupportedMimetype.Jpeg], required: true })
+  /** Read from the file's content: PNG, JPEG or SVG. The picture is served with this type and no other. */
+  @Prop({ type: String, enum: [SupportedMimetype.Png, SupportedMimetype.Jpeg, SupportedMimetype.Svg], required: true })
   mimetype: SupportedMimetype;
 
   @Prop({ type: Number, required: true })

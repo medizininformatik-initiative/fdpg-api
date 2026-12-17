@@ -78,10 +78,12 @@ export class FormGuideTextsController {
   @ApiParam({ name: 'key', example: 'GEMTEX' })
   @ApiOperation({
     summary: "Uploads a picture for the data source's notes on page 2 (FDPG-6)",
-    description: 'PNG or JPEG only, read from the first bytes of the file. At most 2 MB. Stored as not scanned.',
+    description:
+      'PNG, JPEG or SVG, read from the content of the file. An SVG is stored without script, event handlers or ' +
+      'external references. At most 2 MB. Stored as not scanned.',
   })
   @ApiCreatedResponse({ type: TextImageUploadedDto })
-  @ApiBadRequestResponse({ description: 'No file, or not a PNG or JPEG picture' })
+  @ApiBadRequestResponse({ description: 'No file, or not a PNG, JPEG or SVG picture' })
   @ApiPayloadTooLargeResponse({ description: 'The file is larger than 2 MB' })
   @ApiForbiddenResponse({ description: 'MII, or a key that is not assigned to the account' })
   async uploadImage(
@@ -98,7 +100,7 @@ export class FormGuideTextsController {
   @ApiParam({ name: 'key', example: 'GEMTEX' })
   @ApiParam({ name: 'imageId' })
   @ApiOperation({ summary: 'A picture uploaded for the notes, for the editor, the preview and the release review' })
-  @ApiOkResponse({ description: 'The picture, as PNG or JPEG' })
+  @ApiOkResponse({ description: 'The picture, as PNG, JPEG or SVG' })
   @ApiNotFoundResponse({ description: 'No such picture for this data source' })
   async getImage(
     @Param('key') key: string,
@@ -114,7 +116,7 @@ export class FormGuideTextsController {
   @ApiParam({ name: 'version', example: 1 })
   @ApiParam({ name: 'imageId' })
   @ApiOperation({ summary: "A picture of a released form version's notes, as page 2 shows it (FDPG-6)" })
-  @ApiOkResponse({ description: 'The picture, as PNG or JPEG' })
+  @ApiOkResponse({ description: 'The picture, as PNG, JPEG or SVG' })
   @ApiNotFoundResponse({ description: "The picture is not in this released version's notes" })
   async getReleasedImage(
     @Param('key') key: string,
