@@ -23,6 +23,7 @@ import { getProposalFilter } from '../utils/proposal-filter/proposal-filter.util
 import { addHistoryItemForStatus } from '../utils/proposal-history.util';
 import { validateProposalAccess } from '../utils/validate-access.util';
 import { validateStatusChange } from '../utils/validate-status-change.util';
+import { isReturnFromFinished } from '../utils/return-from-finished.util';
 import { CheckUniqueProposalDto } from '../dto/check-unique-proposal.dto';
 import { Role } from 'src/shared/enums/role.enum';
 import { ProposalFormService } from 'src/modules/proposal-form/proposal-form.service';
@@ -56,6 +57,13 @@ export class ProposalCrudService {
 
   async create(createProposalDto: ProposalCreateDto, user: IRequestUser): Promise<ProposalGetDto> {
     const createdProposal = new this.proposalModel(createProposalDto) as ProposalDocument;
+    this.keepServerOwnedRegisterInfo(createdProposal.registerInfo, false);
+    // Only "Register Project" makes a copy, and it does not use create. A proposal made here (also a
+    // duplicate of a copied registration) is never linked to an original project.
+    if (createdProposal.registerInfo) {
+      createdProposal.registerInfo.originalProposalId = undefined;
+      createdProposal.registerInfo.originalProposalStatus = undefined;
+    }
     createdProposal.version = { mayor: 0, minor: 0 };
     createdProposal.ownerId = user.userId;
     createdProposal.ownerName = user.fullName;
@@ -82,6 +90,17 @@ export class ProposalCrudService {
       groups: [ProposalValidation.IsOutput],
       selectedDataSources: [...(saveResult.selectedDataSources ? saveResult.selectedDataSources : [])],
     } as ClassTransformOptions);
+  }
+
+  // Only RegistrationFormCopyService marks a registration as copied, so the
+  // value a request body sends is replaced by the server-owned one.
+  private keepServerOwnedRegisterInfo(
+    registerInfo: { isInternalRegistration?: boolean } | undefined,
+    isInternalRegistration: boolean,
+  ): void {
+    if (registerInfo) {
+      registerInfo.isInternalRegistration = isInternalRegistration;
+    }
   }
 
   async findDocument(
@@ -172,11 +191,21 @@ export class ProposalCrudService {
     const toBeUpdated = await this.findDocument(proposalId, user, undefined, true);
     const oldStatus = toBeUpdated.status;
     const isStatusChange = updateProposalDto.status !== oldStatus;
+    const isReturn = isReturnFromFinished(oldStatus, updateProposalDto.status);
 
     if (isStatusChange) {
       validateStatusChange(toBeUpdated, updateProposalDto.status, user);
     }
 
+    // Without registerInfo in the body the merge would clear it and turn a copied
+    // registration into a form registration, so a copy keeps its stored registerInfo.
+    if (toBeUpdated.registerInfo?.isInternalRegistration === true && !updateProposalDto.registerInfo) {
+      delete updateProposalDto.registerInfo;
+    }
+    this.keepServerOwnedRegisterInfo(
+      updateProposalDto.registerInfo,
+      toBeUpdated.registerInfo?.isInternalRegistration ?? false,
+    );
     mergeProposal(toBeUpdated, updateProposalDto);
 
     // Handle DIFE dataSourceLocaleId
@@ -206,29 +235,11 @@ export class ProposalCrudService {
     const saveResult = await toBeUpdated.save();
 
     if (isStatusChange) {
-      await this.eventEngineService.handleProposalStatusChange(saveResult);
-
-      // Update linked registering form's originalProposalStatus when application form status changes
-      if (saveResult.type === ProposalType.ApplicationForm && saveResult.registerFormId) {
-        try {
-          this.logger.log(
-            `Updating registering form ${saveResult.registerFormId} originalProposalStatus to ${saveResult.status}`,
-          );
-          await this.proposalModel.updateOne(
-            { _id: saveResult.registerFormId },
-            {
-              $set: {
-                'registerInfo.originalProposalStatus': saveResult.status,
-                'registerInfo.syncStatus': SyncStatus.OutOfSync,
-              },
-            },
-          );
-        } catch (error) {
-          this.logger.error(
-            `Failed to update registering form originalProposalStatus for ${saveResult.registerFormId}: ${error.message}`,
-          );
-        }
+      if (!isReturn) {
+        await this.eventEngineService.handleProposalStatusChange(saveResult);
       }
+
+      await this.statusChangeService.updateLinkedRegistration(saveResult);
 
       const isApprovalToPublished =
         oldStatus === ProposalStatus.FdpgCheck &&

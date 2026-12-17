@@ -122,12 +122,15 @@ describe('ProposalDataDeliverySyncService', () => {
 
       // Check SubDelivery 1 (Updated)
       expect(mockDeliveryInfo.subDeliveries[0].status).toBe(SubDeliveryStatus.DELIVERED);
+      expect(mockDeliveryInfo.subDeliveries[0].updatedAt).toBeInstanceOf(Date);
 
       // Check SubDelivery 2 (Unchanged)
       expect(mockDeliveryInfo.subDeliveries[1].status).toBe(SubDeliveryStatus.PENDING);
+      expect(mockDeliveryInfo.subDeliveries[1].updatedAt).toBeUndefined();
 
       // Check SubDelivery 3 (Protected state)
       expect(mockDeliveryInfo.subDeliveries[2].status).toBe(SubDeliveryStatus.ACCEPTED);
+      expect(mockDeliveryInfo.subDeliveries[2].updatedAt).toBeUndefined();
 
       // Check metadata update
       expect(mockDeliveryInfo.lastSynced).toBeInstanceOf(Date);

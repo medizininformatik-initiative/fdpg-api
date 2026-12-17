@@ -1,4 +1,5 @@
-import { Expose } from 'class-transformer';
+import { Expose, Type } from 'class-transformer';
+import { ProjectComponentDataAmountDto } from '../project-component-data-amount.dto';
 import { ExposeId } from 'src/shared/decorators/transform/expose-id.decorator';
 import { Role } from 'src/shared/enums/role.enum';
 
@@ -23,6 +24,13 @@ export class ConditionalApprovalGetDto {
 
   @Expose()
   conditionReasoning?: string;
+
+  @Expose()
+  projectComponentIds?: string[];
+
+  @Expose()
+  @Type(() => ProjectComponentDataAmountDto)
+  projectComponentDataAmounts?: ProjectComponentDataAmountDto[];
 
   @ExposeId()
   _id: string;

@@ -18,7 +18,7 @@ export class StatusChangeService {
     private emailService: EmailService,
   ) {}
 
-  private readonly category: EmailCategory.StatusChange;
+  private readonly category = EmailCategory.StatusChange;
 
   private async sendMails(
     proposal: Proposal,

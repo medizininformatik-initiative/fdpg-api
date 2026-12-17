@@ -1,14 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HealthDto } from './health.dto';
+import { getBuildInfo } from '../../shared/utils/build-info.util';
 
 @Injectable()
 export class AppService {
   health = new HealthDto();
 
   constructor(private readonly configService: ConfigService) {
-    this.health.softwareVersion = this.configService.get('SOFTWARE_VERSION');
-    this.health.releaseDate = this.configService.get('BUILD_DATE');
+    const { softwareVersion, releaseDate } = getBuildInfo();
+    this.health.softwareVersion = softwareVersion;
+    this.health.releaseDate = releaseDate;
     this.health.releaseTime = this.configService.get('BUILD_TIME');
     this.health.releaseNoOfDate = this.configService.get('BUILD_NO_OF_DATE');
     this.health.env = this.configService.get('ENV');

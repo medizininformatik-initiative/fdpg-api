@@ -1,4 +1,3 @@
-import { getLocationState } from '../validate-access.util';
 import { DeclineReason } from '../../schema/sub-schema/decline-reason.schema';
 import { UacApproval } from '../../schema/sub-schema/uac-approval.schema';
 import { revertLocationVote } from '../revert-location-vote.util';
@@ -20,9 +19,6 @@ jest.mock('../add-fdpg-task.util', () => ({
   removeFdpgTaskByType: jest.fn(),
   removeFdpgTask: jest.fn(),
 }));
-jest.mock('../validate-access.util', () => ({
-  getLocationState: jest.fn(),
-}));
 
 const proposalUploadServiceMock = {
   deleteUpload: jest.fn(),
@@ -41,9 +37,8 @@ describe('revertLocationVoteUtil', () => {
       email: 'info@appsfactory.de',
       username: 'username',
       email_verified: true,
-      roles: [Role.Researcher],
-      singleKnownRole: Role.Researcher,
-      miiLocation: 'UKL',
+      roles: [Role.FdpgMember],
+      singleKnownRole: Role.FdpgMember,
       isFromLocation: false,
       isKnownLocation: true,
     },
@@ -71,24 +66,7 @@ describe('revertLocationVoteUtil', () => {
     return proposalDocument as any as ProposalDocument;
   };
 
-  const locationStateDefault: ReturnType<typeof getLocationState> = {
-    isDizCheck: false,
-    dizApproved: false,
-    uacApproved: false,
-    openDizConditionChecks: false,
-    isConditionalApproval: false,
-    conditionalApprovalAccepted: false,
-    conditionalApprovalDeclined: false,
-    contractAcceptedByResearcher: false,
-    contractRejectedByResearcher: false,
-    signedContract: false,
-    signedContractAndContractingDone: false,
-    requestedButExcluded: false,
-  };
-
   describe('handleLocationVote', () => {
-    const getLocationStateMock = jest.mocked(getLocationState);
-
     it('should delete the declineReason object', async () => {
       const declineReason = new DeclineReason();
       declineReason.location = 'UKRUB';
@@ -97,19 +75,12 @@ describe('revertLocationVoteUtil', () => {
       proposal.openDizChecks = [];
       const request = getRequest();
 
-      getLocationStateMock.mockReturnValueOnce({
-        ...locationStateDefault,
-        requestedButExcluded: true,
-      });
-
       expect(proposal.declineReasons).toEqual([declineReason]);
       await revertLocationVote(proposal, declineReason.location, request.user, proposalUploadServiceMock);
 
-      expect(getLocationStateMock).toHaveBeenCalledWith(proposal, request.user);
       expect(proposal.declineReasons).not.toEqual([declineReason]);
       expect(proposal.declineReasons.length).toEqual(0);
       expect(clearLocationsVotes).toHaveBeenCalledWith(proposal, declineReason.location);
-      expect(proposal.requestedButExcludedLocations).not.toEqual([request.user.miiLocation]);
       expect(proposal.openDizChecks).toEqual([declineReason.location]);
     });
 
@@ -122,69 +93,12 @@ describe('revertLocationVoteUtil', () => {
 
       const request = getRequest();
 
-      getLocationStateMock.mockReturnValueOnce({
-        ...locationStateDefault,
-        uacApproved: true,
-      });
-
       expect(proposal.uacApprovals).toEqual([uacApproval]);
       await revertLocationVote(proposal, uacApproval.location, request.user, proposalUploadServiceMock);
-      expect(getLocationStateMock).toHaveBeenCalledWith(proposal, request.user);
       expect(proposal.uacApprovals.length).toEqual(0);
       expect(proposal.uacApprovals).not.toEqual([uacApproval]);
       expect(clearLocationsVotes).toHaveBeenCalledWith(proposal, uacApproval.location);
-      expect(proposal.uacApprovedLocations).not.toEqual([request.user.miiLocation]);
       expect(proposal.openDizChecks).toEqual([uacApproval.location]);
-    });
-
-    describe('should remove Fdpg Task in case of uacApproved and expected data amount reached', () => {
-      const testCases = [
-        {
-          name: 'expected data amount is reached even withouth the location data amount',
-          dataAmount: 10,
-          expectedDataAmountReached: true,
-        },
-        {
-          name: 'expected data amount is not reached withouth the location data amount',
-          dataAmount: 12,
-          expectedDataAmountReached: false,
-        },
-      ];
-
-      test.each(testCases)('%s', async ({ dataAmount, expectedDataAmountReached }) => {
-        const approval = new UacApproval();
-        approval.location = 'UKRUB';
-        approval.dataAmount = dataAmount;
-        const condition = new ConditionalApproval();
-        condition.location = 'UKRUB';
-        condition.fdpgTaskId = FdpgTaskType.ConditionApproval;
-        condition.dataAmount = 10;
-        const proposal = getProposalDocument();
-        proposal.conditionalApprovals = [condition];
-        proposal.uacApprovals = [approval];
-        proposal.totalPromisedDataAmount = 21;
-        proposal.requestedData.desiredDataAmount = 11;
-        proposal.openDizChecks = [];
-
-        const request = getRequest();
-
-        getLocationStateMock.mockReturnValueOnce({
-          ...locationStateDefault,
-          uacApproved: true,
-        });
-
-        expect(proposal.uacApprovals).toEqual([approval]);
-        await revertLocationVote(proposal, approval.location, request.user, proposalUploadServiceMock);
-        expect(getLocationStateMock).toHaveBeenCalledWith(proposal, request.user);
-        if (expectedDataAmountReached) {
-          expect(removeFdpgTaskByType).not.toHaveBeenCalledWith(proposal, FdpgTaskType.DataAmountReached);
-        } else {
-          expect(removeFdpgTaskByType).toHaveBeenCalledWith(proposal, FdpgTaskType.DataAmountReached);
-        }
-        expect(clearLocationsVotes).toHaveBeenCalledWith(proposal, condition.location);
-        expect(proposal.uacApprovedLocations).not.toEqual([request.user.miiLocation]);
-        expect(proposal.openDizChecks).toEqual([condition.location]);
-      });
     });
 
     it('should remove Fdpg Task with type UacApprovalComplete', async () => {
@@ -201,65 +115,81 @@ describe('revertLocationVoteUtil', () => {
 
       const request = getRequest();
 
-      getLocationStateMock.mockReturnValueOnce({
-        ...locationStateDefault,
-        uacApproved: true,
-      });
-
       expect(proposal.uacApprovals).toEqual([approval]);
       await revertLocationVote(proposal, approval.location, request.user, proposalUploadServiceMock);
-      expect(getLocationStateMock).toHaveBeenCalledWith(proposal, request.user);
       expect(removeFdpgTaskByType).toHaveBeenCalledWith(proposal, FdpgTaskType.UacApprovalComplete);
       expect(clearLocationsVotes).toHaveBeenCalledWith(proposal, condition.location);
-      expect(proposal.uacApprovedLocations).not.toEqual([request.user.miiLocation]);
       expect(proposal.openDizChecks).toEqual([condition.location]);
     });
 
-    describe('should remove Fdpg Task in case of conditionalApprovalAccepted and expected data amount reached', () => {
-      const testCases = [
-        {
-          name: 'expected data amount is reached even withouth the location data amount',
-          dataAmount: 9,
-          expectedDataAmountReached: true,
-        },
-        {
-          name: 'expected data amount is not reached withouth the location data amount',
-          dataAmount: 12,
-          expectedDataAmountReached: false,
-        },
-      ];
+    describe('data volume after the revert (QA round 1, finding B4)', () => {
+      // The location lookup is not mocked: the revert is called by an FDPG member, as in the real flow
+      const approvalOf = (location: string, dataAmount: number) =>
+        ({ location, dataAmount, isContractSigned: false }) as UacApproval;
+      const acceptedConditionOf = (location: string, dataAmount: number) =>
+        ({ location, dataAmount, isAccepted: true, reviewedAt: new Date() }) as ConditionalApproval;
 
-      test.each(testCases)('%s', async ({ dataAmount, expectedDataAmountReached }) => {
-        const approval = new UacApproval();
-        approval.location = 'UKRUB';
-        const condition = new ConditionalApproval();
-        condition.location = 'UKRUB';
-        condition.dataAmount = dataAmount;
+      it('subtracts a plain approval and keeps the "data amount reached" task while the rest still reaches it', async () => {
         const proposal = getProposalDocument();
-        proposal.conditionalApprovals = [condition];
-        proposal.uacApprovals = [approval];
-        proposal.totalPromisedDataAmount = 20;
-        proposal.requestedData.desiredDataAmount = 10;
+        proposal.uacApprovals = [approvalOf('UKRUB', 30), approvalOf('UKT', 40)];
+        proposal.conditionalApprovals = [];
+        proposal.totalPromisedDataAmount = 70;
+        proposal.requestedData.desiredDataAmount = 40;
         proposal.openDizChecks = [];
 
-        const request = getRequest();
+        await revertLocationVote(proposal, 'UKRUB', getRequest().user, proposalUploadServiceMock);
 
-        getLocationStateMock.mockReturnValueOnce({
-          ...locationStateDefault,
-          conditionalApprovalAccepted: true,
-        });
+        expect(proposal.totalPromisedDataAmount).toBe(40);
+        expect(removeFdpgTaskByType).not.toHaveBeenCalledWith(proposal, FdpgTaskType.DataAmountReached);
+      });
 
-        expect(proposal.uacApprovals).toEqual([approval]);
-        await revertLocationVote(proposal, approval.location, request.user, proposalUploadServiceMock);
-        expect(getLocationStateMock).toHaveBeenCalledWith(proposal, request.user);
-        if (expectedDataAmountReached) {
-          expect(removeFdpgTaskByType).not.toHaveBeenCalledWith(proposal, FdpgTaskType.DataAmountReached);
-        } else {
-          expect(removeFdpgTaskByType).toHaveBeenCalledWith(proposal, FdpgTaskType.DataAmountReached);
-        }
-        expect(clearLocationsVotes).toHaveBeenCalledWith(proposal, condition.location);
-        expect(proposal.uacApprovedLocations).not.toEqual([request.user.miiLocation]);
-        expect(proposal.openDizChecks).toEqual([condition.location]);
+      it('removes the "data amount reached" task when the rest no longer reaches it', async () => {
+        const proposal = getProposalDocument();
+        proposal.uacApprovals = [approvalOf('UKRUB', 30), approvalOf('UKT', 40)];
+        proposal.conditionalApprovals = [];
+        proposal.totalPromisedDataAmount = 70;
+        proposal.requestedData.desiredDataAmount = 50;
+        proposal.openDizChecks = [];
+
+        await revertLocationVote(proposal, 'UKRUB', getRequest().user, proposalUploadServiceMock);
+
+        expect(proposal.totalPromisedDataAmount).toBe(40);
+        expect(removeFdpgTaskByType).toHaveBeenCalledWith(proposal, FdpgTaskType.DataAmountReached);
+      });
+
+      it('subtracts an accepted condition', async () => {
+        const proposal = getProposalDocument();
+        proposal.uacApprovals = [approvalOf('UKT', 40)];
+        proposal.conditionalApprovals = [acceptedConditionOf('UKRUB', 30)];
+        proposal.totalPromisedDataAmount = 70;
+        proposal.openDizChecks = [];
+
+        await revertLocationVote(proposal, 'UKRUB', getRequest().user, proposalUploadServiceMock);
+
+        expect(proposal.totalPromisedDataAmount).toBe(40);
+      });
+
+      it('keeps the other locations as counted: a condition FDPG has not accepted adds nothing', async () => {
+        const proposal = getProposalDocument();
+        proposal.uacApprovals = [approvalOf('UKRUB', 30), approvalOf('UKT', 40)];
+        proposal.conditionalApprovals = [{ location: 'UKL', dataAmount: 50 } as ConditionalApproval];
+        proposal.totalPromisedDataAmount = 70;
+        proposal.openDizChecks = [];
+
+        await revertLocationVote(proposal, 'UKT', getRequest().user, proposalUploadServiceMock);
+
+        expect(proposal.totalPromisedDataAmount).toBe(30);
+      });
+
+      it('gives 0 when no answer is left', async () => {
+        const proposal = getProposalDocument();
+        proposal.uacApprovals = [approvalOf('UKRUB', 30)];
+        proposal.totalPromisedDataAmount = 30;
+        proposal.openDizChecks = [];
+
+        await revertLocationVote(proposal, 'UKRUB', getRequest().user, proposalUploadServiceMock);
+
+        expect(proposal.totalPromisedDataAmount).toBe(0);
       });
     });
 
@@ -276,17 +206,27 @@ describe('revertLocationVoteUtil', () => {
 
       const request = getRequest();
 
-      getLocationStateMock.mockReturnValueOnce({
-        ...locationStateDefault,
-        conditionalApprovalAccepted: true,
-      });
-
       await revertLocationVote(proposal, condition.location, request.user, proposalUploadServiceMock);
-      expect(getLocationStateMock).toHaveBeenCalledWith(proposal, request.user);
       expect(removeFdpgTask).toHaveBeenCalledWith(proposal, condition.fdpgTaskId);
       expect(clearLocationsVotes).toHaveBeenCalledWith(proposal, condition.location);
-      expect(proposal.uacApprovedLocations).not.toEqual([request.user.miiLocation]);
       expect(proposal.openDizChecks).toEqual([condition.location]);
+    });
+
+    it('should remove the ticked project components together with the answers of the location', async () => {
+      const ticked = ['6741f0c2a1b2c3d4e5f60711'];
+      const otherTicked = ['6741f0c2a1b2c3d4e5f60712'];
+      const proposal = getProposalDocument();
+      proposal.conditionalApprovals = [
+        { location: 'UKRUB', projectComponentIds: ticked } as ConditionalApproval,
+        { location: 'UKT', projectComponentIds: otherTicked } as ConditionalApproval,
+      ];
+      proposal.uacApprovals = [{ location: 'UKRUB', projectComponentIds: ticked } as UacApproval];
+      proposal.openDizChecks = [];
+
+      await revertLocationVote(proposal, 'UKRUB', getRequest().user, proposalUploadServiceMock);
+
+      expect(proposal.conditionalApprovals).toEqual([{ location: 'UKT', projectComponentIds: otherTicked }]);
+      expect(proposal.uacApprovals).toEqual([]);
     });
 
     it('should delete the upload blob', async () => {
@@ -298,17 +238,10 @@ describe('revertLocationVoteUtil', () => {
       proposal.openDizChecks = [];
       const request = getRequest();
 
-      getLocationStateMock.mockReturnValueOnce({
-        ...locationStateDefault,
-        isConditionalApproval: true,
-      });
-
       await revertLocationVote(proposal, condition.location, request.user, proposalUploadServiceMock);
-      expect(getLocationStateMock).toHaveBeenCalledWith(proposal, request.user);
       expect(proposalUploadServiceMock.deleteUpload).toHaveBeenCalledTimes(1);
       expect(proposalUploadServiceMock.deleteUpload).toHaveBeenCalledWith(proposal, condition.uploadId, request.user);
       expect(clearLocationsVotes).toHaveBeenCalledWith(proposal, condition.location);
-      expect(proposal.uacApprovedLocations).not.toEqual([request.user.miiLocation]);
       expect(proposal.openDizChecks).toEqual([condition.location]);
     });
   });

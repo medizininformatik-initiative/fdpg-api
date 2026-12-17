@@ -141,6 +141,51 @@ describe('validateDizConditionApproval', () => {
       'DIZ members can only set condition approval during location check or contracting.',
     );
   });
+
+  // FDPG-48 follow-up, section 8.1: today's behaviour in CONTRACTING, pinned before the change.
+  describe('in CONTRACTING', () => {
+    beforeEach(() => {
+      baseProposal.status = ProposalStatus.Contracting;
+      baseProposal.uacApprovedLocations = [loc];
+    });
+
+    it('refuses a location whose condition FDPG accepted (403)', () => {
+      baseProposal.conditionalApprovals = [
+        { location: loc, isAccepted: true, reviewedAt: new Date() } as ConditionalApproval,
+      ];
+      expect(() => validateDizConditionApproval(baseProposal, dizUser)).toThrow(ForbiddenException);
+    });
+
+    it('allows a location that has not signed yet and answered without condition', () => {
+      baseProposal.uacApprovals = [{ location: loc, isContractSigned: false } as UacApproval];
+      expect(() => validateDizConditionApproval(baseProposal, dizUser)).not.toThrow();
+    });
+
+    // Changed on purpose by the FDPG-48 follow-up (decision D2): a new answer would remove the signature.
+    it('refuses a signed location without condition (403)', () => {
+      baseProposal.uacApprovedLocations = [];
+      baseProposal.signedContracts = [loc];
+      baseProposal.uacApprovals = [{ location: loc, isContractSigned: true } as UacApproval];
+      expect(() => validateDizConditionApproval(baseProposal, dizUser)).toThrow(
+        new ForbiddenException('The location has signed. Its answer can no longer be changed'),
+      );
+    });
+
+    it('refuses a signed location whose condition FDPG accepted (403)', () => {
+      baseProposal.uacApprovedLocations = [];
+      baseProposal.signedContracts = [loc];
+      const condition = { location: loc, isAccepted: true, reviewedAt: new Date(), isContractSigned: true };
+      baseProposal.conditionalApprovals = [condition as ConditionalApproval];
+      baseProposal.uacApprovals = [condition as unknown as UacApproval];
+      expect(() => validateDizConditionApproval(baseProposal, dizUser)).toThrow(ForbiddenException);
+    });
+
+    it('does not apply the signature rule to another location', () => {
+      baseProposal.signedContracts = ['UKT'];
+      baseProposal.uacApprovals = [{ location: loc, isContractSigned: false } as UacApproval];
+      expect(() => validateDizConditionApproval(baseProposal, dizUser)).not.toThrow();
+    });
+  });
 });
 
 describe('validateUacApproval', () => {

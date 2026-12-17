@@ -8,6 +8,13 @@ import { SetProposalStatusDto } from '../../dto/set-status.dto';
 import { ProposalMiscController } from '../proposal-misc.controller';
 import { ProposalMiscService } from '../../services/proposal-misc.service';
 import { SetFdpgCheckNotesDto } from '../../dto/set-fdpg-check-notes.dto';
+import { BadRequestException, PipeTransform } from '@nestjs/common';
+import { PIPES_METADATA } from '@nestjs/common/constants';
+import { ValidationException } from 'src/exceptions/validation/validation.exception';
+import { UpdateDeadlinesDto } from '../../dto/update-deadlines.dto';
+import { SetProjectComponentsDto } from '../../dto/set-project-components.dto';
+import { DueDateEnum } from '../../enums/due-date.enum';
+import { ProposalValidationPipe } from '../../validation.pipe';
 
 describe('ProposalMiscController', () => {
   let proposalController: ProposalMiscController;
@@ -58,6 +65,92 @@ describe('ProposalMiscController', () => {
 
       expect(await proposalController.getResearcherInfo(params, request)).toBe(result);
       expect(proposalMiscService.getResearcherInfo).toHaveBeenCalledWith(params.id, request.user);
+    });
+  });
+
+  describe('setDeadlines', () => {
+    const getBodyPipe = (): PipeTransform =>
+      Reflect.getMetadata(PIPES_METADATA, ProposalMiscController.prototype.setDeadlines)[0];
+    const validateBody = (body: unknown) =>
+      getBodyPipe().transform(body, { type: 'body', metatype: UpdateDeadlinesDto, data: undefined });
+
+    it('should pass the id, the deadlines and the user to the service', async () => {
+      const params = { id: 'mongoId' };
+      const input = { [DueDateEnum.DUE_DAYS_FDPG_CHECK]: '2027-06-01T08:00:00.000Z' } as UpdateDeadlinesDto;
+      jest.spyOn(proposalMiscService, 'setDeadlines');
+
+      await proposalController.setDeadlines(params, input, request);
+      expect(proposalMiscService.setDeadlines).toHaveBeenCalledWith(params.id, input, request.user);
+    });
+
+    it('should accept ISO dates and null', async () => {
+      const body = {
+        [DueDateEnum.DUE_DAYS_FDPG_CHECK]: '2027-06-01T08:00:00.000Z',
+        [DueDateEnum.DUE_DAYS_LOCATION_CHECK]: '2027-07-01',
+        [DueDateEnum.DUE_DAYS_LOCATION_CONTRACTING]: null,
+      };
+
+      await expect(validateBody(body)).resolves.toEqual(body);
+    });
+
+    it.each([['abc'], [20270601], [true], [{}]])('should refuse the value %p with 400', async (value) => {
+      await expect(validateBody({ [DueDateEnum.DUE_DAYS_FINISHED_PROJECT]: value })).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('should drop unknown keys', async () => {
+      const body = { [DueDateEnum.DUE_DAYS_DATA_CORRUPT]: null, somethingElse: 'x', _id: 'y' };
+
+      await expect(validateBody(body)).resolves.toEqual({ [DueDateEnum.DUE_DAYS_DATA_CORRUPT]: null });
+    });
+  });
+
+  describe('setProjectComponents', () => {
+    const validateBody = (body: unknown) =>
+      new ProposalValidationPipe().transform(body, {
+        type: 'body',
+        metatype: SetProjectComponentsDto,
+        data: undefined,
+      });
+    const name = (length: number) => 'x'.repeat(length);
+
+    it('should pass the id, the list and the user to the service', async () => {
+      const params = { id: 'mongoId' };
+      const input = { projectComponents: [{ name: 'Alpha' }] } as SetProjectComponentsDto;
+      jest.spyOn(proposalMiscService, 'setProjectComponents');
+
+      await proposalController.setProjectComponents(params, input, request);
+      expect(proposalMiscService.setProjectComponents).toHaveBeenCalledWith(params.id, input, request.user);
+    });
+
+    it('should trim names and drop unknown fields', async () => {
+      const result = (await validateBody({
+        projectComponents: [
+          { _id: '6741f0c2a1b2c3d4e5f60711', name: '  Alpha ', crossedOut: true, extra: 1 },
+          { name: name(200) },
+        ],
+        other: 'x',
+      })) as SetProjectComponentsDto;
+
+      expect(result.projectComponents).toEqual([
+        { _id: '6741f0c2a1b2c3d4e5f60711', name: 'Alpha', crossedOut: true },
+        { name: name(200) },
+      ]);
+      expect(result).not.toHaveProperty('other');
+    });
+
+    it.each([
+      ['an empty list', { projectComponents: [] }],
+      ['no list', {}],
+      ['31 entries', { projectComponents: Array.from({ length: 31 }, (_, index) => ({ name: `Entry ${index}` })) }],
+      ['an empty name', { projectComponents: [{ name: '   ' }] }],
+      ['a name of 201 characters', { projectComponents: [{ name: name(201) }] }],
+      ['a name that is not a string', { projectComponents: [{ name: 12 }] }],
+      ['an id that is not a Mongo id', { projectComponents: [{ _id: 'abc', name: 'Alpha' }] }],
+      ['crossedOut that is not a boolean', { projectComponents: [{ name: 'Alpha', crossedOut: 'yes' }] }],
+    ])('should refuse %s with 400', async (_label, body) => {
+      await expect(validateBody(body)).rejects.toThrow(ValidationException);
     });
   });
 

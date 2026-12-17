@@ -7,6 +7,7 @@ import { ProposalStatus } from '../enums/proposal-status.enum';
 import { ProposalType } from '../enums/proposal-type.enum';
 import { Proposal } from '../schema/proposal.schema';
 import { ParticipantRoleType } from '../enums/participant-role-type.enum';
+import { getStatusBeforeFinish } from './return-from-finished.util';
 import { isSameEmail } from 'src/shared/utils/email.util';
 
 const isOwner = (user: IRequestUser, proposal: Proposal) =>
@@ -71,9 +72,11 @@ export const validateStatusChange = (
     [ProposalStatus.Contracting]: {
       [ProposalStatus.ExpectDataDelivery]: () => isFdpg(user),
       [ProposalStatus.Rejected]: () => isOwner(user, toBeUpdated) || isEditor(user, toBeUpdated),
+      [ProposalStatus.FinishedProject]: () => isFdpg(user),
     },
     [ProposalStatus.ExpectDataDelivery]: {
       [ProposalStatus.DataResearch]: () => isFdpg(user),
+      [ProposalStatus.FinishedProject]: () => isFdpg(user),
     },
     [ProposalStatus.DataResearch]: {
       [ProposalStatus.ExpectDataDelivery]: () => isResearcherOrFdpg(user, toBeUpdated),
@@ -83,8 +86,16 @@ export const validateStatusChange = (
       [ProposalStatus.ExpectDataDelivery]: () => isFdpg(user),
       [ProposalStatus.DataResearch]: () => isFdpg(user),
     },
+    // "Decline to finish Project" returns only to the status the project was finished from.
+    // The return to CONTRACTING goes through the status route only: initContracting passes forceThrow
+    // for every status but LOCATION_CHECK, and must not become a second way back from FINISHED_PROJECT.
     [ProposalStatus.FinishedProject]: {
-      [ProposalStatus.DataResearch]: () => isFdpg(user),
+      [ProposalStatus.Contracting]: () =>
+        !forceThrow && isFdpg(user) && getStatusBeforeFinish(toBeUpdated) === ProposalStatus.Contracting,
+      [ProposalStatus.ExpectDataDelivery]: () =>
+        isFdpg(user) && getStatusBeforeFinish(toBeUpdated) === ProposalStatus.ExpectDataDelivery,
+      [ProposalStatus.DataResearch]: () =>
+        isFdpg(user) && getStatusBeforeFinish(toBeUpdated) === ProposalStatus.DataResearch,
       [ProposalStatus.ReadyToArchive]: () => isFdpg(user),
     },
     [ProposalStatus.ReadyToArchive]: {

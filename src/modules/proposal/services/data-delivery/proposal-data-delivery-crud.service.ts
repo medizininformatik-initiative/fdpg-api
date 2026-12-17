@@ -10,6 +10,7 @@ import { DataDeliveryUpdateDto } from '../../dto/proposal/data-delivery/data-del
 import { ProposalDataDeliveryMappingService } from './proposal-data-delivery-mapping.service';
 import { DeliveryInfo } from '../../schema/sub-schema/data-delivery/delivery-info.schema';
 import { DeliveryInfoStatus } from '../../enums/delivery-info-status.enum';
+import { validateDataDeliveryAllowed } from '../../utils/validate-data-delivery-allowed.util';
 
 @Injectable()
 export class ProposalDataDeliveryCrudService {
@@ -41,9 +42,11 @@ export class ProposalDataDeliveryCrudService {
     const proposal = await this.proposalCrudService.findDocument(
       proposalId,
       user,
-      { dataDelivery: 1, history: 1 },
+      { dataDelivery: 1, history: 1, status: 1, statusBeforeFinish: 1 },
       /* willBeModified */ true,
     );
+
+    validateDataDeliveryAllowed(proposal);
 
     if (proposal.dataDelivery) {
       throw new BadRequestException('Data delivery already exists. Use update instead.');
@@ -83,10 +86,15 @@ export class ProposalDataDeliveryCrudService {
 
     const now = new Date();
 
+    const deliveryInfos = this.proposalDataDeliveryMappingService.mergeDeliveryInfos(
+      existing.deliveryInfos,
+      dto.deliveryInfos,
+    );
+
     proposal.dataDelivery = {
       dataManagementSite: dto.dataManagementSite,
       acceptance: dto.acceptance,
-      deliveryInfos: this.proposalDataDeliveryMappingService.mapToDeliveryInfoModel(dto.deliveryInfos),
+      deliveryInfos,
       createdAt: existing.createdAt ?? now,
       updatedAt: now,
     };
@@ -94,7 +102,12 @@ export class ProposalDataDeliveryCrudService {
     return await proposal.save();
   };
 
-  updateDeliveryInfo = async (proposalId: string, deliveryInfo: DeliveryInfo): Promise<ProposalDocument> => {
+  /** touchProject also bumps the project's own updatedAt (findOneAndUpdate skips the pre('save') hook). */
+  updateDeliveryInfo = async (
+    proposalId: string,
+    deliveryInfo: DeliveryInfo,
+    touchProject = false,
+  ): Promise<ProposalDocument> => {
     const updatedProposalDoc = await this.proposalModel
       .findOneAndUpdate(
         {
@@ -105,6 +118,7 @@ export class ProposalDataDeliveryCrudService {
           $set: {
             'dataDelivery.deliveryInfos.$': deliveryInfo,
             'dataDelivery.updatedAt': new Date(),
+            ...(touchProject && { updatedAt: new Date() }),
           },
         },
         {

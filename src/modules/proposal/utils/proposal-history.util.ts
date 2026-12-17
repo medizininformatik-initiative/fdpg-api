@@ -209,6 +209,17 @@ export const addHistoryItemForProposalLock = (
   pushHistoryItem(proposalAfterChanges, user, type);
 };
 
+export const addHistoryItemForProjectComponentsChange = (proposalAfterChanges: Proposal, user: IRequestUser): void => {
+  pushHistoryItem(proposalAfterChanges, user, HistoryEventType.ProjectComponentsChange);
+};
+
+export const addHistoryItemForLocationProjectComponentsChange = (
+  proposalAfterChanges: Proposal,
+  user: IRequestUser,
+): void => {
+  pushHistoryItem(proposalAfterChanges, user, HistoryEventType.LocationProjectComponentsChange, user.miiLocation);
+};
+
 export const addHistoryItemForChangedDeadline = (deadlineType: DueDateEnum, proposal: Proposal, user: IRequestUser) => {
   const type = (() => {
     switch (deadlineType) {

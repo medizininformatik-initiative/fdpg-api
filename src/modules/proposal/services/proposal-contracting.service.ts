@@ -16,6 +16,7 @@ import { SignContractDto } from '../dto/sign-contract.dto';
 import { UploadDto } from '../dto/upload.dto';
 import { ProposalValidation } from '../enums/porposal-validation.enum';
 import { ProposalStatus } from '../enums/proposal-status.enum';
+import { Proposal } from '../schema/proposal.schema';
 import { UseCaseUpload } from '../enums/upload-type.enum';
 import { addContractSign } from '../utils/add-contract-sign.util';
 import {
@@ -35,9 +36,15 @@ import {
   addHistoryItemForUacCondition,
   addHistoryItemForContractUpdate,
   addHistoryItemForContractSkipped,
+  addHistoryItemForLocationProjectComponentsChange,
 } from '../utils/proposal-history.util';
 import { addUpload, getBlobName } from '../utils/proposal.utils';
 import { revertLocationVote } from '../utils/revert-location-vote.util';
+import {
+  getLocationAnswers,
+  normaliseProjectComponentAnswer,
+  PROJECT_COMPONENT_EDIT_STATUSES,
+} from '../utils/project-components.util';
 import { validateContractSign, validateContractSkip } from '../utils/validate-contract-sign.util';
 import { validateStatusChange } from '../utils/validate-status-change.util';
 import {
@@ -51,6 +58,7 @@ import { ProposalUploadService } from './proposal-upload.service';
 import { StatusChangeService } from './status-change.service';
 import { SetDizConditionApprovalDto } from '../dto/set-diz-condition-approval.dto';
 import { SkipContractDto } from '../dto/skip-contract.dto';
+import { SetLocationProjectComponentsDto } from '../dto/set-location-project-components.dto';
 import { addContractSkip } from '../utils/add-contract-skip.util';
 import { validateLocations } from 'src/modules/location/util/validate-location.util';
 import { LocationService } from 'src/modules/location/service/location.service';
@@ -111,6 +119,8 @@ export class ProposalContractingService {
     const toBeUpdated = await this.proposalCrudService.findDocument(proposalId, user, undefined, true);
 
     validateDizConditionApproval(toBeUpdated, user);
+    // Before the vote utils run: they remove the location's current answer, which the selection rules need.
+    this.normaliseDizComponentAnswer(toBeUpdated, vote, user);
     const hasCondition = vote.value && this.isValidConditionReason(vote.conditionReasoning);
 
     if (hasCondition) {
@@ -124,6 +134,77 @@ export class ProposalContractingService {
     await toBeUpdated.save();
 
     await this.eventEngineService.handleProposalSecondDizApproval(toBeUpdated, vote.value, user.miiLocation);
+  }
+
+  /**
+   * A location changes its ticked project components and their patient numbers after handing in its answer.
+   * Touches nothing else: not the vote, the condition, FDPG's acceptance or the signature (decisions D2, D3).
+   * No event, e-mail or FDPG task (decision D4); the change shows in the history.
+   */
+  async setLocationProjectComponents(
+    proposalId: string,
+    dto: SetLocationProjectComponentsDto,
+    user: IRequestUser,
+  ): Promise<void> {
+    const toBeUpdated = await this.proposalCrudService.findDocument(proposalId, user, undefined, true);
+
+    if (!PROJECT_COMPONENT_EDIT_STATUSES.includes(toBeUpdated.status)) {
+      throw new ForbiddenException(
+        'The project components of a location can only be changed during location check or contracting',
+      );
+    }
+
+    const location = user.miiLocation;
+    const isExcluded = (toBeUpdated.requestedButExcludedLocations ?? []).includes(location);
+    const hasApproval =
+      (toBeUpdated.uacApprovals ?? []).some((approval) => approval.location === location) ||
+      (toBeUpdated.conditionalApprovals ?? []).some(
+        (approval) => approval.location === location && !(approval.reviewedAt && !approval.isAccepted),
+      );
+    if (isExcluded || !hasApproval) {
+      throw new ForbiddenException('The location has no approval to change');
+    }
+
+    // No change after FDPG has accepted the condition or after the location has signed (decisions D2, D3).
+    const answers = getLocationAnswers(toBeUpdated, location);
+    const isConditionAccepted = (toBeUpdated.conditionalApprovals ?? []).some(
+      (approval) => approval.location === location && approval.isAccepted && approval.reviewedAt,
+    );
+    const hasSigned =
+      (toBeUpdated.signedContracts ?? []).includes(location) || answers.some((answer) => answer.isContractSigned);
+    if (isConditionAccepted || hasSigned) {
+      throw new ForbiddenException("The location's answer can no longer be changed");
+    }
+
+    const { projectComponentIds, projectComponentDataAmounts } = normaliseProjectComponentAnswer(
+      toBeUpdated,
+      location,
+      dto.projectComponentDataAmounts,
+      answers[0]?.dataAmount,
+    );
+
+    const isUnchanged = answers.every(
+      (answer) =>
+        Array.isArray(answer.projectComponentDataAmounts) &&
+        answer.projectComponentDataAmounts.length === projectComponentDataAmounts.length &&
+        answer.projectComponentDataAmounts.every(
+          (stored, index) =>
+            String(stored.projectComponentId) === projectComponentDataAmounts[index].projectComponentId &&
+            stored.dataAmount === projectComponentDataAmounts[index].dataAmount,
+        ) &&
+        (answer.projectComponentIds ?? []).map(String).join() === projectComponentIds.join(),
+    );
+    if (isUnchanged) {
+      return;
+    }
+
+    answers.forEach((answer) => {
+      answer.projectComponentIds = projectComponentIds;
+      answer.projectComponentDataAmounts = projectComponentDataAmounts;
+    });
+    addHistoryItemForLocationProjectComponentsChange(toBeUpdated, user);
+
+    await toBeUpdated.save();
   }
 
   async revertLocationVote(proposalId: string, location: string, user: IRequestUser): Promise<void> {
@@ -285,6 +366,39 @@ export class ProposalContractingService {
       strategy: 'excludeAll',
       groups: [...userGroups, ProposalValidation.IsOutput, user.singleKnownRole],
     });
+  }
+
+  /**
+   * Sets the checked project components and their patient numbers on the vote. A positive answer on a project with
+   * components must carry projectComponentDataAmounts; projectComponentIds is derived from it. A decline has none.
+   */
+  private normaliseDizComponentAnswer(proposal: Proposal, vote: SetDizConditionApprovalDto, user: IRequestUser): void {
+    if (vote.value !== true) {
+      vote.projectComponentIds = undefined;
+      vote.projectComponentDataAmounts = undefined;
+      return;
+    }
+
+    const hasComponents = (proposal.projectComponents ?? []).length > 0;
+    if (!Array.isArray(vote.projectComponentDataAmounts) && (hasComponents || vote.projectComponentIds?.length > 0)) {
+      throw new ValidationException([
+        new ValidationErrorInfo({
+          constraint: 'projectComponentDataAmountsRequired',
+          message: 'Give the ticked project components with their patient numbers',
+          property: 'projectComponentDataAmounts',
+          code: BadRequestError.ProjectComponentSelectionInvalid,
+        }),
+      ]);
+    }
+
+    const { projectComponentIds, projectComponentDataAmounts } = normaliseProjectComponentAnswer(
+      proposal,
+      user.miiLocation,
+      vote.projectComponentDataAmounts,
+      vote.dataAmount,
+    );
+    vote.projectComponentIds = projectComponentIds;
+    vote.projectComponentDataAmounts = projectComponentDataAmounts;
   }
 
   isValidConditionReason(input?: string): boolean {

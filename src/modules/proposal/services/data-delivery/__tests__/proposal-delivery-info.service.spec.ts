@@ -4,10 +4,11 @@ import { FhirService } from 'src/modules/fhir/fhir.service';
 import { ProposalDataDeliveryCrudService } from '../proposal-data-delivery-crud.service';
 import { ProposalDataDeliveryMappingService } from '../proposal-data-delivery-mapping.service';
 import { LocationService } from 'src/modules/location/service/location.service';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Role } from 'src/shared/enums/role.enum';
 import { DeliveryInfoStatus } from '../../../enums/delivery-info-status.enum';
 import { SubDeliveryStatus } from '../../../enums/data-delivery.enum';
+import { ProposalStatus } from '../../../enums/proposal-status.enum';
 
 describe('ProposalDeliveryInfoService', () => {
   let service: ProposalDeliveryInfoService;
@@ -25,6 +26,7 @@ describe('ProposalDeliveryInfoService', () => {
   const mockProposal = {
     _id: 'prop-1',
     projectAbbreviation: 'PROJ',
+    status: ProposalStatus.ExpectDataDelivery,
     dataDelivery: { dataManagementSite: 'dms-1' },
     applicant: { researcher: { email: 'res@test.com' } },
     participants: [],
@@ -182,6 +184,52 @@ describe('ProposalDeliveryInfoService', () => {
         await expect(service.initDeliveryInfo(mockProposal, dsfDto, dmoUser)).rejects.toThrow(
           'Role cannot create DSF entry',
         );
+      });
+    });
+
+    describe('Project status', () => {
+      it.each([
+        ['manual', true],
+        ['DSF', false],
+      ])('should refuse a %s entry for a project in CONTRACTING', async (_label, manualEntry) => {
+        const proposal = { ...mockProposal, status: ProposalStatus.Contracting };
+
+        await expect(service.initDeliveryInfo(proposal, { ...baseDto, manualEntry }, mockUser)).rejects.toThrow(
+          new BadRequestException('A project in status CONTRACTING cannot get a data delivery.'),
+        );
+        expect(locationService.findAllLookUpMap).not.toHaveBeenCalled();
+        expect(fhirService.createCoordinateDataSharingTask).not.toHaveBeenCalled();
+        expect(crudService.createDeliveryInfo).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['manual', true],
+        ['DSF', false],
+      ])('should refuse a %s entry for a project finished from CONTRACTING', async (_label, manualEntry) => {
+        const proposal = {
+          ...mockProposal,
+          status: ProposalStatus.FinishedProject,
+          statusBeforeFinish: ProposalStatus.Contracting,
+        };
+
+        await expect(service.initDeliveryInfo(proposal, { ...baseDto, manualEntry }, mockUser)).rejects.toThrow(
+          new BadRequestException('A project finished before data delivery cannot get a data delivery.'),
+        );
+        expect(fhirService.createCoordinateDataSharingTask).not.toHaveBeenCalled();
+        expect(crudService.createDeliveryInfo).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        [ProposalStatus.DataResearch, undefined],
+        [ProposalStatus.Archived, ProposalStatus.DataResearch],
+        // A stale value left by an API version without statusBeforeFinish.
+        [ProposalStatus.DataResearch, ProposalStatus.Contracting],
+      ])('should accept a manual entry in %s with statusBeforeFinish %p', async (status, statusBeforeFinish) => {
+        const proposal = { ...mockProposal, status, statusBeforeFinish };
+        (crudService.createDeliveryInfo as jest.Mock).mockResolvedValue({});
+
+        await service.initDeliveryInfo(proposal, { ...baseDto, manualEntry: true }, mockUser);
+        expect(crudService.createDeliveryInfo).toHaveBeenCalled();
       });
     });
   });

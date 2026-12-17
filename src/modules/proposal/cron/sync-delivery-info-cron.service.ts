@@ -57,8 +57,11 @@ export class SyncDeliveryInfoCronService {
       })
       .map(async ({ proposalId, deliveryInfo }) => {
         try {
-          await this.proposalDataDeliverySyncService.syncSubDeliveryStatusesWithDsf(proposalId, deliveryInfo);
-          await this.proposalDataDeliveryCrudService.updateDeliveryInfo(proposalId, deliveryInfo);
+          const changed = await this.proposalDataDeliverySyncService.syncSubDeliveryStatusesWithDsf(
+            proposalId,
+            deliveryInfo,
+          );
+          await this.proposalDataDeliveryCrudService.updateDeliveryInfo(proposalId, deliveryInfo, changed);
         } catch (e) {
           this.logger.error(
             `CRON job ${jobType}: could not sync proposalId ${proposalId} deliveryInfoId ${deliveryInfo._id}. Error:`,

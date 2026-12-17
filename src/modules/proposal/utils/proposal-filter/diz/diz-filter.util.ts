@@ -109,6 +109,11 @@ const getFilterForFinished = (user: IRequestUser): FilterQuery<Proposal> => {
       { status: ProposalStatus.ReadyToArchive, signedContracts: user.miiLocation },
       { status: ProposalStatus.Rejected, uacApprovedLocations: user.miiLocation },
       { status: ProposalStatus.Rejected, signedContracts: user.miiLocation },
+      // A site that had not signed when FDPG finished the project in CONTRACTING.
+      {
+        status: { $in: [ProposalStatus.FinishedProject, ProposalStatus.ReadyToArchive] },
+        uacApprovedLocations: user.miiLocation,
+      },
     ],
   };
 };

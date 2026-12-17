@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import { Location } from 'src/modules/location/schema/location.schema';
+import { ProjectComponentDataAmount, ProjectComponentDataAmountSchema } from './project-component-data-amount.schema';
 
 export type UacApprovalDocument = UacApproval & Document;
 
@@ -14,6 +15,14 @@ export class UacApproval {
 
   @Prop({ type: Boolean, default: false })
   isContractSigned: boolean;
+
+  // Ids of the project components the location ticked. Absent for answers given before FDPG-48.
+  @Prop({ type: [String], default: undefined })
+  projectComponentIds?: string[];
+
+  // Patient number per ticked project component. Absent for answers given before this change.
+  @Prop({ type: [ProjectComponentDataAmountSchema], default: undefined })
+  projectComponentDataAmounts?: ProjectComponentDataAmount[];
 
   _id: string;
 

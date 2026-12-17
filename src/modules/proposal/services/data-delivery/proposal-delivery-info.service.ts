@@ -10,6 +10,7 @@ import { DeliveryInfoStatus } from '../../enums/delivery-info-status.enum';
 import { SubDeliveryStatus } from '../../enums/data-delivery.enum';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { Role } from 'src/shared/enums/role.enum';
+import { validateDataDeliveryAllowed } from '../../utils/validate-data-delivery-allowed.util';
 
 @Injectable()
 export class ProposalDeliveryInfoService {
@@ -27,6 +28,10 @@ export class ProposalDeliveryInfoService {
     dto: DeliveryInfoUpdateDto,
     user: IRequestUser,
   ): Promise<ProposalDocument> => {
+    // A data delivery created before this check existed can sit on a project in any status, so the check is repeated
+    // here, before the DSF call and before anything is saved.
+    validateDataDeliveryAllowed(proposal);
+
     const locationMap = await this.locationService.findAllLookUpMap();
     const selectedDms = locationMap[proposal.dataDelivery.dataManagementSite];
 
