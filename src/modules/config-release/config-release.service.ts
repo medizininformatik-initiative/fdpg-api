@@ -168,9 +168,10 @@ export class ConfigReleaseService {
     if (!reason) {
       throw new BadRequestException('A send-back needs a reason');
     }
-    await this.loadPending(id);
+    const request = await this.loadPending(id);
+    const sentBackVersion = await this.nextVersionOf(request);
 
-    const claimed = await this.claim(id, ConfigReleaseStatus.SentBack, user, reason);
+    const claimed = await this.claim(id, ConfigReleaseStatus.SentBack, user, reason, sentBackVersion);
     try {
       if (claimed.kind === ConfigReleaseKind.FormVersion) {
         await this.formVersionService.sendBack(claimed);
@@ -179,6 +180,22 @@ export class ConfigReleaseService {
       throw await this.withdrawOrGiveClaimBack(claimed, error);
     }
     return this.findById(id, user);
+  }
+
+  /**
+   * The number a release would give the target now: a form version or a template gets the next number of its
+   * data source; a wave file brings its own version. Only one request per data source and kind waits at a time,
+   * so the number cannot change while the request waits.
+   */
+  private async nextVersionOf(request: ConfigRelease): Promise<number | undefined> {
+    switch (request.kind) {
+      case ConfigReleaseKind.FormVersion:
+        return (await this.formVersionService.findNextVersions([request.dataSourceKey])).get(request.dataSourceKey);
+      case ConfigReleaseKind.Template:
+        return (await this.configTemplateService.findNextVersions([request.dataSourceKey])).get(request.dataSourceKey);
+      case ConfigReleaseKind.WaveFile:
+        return undefined;
+    }
   }
 
   /** The number a release gives the target, or nothing where the target brings its own version. */
@@ -235,6 +252,7 @@ export class ConfigReleaseService {
     status: ConfigReleaseStatus,
     user: IRequestUser,
     sendBackReason?: string,
+    sentBackVersion?: number,
   ): Promise<ConfigRelease> {
     const claimed = await this.releaseModel
       .findOneAndUpdate(
@@ -246,6 +264,7 @@ export class ConfigReleaseService {
             decidedByName: user.fullName || undefined,
             decidedAt: new Date(),
             sendBackReason,
+            sentBackVersion,
           },
         },
         { new: true, lean: true },
@@ -339,7 +358,7 @@ export class ConfigReleaseService {
       { _id: id },
       {
         $set: { status: ConfigReleaseStatus.Pending },
-        $unset: { decidedBy: 1, decidedByName: 1, decidedAt: 1, sendBackReason: 1 },
+        $unset: { decidedBy: 1, decidedByName: 1, decidedAt: 1, sendBackReason: 1, sentBackVersion: 1 },
       },
     );
   }
@@ -520,6 +539,7 @@ export class ConfigReleaseService {
       decidedAt: request.decidedAt,
       sendBackReason: request.sendBackReason,
       releasedVersion: request.releasedVersion,
+      sentBackVersion: request.sentBackVersion,
     };
   }
 }

@@ -71,6 +71,11 @@ export class ConfigReleaseGetDto {
   @ApiPropertyOptional()
   releasedVersion?: number;
 
+  @ApiPropertyOptional({
+    description: 'The number a release would have given a form version or a template that Admin sent back',
+  })
+  sentBackVersion?: number;
+
   @ApiPropertyOptional({ description: 'The number a release would give now. Form versions and templates only' })
   nextVersion?: number;
 

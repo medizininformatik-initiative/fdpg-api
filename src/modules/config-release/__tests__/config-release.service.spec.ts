@@ -630,6 +630,45 @@ describe('ConfigReleaseService', () => {
       expect(result.sendBackReason).toBe('Zu wenig');
     });
 
+    it('keeps the number a release would have given, so the request still names its version', async () => {
+      releaseModel.findById
+        .mockReturnValueOnce(query(request()))
+        .mockReturnValueOnce(
+          query(request({ status: ConfigReleaseStatus.SentBack, sendBackReason: 'Zu wenig', sentBackVersion: 2 })),
+        );
+      releaseModel.findOneAndUpdate.mockReturnValue(chained(request({ status: ConfigReleaseStatus.SentBack })));
+      formVersionService.findNextVersions.mockResolvedValue(new Map([['GEMTEX', 2]]));
+
+      const result = await service.sendBack(ID, 'Zu wenig', admin);
+
+      expect(formVersionService.findNextVersions).toHaveBeenCalledWith(['GEMTEX']);
+      expect(releaseModel.findOneAndUpdate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ $set: expect.objectContaining({ sentBackVersion: 2 }) }),
+        expect.anything(),
+      );
+      expect(result.sentBackVersion).toBe(2);
+    });
+
+    it('keeps the number of a template that is sent back', async () => {
+      const template = { kind: ConfigReleaseKind.Template, targetId: 'tpl-1' };
+      releaseModel.findById
+        .mockReturnValueOnce(query(request(template)))
+        .mockReturnValueOnce(query(request({ ...template, status: ConfigReleaseStatus.SentBack })));
+      releaseModel.findOneAndUpdate.mockReturnValue(
+        chained(request({ ...template, status: ConfigReleaseStatus.SentBack })),
+      );
+      configTemplateService.findNextVersions.mockResolvedValue(new Map([['GEMTEX', 3]]));
+
+      await service.sendBack(ID, 'Spalte fehlt', admin);
+
+      expect(releaseModel.findOneAndUpdate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ $set: expect.objectContaining({ sentBackVersion: 3 }) }),
+        expect.anything(),
+      );
+    });
+
     it('sends a wave file back without touching the dictionary module', async () => {
       releaseModel.findById
         .mockReturnValueOnce(query(request({ kind: ConfigReleaseKind.WaveFile, targetId: FILE_ID })))
@@ -639,6 +678,11 @@ describe('ConfigReleaseService', () => {
       await service.sendBack(ID, 'Bitte korrigieren', admin);
 
       expect(formVersionService.sendBack).not.toHaveBeenCalled();
+      expect(releaseModel.findOneAndUpdate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ $set: expect.objectContaining({ sentBackVersion: undefined }) }),
+        expect.anything(),
+      );
     });
 
     it('does not send a decided request back a second time', async () => {
