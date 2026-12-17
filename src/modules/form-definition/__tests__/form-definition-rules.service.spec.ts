@@ -68,7 +68,7 @@ describe('FormDefinitionService rules', () => {
         ],
       });
       const rows = new Map(saved.basicFields.map((row) => [row.key, row]));
-      expect(saved.basicFields).toHaveLength(13);
+      expect(saved.basicFields).toHaveLength(14);
       expect(rows.get('projectTitle')).toEqual({ key: 'projectTitle', enabled: true, required: true });
       expect(rows.get('participants').required).toBe(false);
       expect(rows.get('projectFunding')).toEqual({ key: 'projectFunding', enabled: false, required: false });
@@ -126,7 +126,11 @@ describe('FormDefinitionService rules', () => {
               { label: { en: 'Extract' } },
             ],
           },
-          { ...element, fieldId: FIELD, options: [{ optionId: OPTION, label: { en: 'Adults' }, help: { en: 'Dropped' } }] },
+          {
+            ...element,
+            fieldId: FIELD,
+            options: [{ optionId: OPTION, label: { en: 'Adults' }, help: { en: 'Dropped' } }],
+          },
         ] as never,
       });
       const typeOfUse = saved.elements.find((candidate) => candidate.basicField === 'typeOfUse');

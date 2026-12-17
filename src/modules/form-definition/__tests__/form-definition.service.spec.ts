@@ -54,10 +54,21 @@ describe('FormDefinitionService', () => {
   });
 
   describe('the basic-field catalogue', () => {
-    it('holds the ten fields of D2 and the three agreed later, with unique keys', () => {
+    it('holds the ten fields of D2, the three agreed later and the fixed "User", with unique keys', () => {
       const keys = service.getBasicFields().map((field) => field.key);
-      expect(keys).toHaveLength(13);
-      expect(new Set(keys).size).toBe(13);
+      expect(keys).toHaveLength(14);
+      expect(new Set(keys).size).toBe(14);
+    });
+
+    it('lists "User" on page 7, always asked and always required, in today\'s storage', () => {
+      const user = BASIC_FIELD_CATALOGUE.find((field) => field.key === 'projectUser');
+      expect(user).toMatchObject({
+        page: 7,
+        switch: BasicFieldSwitch.AlwaysOn,
+        required: BasicFieldRequired.Always,
+        storage: 'projectUser.projectUserType',
+        addedLater: true,
+      });
     });
 
     it('never lets a data source require the start time, the participants, or the three fields agreed later', () => {
@@ -330,6 +341,7 @@ describe('FormDefinitionService', () => {
       const application = {
         userProject: { generalProjectInformation: { projectTitle: 'T', keywords: [] } },
         applicant: { researcher: { firstName: 'N' }, institute: { name: 'U' } },
+        projectUser: { projectUserType: 'APPLICANT_AS_PRIVATE_PERSON' },
       };
 
       await expect(service.checkConfiguredAnswers(part, { application })).resolves.toEqual(part.answers);

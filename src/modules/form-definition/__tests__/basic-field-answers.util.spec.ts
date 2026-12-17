@@ -8,6 +8,7 @@ const settings = (overrides: Record<string, { enabled?: boolean; required?: bool
 const application = (generalProjectInformation: Record<string, unknown> = {}) => ({
   userProject: { generalProjectInformation: { projectTitle: 'Title', ...generalProjectInformation } },
   applicant: { researcher: { firstName: 'Nora' }, institute: { name: 'Uni' } },
+  projectUser: { projectUserType: 'APPLICANT_AS_PRIVATE_PERSON' },
   participants: [],
 });
 
@@ -56,6 +57,7 @@ describe('checkRequiredBasicFields (FDPG-7)', () => {
       'projectTitle',
       'personalDetails',
       'institution',
+      'projectUser',
     ]);
     expect(checkRequiredBasicFields(normalizeBasicFields(), application())).toEqual([]);
   });
