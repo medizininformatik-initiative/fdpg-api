@@ -202,6 +202,7 @@ describeWithMongo(
       ).resolves.toEqual({
         guideVersion: 1,
         statements: [{ statementId, text: { de: '<p>Ich bestätige.</p>', en: '<p>I confirm.</p>' } }],
+        dataSources: [],
       });
 
       await service.saveDraft(DRAFT, ADMIN);

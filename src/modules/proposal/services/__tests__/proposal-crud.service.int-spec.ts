@@ -112,10 +112,14 @@ describeWithMongo(
     { provide: FhirAuthenticationClient, useValue: { obtainToken: jest.fn() } },
     { provide: KeycloakClient, useValue: { obtainToken: jest.fn() } },
     { provide: StorageService, useValue: mockStorageService },
-    // The configured-form checks are out of these tests: answers and the page-3 text are taken as they are sent.
+    // The configured-form checks are out of these tests: answers and the page-3 text are taken as they are sent,
+    // and every released form version carries no statements of its own, so only the guide's statements apply.
     {
       provide: FormDefinitionService,
-      useValue: { checkConfiguredAnswers: jest.fn(async (part) => part.answers ?? {}) },
+      useValue: {
+        checkConfiguredAnswers: jest.fn(async (part) => part.answers ?? {}),
+        getReleasedVersion: jest.fn(async () => ({ statements: [] })),
+      },
     },
     {
       provide: VariablesSettingsService,
