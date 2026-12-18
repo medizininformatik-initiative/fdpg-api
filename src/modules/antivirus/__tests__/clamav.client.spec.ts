@@ -331,7 +331,10 @@ describe('ClamAvClient', () => {
    * daemon's stream limit is below the application's upload limit.
    */
   describe('a daemon that stops reading mid-stream', () => {
-    const payload = Buffer.alloc(INSTREAM_CHUNK_SIZE * 64, 0x41);
+    // Must exceed what the loopback socket buffers hold on any platform. On Linux they take
+    // several MB, and a write that fits completes at once without yielding to the event loop, so
+    // the stub, which shares that loop, would read nothing before a smaller payload was fully sent.
+    const payload = Buffer.alloc(32 * 1024 * 1024, 0x41);
 
     it('reports the refusal when the reply is lost with the connection', async () => {
       const port = await start({ reply: '', replyAfterBytes: INSTREAM_CHUNK_SIZE, resetAfterReply: true });
