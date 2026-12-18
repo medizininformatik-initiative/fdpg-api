@@ -60,6 +60,12 @@ describe('FormDefinitionService', () => {
       expect(new Set(keys).size).toBe(14);
     });
 
+    it('tells the web where researchers fill in a field set on another page (18 December 2026)', () => {
+      const fields = service.getBasicFields();
+      expect(fields.find((field) => field.key === 'projectAbbreviation')).toMatchObject({ page: 6, researcherPage: 1 });
+      expect(fields.find((field) => field.key === 'projectTitle')?.researcherPage).toBeUndefined();
+    });
+
     it('lists "User" on page 7, always asked and always required, in today\'s storage', () => {
       const user = BASIC_FIELD_CATALOGUE.find((field) => field.key === 'projectUser');
       expect(user).toMatchObject({

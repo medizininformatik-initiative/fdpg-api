@@ -62,6 +62,7 @@ export class FormDefinitionService {
       switch: field.switch,
       required: field.required,
       parent: field.parent,
+      researcherPage: field.researcherPage,
     }));
   }
 

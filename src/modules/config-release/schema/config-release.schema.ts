@@ -68,7 +68,7 @@ export class ConfigRelease {
 
   /**
    * The number a release would have given a form version or a template, stored when Admin sends it back, so the
-   * request keeps its title ("version 1") after the send-back (Maria's feedback 2, point 2, 17 December 2026).
+   * request keeps its title ("version 1") after the send-back (test feedback 2, point 2, 17 December 2026).
    */
   @Prop({ type: Number })
   sentBackVersion?: number;

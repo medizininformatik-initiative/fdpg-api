@@ -126,7 +126,7 @@ export const BASIC_FIELD_CATALOGUE: readonly IBasicField[] = [
   {
     // "User" (Nutzer): asked and required on page 7 of every application, as today. Listed so the editor, the
     // preview and Admin's field list show every field researchers fill on the page, as the prototype's fixed
-    // fields do (`mockups/kit/db.js`, fixedFields; Maria, 17 December 2026). A data source cannot switch it off.
+    // fields do (`mockups/kit/db.js`, fixedFields; 17 December 2026). A data source cannot switch it off.
     key: 'projectUser',
     d2: '1.3',
     page: WizardPage.Participants,

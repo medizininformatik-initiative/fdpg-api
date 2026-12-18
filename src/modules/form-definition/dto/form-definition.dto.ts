@@ -393,6 +393,12 @@ export class BasicFieldDto {
 
   @ApiPropertyOptional()
   parent?: string;
+
+  @ApiPropertyOptional({
+    enum: WizardPage,
+    description: 'Where researchers fill the field in, when that is not the page it is set on (Project abbreviation)',
+  })
+  researcherPage?: WizardPage;
 }
 
 export class FormProblemDto {
