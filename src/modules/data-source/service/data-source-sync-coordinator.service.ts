@@ -103,6 +103,7 @@ export class DataSourceSyncCoordinatorService {
       updated: 0,
       skipped: 0,
       errors: 0,
+      withdrawn: 0,
     };
 
     // Execute syncs sequentially
@@ -121,6 +122,7 @@ export class DataSourceSyncCoordinatorService {
         total.updated += stats.updated;
         total.skipped += stats.skipped;
         total.errors += stats.errors;
+        total.withdrawn += stats.withdrawn ?? 0;
 
         this.logger.log(`Completed sync from ${origin}`, stats);
       } catch (error) {
@@ -133,6 +135,7 @@ export class DataSourceSyncCoordinatorService {
           updated: 0,
           skipped: 0,
           errors: 1,
+          withdrawn: 0,
         };
         total.errors++;
       }

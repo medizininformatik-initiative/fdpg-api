@@ -58,7 +58,9 @@ export class Nfdi4HealthSyncService implements IExternalSyncService {
   /**
    * Synchronizes all data from NFDI4Health to database.
    * - Creates new entries with PENDING status
-   * - Updates existing entries
+   * - Updates existing entries, and clears `withdrawnAt` on every record that came back
+   * - After a complete run (no error, no limit, as many records as the Hub reported), marks every other
+   *   NFDI4Health record as withdrawn (F1). The sync never deletes a record.
    * - Returns statistics about the sync operation
    * - Throws ConflictException if sync is already running
    */
@@ -80,20 +82,22 @@ export class Nfdi4HealthSyncService implements IExternalSyncService {
     this.syncStartedAt = new Date();
 
     const startTime = Date.now();
-    const stats = {
+    const stats: ISyncStats = {
       fetched: 0,
       created: 0,
       updated: 0,
       skipped: 0,
       errors: 0,
+      withdrawn: 0,
     };
 
     this.logger.log('Starting NFDI4Health data synchronization...');
 
     try {
       // Fetch all data from NFDI4Health
-      const allData = await this.nfdi4HealthService.getAll(20, maxResults);
+      const { items: allData, total } = await this.nfdi4HealthService.getAll(20, maxResults);
       stats.fetched = allData.length;
+      const returnedIdentifiers: string[] = [];
 
       this.logger.log(`Processing ${allData.length} studies from NFDI4Health`);
 
@@ -110,6 +114,7 @@ export class Nfdi4HealthSyncService implements IExternalSyncService {
 
           // Upsert using DataSourceService
           const result = await this.dataSourceCrudService.upsertByExternalIdentifier(externalIdentifier, mappedData);
+          returnedIdentifiers.push(externalIdentifier);
 
           if (result.created) {
             stats.created++;
@@ -125,12 +130,28 @@ export class Nfdi4HealthSyncService implements IExternalSyncService {
         }
       }
 
+      // Only a complete run may say that a record left the Hub: a limit, an error or a short fetch marks nothing.
+      // An empty answer marks nothing either: it more likely means a broken query than a Hub without records.
+      const isComplete = !maxResults && stats.errors === 0 && total > 0 && allData.length === total;
+      if (isComplete) {
+        stats.withdrawn = await this.dataSourceCrudService.markWithdrawnExcept(
+          DataSourceOrigin.NFDI4HEALTH,
+          returnedIdentifiers,
+          new Date(),
+        );
+      } else {
+        this.logger.warn(
+          `Synchronization incomplete (fetched ${allData.length} of ${total}, ${stats.errors} errors` +
+            `${maxResults ? `, limit ${maxResults}` : ''}): no record is marked as withdrawn`,
+        );
+      }
+
       const duration = ((Date.now() - startTime) / 1000).toFixed(2);
       this.logger.log(
         `Synchronization completed in ${duration}s - ` +
           `Fetched: ${stats.fetched}, Created: ${stats.created}, ` +
           `Updated: ${stats.updated}, Skipped: ${stats.skipped}, ` +
-          `Errors: ${stats.errors}`,
+          `Errors: ${stats.errors}, Withdrawn: ${stats.withdrawn}`,
       );
 
       return stats;

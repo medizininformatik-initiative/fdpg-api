@@ -4,10 +4,13 @@ import { DataSourceCrudService } from '../service/data-source-crud.service';
 import { DataSourceStatus, DataSourceOrigin, DataSourceSortField, SortOrder } from '../enum/data-source-status.enum';
 import { DataSourceDocument } from '../schema/data-source.schema';
 import { Language } from 'src/shared/enums/language.enum';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { DataHolderService } from 'src/modules/data-holder/data-holder.service';
 
 describe('DataSourceService', () => {
   let service: DataSourceService;
   let crudService: jest.Mocked<DataSourceCrudService>;
+  let dataHolderService: jest.Mocked<DataHolderService>;
 
   const mockDataSourceDocument = (overrides: any = {}) =>
     ({
@@ -32,15 +35,17 @@ describe('DataSourceService', () => {
             findByExternalIdentifier: jest.fn(),
             findById: jest.fn(),
             searchByQueryAndStatus: jest.fn(),
-            updateStatus: jest.fn(),
+            approve: jest.fn(),
             updateActive: jest.fn(),
           },
         },
+        { provide: DataHolderService, useValue: { exists: jest.fn() } },
       ],
     }).compile();
 
     service = module.get<DataSourceService>(DataSourceService);
     crudService = module.get(DataSourceCrudService);
+    dataHolderService = module.get(DataHolderService);
   });
 
   afterEach(() => {
@@ -88,22 +93,66 @@ describe('DataSourceService', () => {
     });
   });
 
-  describe('updateStatus', () => {
-    it('should update status successfully', async () => {
-      crudService.updateStatus.mockResolvedValue(true);
+  describe('approve (F1)', () => {
+    const pending = (extra: any = {}) => ({ status: DataSourceStatus.PENDING, ...extra }) as any;
 
-      const result = await service.updateStatus('TEST-001', DataSourceStatus.APPROVED);
-
-      expect(result).toBe(true);
-      expect(crudService.updateStatus).toHaveBeenCalledWith('TEST-001', DataSourceStatus.APPROVED);
+    beforeEach(() => {
+      dataHolderService.exists.mockResolvedValue(true);
+      crudService.approve.mockResolvedValue(true);
     });
 
-    it('should return false when data source does not exist', async () => {
-      crudService.updateStatus.mockResolvedValue(false);
+    it('approves a pending record with the chosen data holders, without repeats', async () => {
+      crudService.findByExternalIdentifier.mockResolvedValue(pending());
 
-      const result = await service.updateStatus('NON-EXISTENT', DataSourceStatus.APPROVED);
+      await service.approve('TEST-001', [' h1 ', 'h2', 'h1']);
 
-      expect(result).toBe(false);
+      expect(crudService.approve).toHaveBeenCalledWith('TEST-001', ['h1', 'h2']);
+    });
+
+    it('refuses the Health Study Hub record of MII before reading it (N2)', async () => {
+      await expect(service.approve('nfdi4health-29863', ['h1'])).rejects.toThrow('record of MII');
+      expect(crudService.findByExternalIdentifier).not.toHaveBeenCalled();
+      expect(crudService.approve).not.toHaveBeenCalled();
+    });
+
+    it.each([[undefined], [[]], [['  ']]])('refuses an approval without a data holder (%j)', async (ids) => {
+      await expect(service.approve('TEST-001', ids as any)).rejects.toThrow(BadRequestException);
+      expect(crudService.approve).not.toHaveBeenCalled();
+    });
+
+    it('refuses a data holder that is not in the list', async () => {
+      crudService.findByExternalIdentifier.mockResolvedValue(pending());
+      dataHolderService.exists.mockImplementation(async (id) => id === 'h1');
+
+      await expect(service.approve('TEST-001', ['h1', 'unknown'])).rejects.toThrow(BadRequestException);
+      expect(crudService.approve).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for an unknown record', async () => {
+      crudService.findByExternalIdentifier.mockResolvedValue(null);
+
+      await expect(service.approve('NON-EXISTENT', ['h1'])).rejects.toThrow(NotFoundException);
+    });
+
+    it('refuses a record that is already approved', async () => {
+      crudService.findByExternalIdentifier.mockResolvedValue(pending({ status: DataSourceStatus.APPROVED }));
+
+      await expect(service.approve('TEST-001', ['h1'])).rejects.toThrow(ConflictException);
+      expect(crudService.approve).not.toHaveBeenCalled();
+    });
+
+    it('refuses a record withdrawn from the Hub', async () => {
+      crudService.findByExternalIdentifier.mockResolvedValue(pending({ withdrawnAt: new Date() }));
+
+      await expect(service.approve('TEST-001', ['h1'])).rejects.toThrow(ConflictException);
+      expect(crudService.approve).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when the record changed between reading and writing', async () => {
+      crudService.findByExternalIdentifier.mockResolvedValue(pending());
+      crudService.approve.mockResolvedValue(false);
+
+      await expect(service.approve('TEST-001', ['h1'])).rejects.toThrow(ConflictException);
     });
   });
 

@@ -13,7 +13,7 @@ export class Migration018 implements IDbMigration {
 
     try {
       await this.dataPrivacyConfigModel.updateOne(
-        { platform: PlatformIdentifier.DIFE },
+        { platform: PlatformIdentifier.LegacyDife },
         {
           $set: {
             ...DataPrivacySeedDife,

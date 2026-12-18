@@ -68,10 +68,11 @@ export class TypeOfUseDto extends WithIdForObjectDto {
   @IsArray()
   @IsEnum(DIFEProposalTypeOfUse, { each: true })
   @IsOptional({ groups: [ProposalValidation.IsDraft] })
-  @ExposeForDataSources([PlatformIdentifier.DIFE])
+  // Legacy DIfE display (PHASE1-RULES decision 2)
+  @ExposeForDataSources([PlatformIdentifier.LegacyDife])
   @ValidateIf((o, context) => {
     const proposal = context?.object;
-    return proposal?.selectedDataSources?.includes(PlatformIdentifier.DIFE);
+    return proposal?.selectedDataSources?.includes(PlatformIdentifier.LegacyDife);
   })
   @UiWidget({ type: 'select', format: 'multiple' })
   difeUsage: DIFEProposalTypeOfUse[];

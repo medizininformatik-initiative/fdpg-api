@@ -2,6 +2,7 @@ import { EmailCategory } from 'src/modules/email/types/email-category.enum';
 import { IEmail } from 'src/modules/email/types/email.interface';
 import { Proposal } from 'src/modules/proposal/schema/proposal.schema';
 import { Comment } from 'src/modules/comment/schema/comment.schema';
+import { projectDisplayName } from 'src/modules/proposal/utils/project-name.util';
 
 export const getProposalTaskCompletionEmailForFdpg = (
   validContacts: string[],
@@ -12,7 +13,7 @@ export const getProposalTaskCompletionEmailForFdpg = (
   to: validContacts,
   categories: [EmailCategory.CommentTask],
   subject: 'Aufgabe wurde bearbeitet',
-  text: `Liebes FDPG Team,\n\nfür das Projekt "${proposal.projectAbbreviation}" wurde eine Aufgabe als bearbeitet markiert:\n\n "${comment.content}"\n\n${proposalUrl}`,
+  text: `Liebes FDPG Team,\n\nfür das Projekt "${projectDisplayName(proposal)}" wurde eine Aufgabe als bearbeitet markiert:\n\n "${comment.content}"\n\n${proposalUrl}`,
 });
 
 export const getProposalTaskCompletionEmailForDiz = (
@@ -24,7 +25,7 @@ export const getProposalTaskCompletionEmailForDiz = (
   to: validContacts,
   categories: [EmailCategory.CommentTask],
   subject: 'Aufgabe wurde bearbeitet',
-  text: `Für das Projekt "${proposal.projectAbbreviation}" wurde eine Aufgabe als bearbeitet markiert: \n\n ${comment.content}`,
+  text: `Für das Projekt "${projectDisplayName(proposal)}" wurde eine Aufgabe als bearbeitet markiert: \n\n ${comment.content}`,
 });
 
 export const getProposalTaskCompletionEmailForUac = (
@@ -36,5 +37,5 @@ export const getProposalTaskCompletionEmailForUac = (
   to: validContacts,
   categories: [EmailCategory.CommentTask],
   subject: 'Aufgabe wurde bearbeitet',
-  text: `Für das Projekt "${proposal.projectAbbreviation}" wurde eine Aufgabe als bearbeitet markiert: \n\n ${comment.content}`,
+  text: `Für das Projekt "${projectDisplayName(proposal)}" wurde eine Aufgabe als bearbeitet markiert: \n\n ${comment.content}`,
 });

@@ -11,6 +11,8 @@ import { Role } from 'src/shared/enums/role.enum';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
 import { FhirAuthenticationClient } from 'src/modules/fhir/fhir-authentication.client';
 import { LocationService } from 'src/modules/location/service/location.service';
+import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
+import { GuideService } from 'src/modules/guide/guide.service';
 import { ProposalCrudService } from '../proposal-crud.service';
 import { EventEngineService } from 'src/modules/event-engine/event-engine.service';
 import { SharedService } from 'src/shared/shared.service';
@@ -20,6 +22,9 @@ import { ProposalSyncService } from '../proposal-sync.service';
 import { MongooseModule } from '@nestjs/mongoose';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { CacheModule } from '@nestjs/cache-manager';
+import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
+import { VariablesSettingsService } from 'src/modules/form-definition/variables-settings.service';
+import { ResearcherDictionaryService } from 'src/modules/data-dictionary/service/researcher-dictionary.service';
 import { DeliveryAcceptance, SubDeliveryStatus } from '../../enums/data-delivery.enum';
 import { DeliveryInfoStatus } from '../../enums/delivery-info-status.enum';
 
@@ -155,6 +160,8 @@ describeWithMongo(
     CacheModule.register(),
     ProposalCrudService,
     LocationService,
+    { provide: DataSourceConfigService, useValue: { findOfferedFormVersion: jest.fn() } },
+    { provide: GuideService, useValue: { confirmFinalCheck: jest.fn() } },
     { provide: SharedService, useValue: { deleteProposalWithDependencies: jest.fn() } },
     { provide: EventEngineService, useValue: { handleProposalStatusChange: jest.fn() } },
     { provide: StatusChangeService, useValue: { handleEffects: jest.fn() } },
@@ -164,6 +171,19 @@ describeWithMongo(
     { provide: FhirAuthenticationClient, useValue: { obtainToken: jest.fn() } },
     { provide: KeycloakClient, useValue: { obtainToken: jest.fn() } },
     { provide: StorageService, useValue: { uploadFile: jest.fn(), deleteFile: jest.fn() } },
+    // The configured-form checks are out of these tests: answers and the page-3 text are taken as they are sent.
+    {
+      provide: FormDefinitionService,
+      useValue: { checkConfiguredAnswers: jest.fn(async (part) => part.answers ?? {}) },
+    },
+    {
+      provide: VariablesSettingsService,
+      useValue: { checkText: jest.fn(async (part) => part.variableText?.trim() || undefined) },
+    },
+    {
+      provide: ResearcherDictionaryService,
+      useValue: { checkSelections: jest.fn(async (_key, selections) => selections) },
+    },
   ],
   (getContext) => {
     let context: MongoTestContext;

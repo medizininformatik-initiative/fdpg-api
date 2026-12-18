@@ -4,7 +4,7 @@ import { DataPrivacyConfig } from 'src/modules/admin/schema/data-privacy/data-pr
 import { ProposalTypeOfUse } from 'src/modules/proposal/enums/proposal-type-of-use.enum';
 
 export const DataPrivacySeedDife = {
-  platform: PlatformIdentifier.DIFE,
+  platform: PlatformIdentifier.LegacyDife,
   type: ConfigType.DataPrivacy,
   messages: {
     all: {

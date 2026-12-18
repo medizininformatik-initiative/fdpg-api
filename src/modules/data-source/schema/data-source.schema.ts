@@ -2,6 +2,10 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import { DataSourceStatus, DataSourceOrigin } from '../enum/data-source-status.enum';
 import { DataSourceLanguage, DataSourceLanguageSchema } from './sub-schema/data-source-language.schema';
+import {
+  HubContributorOrganisation,
+  HubContributorOrganisationSchema,
+} from './sub-schema/hub-contributor-organisation.schema';
 
 export type DataSourceDocument = DataSource & Document;
 
@@ -102,6 +106,10 @@ export class DataSource {
   })
   status: DataSourceStatus;
 
+  /**
+   * Not read since Phase 1 (F1): the "Active" switch sits on the configured data source. Approving a record no
+   * longer sets it. Kept until delivery B removes it with a migration (`PHASE1-RULES.md` decision 16).
+   */
   @Prop({
     type: Boolean,
     required: true,
@@ -117,6 +125,28 @@ export class DataSource {
     required: false,
   })
   approvalDate?: Date;
+
+  /** The record's keywords, as the Hub gives them. Kept current by the sync. */
+  @Prop({ type: [String], default: undefined })
+  keywords?: string[];
+
+  /**
+   * The organisations that contribute to the study, from the Hub: organisational contributors and the affiliations
+   * of personal contributors. Help for Admin only, never data holders by themselves. No personal data is stored.
+   */
+  @Prop({ type: [HubContributorOrganisationSchema], default: undefined })
+  contributorOrganisations?: HubContributorOrganisation[];
+
+  /** The data holders Admin chose when approving the record (F1). The first one prefills the data source's. */
+  @Prop({ type: [String], default: undefined })
+  dataHolderIds?: string[];
+
+  /**
+   * Set by a complete synchronisation when the record no longer comes back from the Hub; cleared when it returns.
+   * The sync never deletes a record (F1).
+   */
+  @Prop({ type: Date })
+  withdrawnAt?: Date;
 
   /**
    * Timestamp when the document was created (auto-managed by Mongoose).

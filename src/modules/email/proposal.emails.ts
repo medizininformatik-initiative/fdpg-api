@@ -5,6 +5,7 @@ import { getLocaleDateString } from 'src/shared/utils/date.utils';
 import { ProposalWithoutContent } from '../event-engine/types/proposal-without-content.type';
 import { HistoryEventType } from '../proposal/enums/history-event.enum';
 import { EmailParameterMap } from './types/template-email-param-keys.types';
+import { projectDisplayName } from '../proposal/utils/project-name.util';
 
 export const buildParticipatingEmailSummary = (
   validContacts: string[],
@@ -28,7 +29,7 @@ export const buildParticipatingEmailSummary = (
     categories: [EmailCategory.ParticipatingScientistSummary],
     templateId: 46,
     params: {
-      projectAbbreviation: proposal.projectAbbreviation,
+      projectAbbreviation: projectDisplayName(proposal),
       projectLink: proposalUrl,
       projectResearchers,
       conditionProposalRejected: changes.includes(HistoryEventType.ProposalRejected),
@@ -58,7 +59,7 @@ export const researcherEmail = (
     categories,
     templateId: 57,
     params: {
-      projectAbbreviation: proposal.projectAbbreviation,
+      projectAbbreviation: projectDisplayName(proposal),
       projectLink,
       conditionProposalRejected: !!emailParameterMap['conditionProposalRejected'],
       conditionProposalRework: !!emailParameterMap['conditionProposalRework'],
@@ -90,7 +91,7 @@ export const fdpgEmail = (
     categories,
     templateId: 58,
     params: {
-      projectAbbreviation: proposal.projectAbbreviation,
+      projectAbbreviation: projectDisplayName(proposal),
       projectLink: projectLink,
       conditionProposalRejected: !!emailParameterMap['conditionProposalRejected'],
       conditionProposalFdpgCheck: !!emailParameterMap['conditionProposalFdpgCheck'],
@@ -136,7 +137,7 @@ export const dizEmail = (
     categories,
     templateId: 59,
     params: {
-      projectAbbreviation: proposal.projectAbbreviation,
+      projectAbbreviation: projectDisplayName(proposal),
       projectLink: projectLink,
       timestamp,
       conditionProposalRejected: !!emailParameterMap['conditionProposalRejected'],
@@ -173,7 +174,7 @@ export const uacEmail = (
     categories,
     templateId: 60,
     params: {
-      projectAbbreviation: proposal.projectAbbreviation,
+      projectAbbreviation: projectDisplayName(proposal),
       projectLink: projectLink,
       timestamp,
       conditionProposalLocationCheckDizForward: !!emailParameterMap['conditionProposalLocationCheckDizForward'],

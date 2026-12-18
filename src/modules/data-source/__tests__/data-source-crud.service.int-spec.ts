@@ -169,30 +169,104 @@ describeWithMongo(
       });
     });
 
-    describe('updateStatus', () => {
-      it('should update status of data source', async () => {
-        await dataSourceModel.create({
-          externalIdentifier: 'TEST-006',
-          origin: DataSourceOrigin.NFDI4HEALTH,
-          status: DataSourceStatus.PENDING,
-          titles: [{ language: Language.EN, value: 'Test Source' }],
-          descriptions: [],
-          classification: 'Study',
-          collection: 'Test Collection',
-          active: false,
-        });
+    const hubRecord = (externalIdentifier: string, extra: Partial<DataSource> = {}) => ({
+      externalIdentifier,
+      origin: DataSourceOrigin.NFDI4HEALTH,
+      status: DataSourceStatus.PENDING,
+      titles: [{ language: Language.EN, value: 'Test Source' }],
+      descriptions: [],
+      classification: 'Study',
+      collection: 'Test Collection',
+      active: false,
+      ...extra,
+    });
 
-        const updated = await dataSourceCrudService.updateStatus('TEST-006', DataSourceStatus.APPROVED);
+    describe('approve (F1)', () => {
+      it('approves a pending record with its data holders and does not switch it on', async () => {
+        await dataSourceModel.create(hubRecord('TEST-006'));
+
+        const updated = await dataSourceCrudService.approve('TEST-006', ['holder-1', 'holder-2']);
 
         expect(updated).toBe(true);
-
         const found = await dataSourceModel.findOne({ externalIdentifier: 'TEST-006' });
         expect(found!.status).toBe(DataSourceStatus.APPROVED);
+        expect(found!.dataHolderIds).toEqual(['holder-1', 'holder-2']);
+        expect(found!.approvalDate).toBeInstanceOf(Date);
+        expect(found!.active).toBe(false);
       });
 
-      it('should return false for non-existent external identifier', async () => {
-        const result = await dataSourceCrudService.updateStatus('NON-EXISTENT', DataSourceStatus.APPROVED);
-        expect(result).toBe(false);
+      it('changes nothing for a record that is already approved', async () => {
+        await dataSourceModel.create(
+          hubRecord('TEST-007', { status: DataSourceStatus.APPROVED, dataHolderIds: ['a'] }),
+        );
+
+        expect(await dataSourceCrudService.approve('TEST-007', ['b'])).toBe(false);
+        const found = await dataSourceModel.findOne({ externalIdentifier: 'TEST-007' });
+        expect(found!.dataHolderIds).toEqual(['a']);
+      });
+
+      it('changes nothing for a withdrawn record', async () => {
+        await dataSourceModel.create(hubRecord('TEST-008', { withdrawnAt: new Date() }));
+
+        expect(await dataSourceCrudService.approve('TEST-008', ['a'])).toBe(false);
+      });
+
+      it('returns false for a non-existent external identifier', async () => {
+        expect(await dataSourceCrudService.approve('NON-EXISTENT', ['a'])).toBe(false);
+      });
+    });
+
+    describe('records that left the Hub (F1)', () => {
+      it('marks only the records that did not come back, and keeps an earlier date', async () => {
+        const earlier = new Date('2026-01-01T00:00:00Z');
+        await dataSourceModel.create([
+          hubRecord('BACK-1'),
+          hubRecord('GONE-1'),
+          hubRecord('GONE-2', { withdrawnAt: earlier }),
+        ]);
+
+        const marked = await dataSourceCrudService.markWithdrawnExcept(
+          DataSourceOrigin.NFDI4HEALTH,
+          ['BACK-1'],
+          new Date('2026-12-09T00:00:00Z'),
+        );
+
+        expect(marked).toBe(1);
+        expect((await dataSourceModel.findOne({ externalIdentifier: 'BACK-1' }))!.withdrawnAt).toBeUndefined();
+        expect((await dataSourceModel.findOne({ externalIdentifier: 'GONE-1' }))!.withdrawnAt).toEqual(
+          new Date('2026-12-09T00:00:00Z'),
+        );
+        expect((await dataSourceModel.findOne({ externalIdentifier: 'GONE-2' }))!.withdrawnAt).toEqual(earlier);
+      });
+
+      it('clears the mark when the record comes back, and keeps status and data holders', async () => {
+        await dataSourceModel.create(
+          hubRecord('BACK-2', { status: DataSourceStatus.APPROVED, dataHolderIds: ['h1'], withdrawnAt: new Date() }),
+        );
+
+        const result = await dataSourceCrudService.upsertByExternalIdentifier('BACK-2', {
+          ...hubRecord('BACK-2'),
+          keywords: ['diabetes'],
+        });
+
+        expect(result.created).toBe(false);
+        const found = await dataSourceModel.findOne({ externalIdentifier: 'BACK-2' });
+        expect(found!.withdrawnAt).toBeUndefined();
+        expect(found!.status).toBe(DataSourceStatus.APPROVED);
+        expect(found!.dataHolderIds).toEqual(['h1']);
+        expect(found!.keywords).toEqual(['diabetes']);
+      });
+    });
+
+    describe('searchByQueryAndStatus with special characters (F1)', () => {
+      it('matches the text literally instead of failing on "("', async () => {
+        await dataSourceModel.create(
+          hubRecord('PAREN-1', { titles: [{ language: Language.EN, value: 'Study (pilot)' }] }),
+        );
+
+        const result = await dataSourceCrudService.searchByQueryAndStatus(false, '(pilot', undefined, 0, 10);
+
+        expect(result.total).toBe(1);
       });
     });
 

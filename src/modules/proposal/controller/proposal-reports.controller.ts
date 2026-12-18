@@ -21,6 +21,7 @@ import { MongoIdParamDto, MongoTwoIdsParamDto } from 'src/shared/dto/mongo-id-pa
 import { Role } from 'src/shared/enums/role.enum';
 import { FdpgRequest } from 'src/shared/types/request-user.interface';
 import { createMulterOptions } from 'src/shared/utils/multer-options.util';
+import { UseCaseUpload } from '../enums/upload-type.enum';
 import { ProposalValidation } from '../decorators/validation.decorator';
 import {
   ReportCreateDto,
@@ -42,7 +43,7 @@ export class ProposalReportController {
   @ApiOperation({
     summary: `Creates a report and adds it to the proposal. The report can contain up to ${REPORTS_MAX_UPLOAD_COUNT} uploads`,
   })
-  @UseInterceptors(FilesInterceptor('files', REPORTS_MAX_UPLOAD_COUNT, createMulterOptions('images')))
+  @UseInterceptors(FilesInterceptor('files', REPORTS_MAX_UPLOAD_COUNT, createMulterOptions(UseCaseUpload.ReportUpload)))
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: ReportCreateWithFilesDto })
   async createReport(
@@ -80,7 +81,7 @@ export class ProposalReportController {
   @ProposalValidation()
   @ApiNotFoundResponse({ description: 'Item to update could not be found' })
   @ApiOperation({ summary: `Updates a report. The report can contain up to ${REPORTS_MAX_UPLOAD_COUNT} uploads` })
-  @UseInterceptors(FilesInterceptor('files', REPORTS_MAX_UPLOAD_COUNT, createMulterOptions('images')))
+  @UseInterceptors(FilesInterceptor('files', REPORTS_MAX_UPLOAD_COUNT, createMulterOptions(UseCaseUpload.ReportUpload)))
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: ReportUpdateWithFilesDto })
   async updateReport(

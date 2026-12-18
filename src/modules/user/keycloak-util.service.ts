@@ -96,12 +96,8 @@ export class KeycloakUtilService {
         .map((raw) => raw.trim())
         .filter(Boolean)
         .map((token) => token.toUpperCase())
-        .map((upper) => {
-          const key = (Object.keys(PlatformIdentifier) as Array<keyof typeof PlatformIdentifier>).find(
-            (k) => k.toUpperCase() === upper,
-          );
-          return key ? PlatformIdentifier[key] : undefined;
-        })
+        // Matched by the stored value, not the member name: `LegacyDife` holds the value 'DIFE'.
+        .map((upper) => Object.values(PlatformIdentifier).find((value) => value === upper))
         .filter((val): val is PlatformIdentifier => Boolean(val));
 
       return assignedDataSources.some((assignedDataSource) => assignedDataSource === dataSource);

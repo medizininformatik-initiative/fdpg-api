@@ -80,6 +80,9 @@ import { ProjectAssigneeDto } from '../dto/proposal/project-assignee.dto';
 import { HistoryEventType } from '../enums/history-event.enum';
 import { ProposalSyncService } from './proposal-sync.service';
 import { Logger } from '@nestjs/common';
+import { refuseConfiguredHandInOutsidePageNine } from '../utils/final-check.util';
+import { refuseWriteToLegacyDife } from '../utils/legacy-dife.util';
+import { projectFileName } from '../utils/project-name.util';
 
 @Injectable()
 export class ProposalMiscService {
@@ -199,6 +202,9 @@ export class ProposalMiscService {
     }
     validateStatusChange(toBeUpdated, status, user);
     const isReturn = isReturnFromFinished(oldStatus, status);
+    // FDPG-6: this route does not check the content, so an application to a configured data source is handed in on
+    // page 9 through the update route.
+    refuseConfiguredHandInOutsidePageNine([toBeUpdated], oldStatus, status);
 
     if (oldStatus !== ProposalStatus.Draft) {
       // TODO: Implement content validation for non-draft proposals
@@ -349,6 +355,8 @@ export class ProposalMiscService {
     user: IRequestUser,
   ): Promise<void> {
     const toBeUpdated = await this.proposalCrudService.findDocument(proposalId, user);
+    // This write loads the application without `willBeModified`, so the DIfE lock is applied here (decision 2).
+    refuseWriteToLegacyDife(toBeUpdated, user);
 
     validateUpdateAdditionalInformationAccess(toBeUpdated, user);
 
@@ -373,6 +381,8 @@ export class ProposalMiscService {
     if (!proposal) {
       throw new NotFoundException('Proposal not found');
     }
+    // This write loads the application without `willBeModified`, so the DIfE lock is applied here (decision 2).
+    refuseWriteToLegacyDife(proposal, user);
 
     // Ensure only FdpgMember can modify deadlines
     if (![Role.FdpgMember, Role.DataSourceMember].some((allowedRole) => user.singleKnownRole === allowedRole)) {
@@ -482,8 +492,8 @@ export class ProposalMiscService {
 
     try {
       const blobName = getBlobName(toBeUpdated.id, UseCaseUpload.FeasibilityQuery);
-      await this.storageService.uploadFile(blobName, file, user);
-      const upload = new UploadDto(blobName, file, UseCaseUpload.FeasibilityQuery, user);
+      const scan = await this.storageService.uploadFile(blobName, file, user, UseCaseUpload.FeasibilityQuery);
+      const upload = new UploadDto(blobName, file, UseCaseUpload.FeasibilityQuery, user, scan);
 
       addUpload(toBeUpdated, upload);
 
@@ -698,7 +708,7 @@ export class ProposalMiscService {
 
     const csvBuffer = await this.generateLocationCsv(proposalId, user);
 
-    const filename = `${new Date().toISOString().split('T')[0]}-location-contracting-info-${proposal.projectAbbreviation}.csv`;
+    const filename = `${new Date().toISOString().split('T')[0]}-location-contracting-info-${projectFileName(proposal)}.csv`;
 
     const tempFile: Express.Multer.File = {
       buffer: csvBuffer,
@@ -828,6 +838,8 @@ export class ProposalMiscService {
     if (!proposal) {
       throw new NotFoundException('Proposal not found');
     }
+    // This write loads the application without `willBeModified`, so the DIfE lock is applied here (decision 2).
+    refuseWriteToLegacyDife(proposal, user);
 
     const userLocationDoc = await this.locationService.findById(user.miiLocation);
     const userLocation = userLocationDoc?.toObject() as Location;
@@ -874,6 +886,8 @@ export class ProposalMiscService {
     if (!proposal) {
       throw new NotFoundException('Proposal not found');
     }
+    // This write loads the application without `willBeModified`, so the DIfE lock is applied here (decision 2).
+    refuseWriteToLegacyDife(proposal, user);
 
     const userLocationDoc = await this.locationService.findById(user.miiLocation);
     const userLocation = userLocationDoc?.toObject() as Location;
@@ -917,10 +931,6 @@ export class ProposalMiscService {
       throw new NotFoundException('No uploads found for this proposal');
     }
 
-    if (!proposal.projectAbbreviation) {
-      throw new NotFoundException('Project abbreviation not found for this proposal');
-    }
-
     const zip = new JSZip();
 
     const excludedTypes: string[] = [
@@ -961,7 +971,8 @@ export class ProposalMiscService {
     }
 
     const zipBuffer = await zip.generateAsync({ type: 'nodebuffer' });
-    return { zipBuffer, projectAbbreviation: proposal.projectAbbreviation };
+    // An application to a configured data source may have no abbreviation (FDPG-7): its id names the file then.
+    return { zipBuffer, projectAbbreviation: projectFileName(proposal) };
   }
 
   async updateApplicantParticipantRole(

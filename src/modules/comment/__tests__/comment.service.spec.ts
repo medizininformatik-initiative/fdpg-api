@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { plainToClass } from 'class-transformer';
@@ -20,6 +20,8 @@ import { ReferenceType } from '../enums/reference-type.enum';
 import { Comment, CommentDocument } from '../schema/comment.schema';
 import { ProposalCrudService } from 'src/modules/proposal/services/proposal-crud.service';
 import { ProposalStatus } from 'src/modules/proposal/enums/proposal-status.enum';
+import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+import { LEGACY_DIFE_READ_ONLY_MESSAGE } from 'src/modules/proposal/utils/legacy-dife.util';
 
 class CommentModel {
   save: jest.Mock;
@@ -1063,6 +1065,65 @@ describe('CommentService', () => {
 
       expect(addFdpgTaskAndReturnId).toHaveBeenCalledWith(proposal, FdpgTaskType.Comment);
       expect(answer.isDone).toBeFalsy();
+    });
+  });
+
+  describe('the read-only lock of old DIfE applications (decision 2, S7)', () => {
+    const legacyDife = () =>
+      ({
+        save: jest.fn(),
+        version: { mayor: 1, minor: 0 },
+        selectedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife],
+      }) as unknown as ProposalDocument;
+    const proposalComment = () => ({
+      save: jest.fn(),
+      referenceType: ReferenceType.Proposal,
+      referenceDocumentId,
+      type: CommentType.ProposalTask,
+      fdpgTaskId: 'taskId',
+      owner: { id: 'userId', role: Role.FdpgMember },
+      answers: [{ _id: 'answerId', owner: { id: 'userId', role: Role.DizMember } }],
+    });
+    const diz = { userId: 'userId', singleKnownRole: Role.DizMember } as unknown as IRequestUser;
+
+    beforeEach(() => {
+      (getAnswer as jest.Mock).mockReturnValue({
+        answer: { _id: 'answerId', owner: { id: 'userId', role: Role.DizMember } },
+        answerIndex: 0,
+      });
+    });
+
+    it.each([
+      ['create', () => service.create(createCommentDto, commentReferenceDto, diz)],
+      ['createAnswer', () => service.createAnswer(answerCreateDto, commentId, diz)],
+      ['deleteComment', () => service.deleteComment(commentId, diz)],
+      ['markCommentAsDone', () => service.markCommentAsDone(commentId, true, diz)],
+      ['deleteAnswer', () => service.deleteAnswer(commentId, 'answerId', diz)],
+      ['markAnswerAsDone', () => service.markAnswerAsDone(commentId, 'answerId', true, diz)],
+    ])('refuses %s for a site and writes nothing', async (_name, call) => {
+      const proposal = legacyDife();
+      const comment = proposalComment();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposal);
+      CommentModel.findById.mockResolvedValueOnce(comment);
+      commentReferenceDto.referenceType = referenceType;
+
+      const error = await getError(call);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).message).toBe(LEGACY_DIFE_READ_ONLY_MESSAGE);
+      expect(proposal.save).not.toHaveBeenCalled();
+      expect(comment.save).not.toHaveBeenCalled();
+    });
+
+    it('lets the FDPG office comment on an old DIfE application', async () => {
+      const proposal = legacyDife();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposal);
+      commentReferenceDto.referenceType = referenceType;
+      const office = { singleKnownRole: Role.FdpgMember } as unknown as IRequestUser;
+
+      const result = (await service.create(createCommentDto, commentReferenceDto, office)) as any;
+
+      expect(result.referenceDocumentId).toEqual(referenceDocumentId);
     });
   });
 });

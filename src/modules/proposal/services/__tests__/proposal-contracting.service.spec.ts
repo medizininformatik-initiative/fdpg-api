@@ -10,6 +10,7 @@ import { SetDizApprovalDto } from '../../dto/set-diz-approval.dto';
 import { SetUacApprovalDto } from '../../dto/set-uac-approval.dto';
 import { SignContractDto } from '../../dto/sign-contract.dto';
 import { ProposalStatus } from '../../enums/proposal-status.enum';
+import { UseCaseUpload } from '../../enums/upload-type.enum';
 import { ProposalDocument } from '../../schema/proposal.schema';
 import { addContractSign } from '../../utils/add-contract-sign.util';
 import {
@@ -32,6 +33,7 @@ import { addUpload } from '../../utils/proposal.utils';
 import { revertLocationVote } from '../../utils/revert-location-vote.util';
 import { validateContractSign, validateContractSkip } from '../../utils/validate-contract-sign.util';
 import { validateStatusChange } from '../../utils/validate-status-change.util';
+import { validateUploadDeletion } from '../../utils/validate-upload-deletion.util';
 import {
   validateDizApproval,
   validateDizConditionApproval,
@@ -99,6 +101,10 @@ jest.mock('../../utils/proposal.utils', () => ({
 
 jest.mock('../../utils/validate-status-change.util', () => ({
   validateStatusChange: jest.fn(),
+}));
+
+jest.mock('../../utils/validate-upload-deletion.util', () => ({
+  validateUploadDeletion: jest.fn(),
 }));
 
 jest.mock('../../utils/validate-contract-sign.util', () => ({
@@ -528,7 +534,12 @@ describe('ProposalContractingService', () => {
           expect.objectContaining({ blobName: 'blobName' }),
           undefined,
         );
-        expect(storageService.uploadFile).toHaveBeenCalledWith('blobName', file, request.user);
+        expect(storageService.uploadFile).toHaveBeenCalledWith(
+          'blobName',
+          file,
+          request.user,
+          UseCaseUpload.ContractCondition,
+        );
       } else {
         expect(addUacApprovalWithCondition).toHaveBeenCalledWith(
           proposalDocument,
@@ -886,7 +897,12 @@ describe('ProposalContractingService', () => {
         request.user,
         !isValidStatus,
       );
-      expect(storageService.uploadFile).toHaveBeenCalledWith('blobName', file, request.user);
+      expect(storageService.uploadFile).toHaveBeenCalledWith(
+        'blobName',
+        file,
+        request.user,
+        UseCaseUpload.ContractDraft,
+      );
       expect(addUpload).toHaveBeenCalledWith(proposalDocument, expect.objectContaining({ blobName: 'blobName' }));
       expect(statusChangeService.handleEffects).toHaveBeenCalledWith(expectedDocument, proposalStatus, request.user, [
         'MRI',
@@ -1009,6 +1025,60 @@ describe('ProposalContractingService', () => {
       expect(addUpload).toHaveBeenCalledTimes(1);
       expect(addHistoryItemForContractUpdate).toHaveBeenCalledTimes(1);
       expect(proposalDocument.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('should keep the existing draft when the replacement file is rejected', async () => {
+      const contractDraftReplaceId = 'contractDraftReplaceId';
+      const existingUpload = { _id: contractDraftReplaceId, blobName: 'existingBlobName' };
+      const proposalDocument = {
+        ...getProposalDocument(),
+        status: ProposalStatus.Contracting,
+        uploads: [existingUpload],
+      } as any as ProposalDocument;
+
+      const file = { buffer: 'buffer' } as any as Express.Multer.File;
+
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+      proposalUploadService.deleteUpload.mockImplementation(async (proposal: any, uploadId: string) => {
+        proposal.uploads = proposal.uploads.filter((upload: { _id: string }) => upload._id !== uploadId);
+      });
+      storageService.uploadFile.mockRejectedValueOnce(new ForbiddenException('File rejected'));
+
+      await expect(
+        proposalContractingService.updateContractDraft(proposalId, file, contractDraftReplaceId, request.user),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(proposalUploadService.deleteUpload).not.toHaveBeenCalled();
+      expect(proposalDocument.uploads).toEqual([existingUpload]);
+      expect(addUpload).not.toHaveBeenCalled();
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+    });
+
+    it('checks that the old draft may be removed before it stores the new one (S11)', async () => {
+      const contractDraftReplaceId = 'contractDraftReplaceId';
+      const existingUpload = { _id: contractDraftReplaceId, blobName: 'existingBlobName' };
+      const proposalDocument = {
+        ...getProposalDocument(),
+        status: ProposalStatus.Contracting,
+        uploads: [existingUpload],
+      } as any as ProposalDocument;
+      jest.spyOn(proposalCrudService, 'findDocument').mockResolvedValueOnce(proposalDocument);
+      (validateUploadDeletion as jest.Mock).mockImplementationOnce(() => {
+        throw new ForbiddenException('Not yours');
+      });
+
+      await expect(
+        proposalContractingService.updateContractDraft(
+          proposalId,
+          { buffer: 'buffer' } as any as Express.Multer.File,
+          contractDraftReplaceId,
+          request.user,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(validateUploadDeletion).toHaveBeenCalledWith(proposalDocument, existingUpload, request.user);
+      expect(storageService.uploadFile).not.toHaveBeenCalled();
+      expect(proposalDocument.save).not.toHaveBeenCalled();
     });
 
     it('should throw', async () => {

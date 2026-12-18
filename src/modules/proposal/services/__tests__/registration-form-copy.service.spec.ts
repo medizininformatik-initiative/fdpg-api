@@ -64,6 +64,8 @@ describe('RegistrationFormCopyService', () => {
         _id: proposalId,
         projectAbbreviation: 'ORIGINAL-PROJECT',
         dataSourceLocaleId: 'DIFE-12345',
+        configuredDataSources: [{ key: 'GEMTEX', formVersion: 1, answers: {} }],
+        finalCheckConfirmations: [{ guideVersion: 1, statements: [] }],
         status: ProposalStatus.Contracting,
         owner: { id: 'owner-id', name: 'Owner Name' },
         ownerId: 'owner-id',
@@ -174,6 +176,14 @@ describe('RegistrationFormCopyService', () => {
       const newProposal = originalProposal._newProposalRef;
 
       expect(newProposal.dataSourceLocaleId).toBeUndefined();
+    });
+
+    it('registers a configured application as today: no configured data source, no final check (FDPG-6)', async () => {
+      await service.copyAsInternalRegistration(proposalId, fdpgRequest.user);
+      const newProposal = originalProposal._newProposalRef;
+
+      expect(newProposal.configuredDataSources).toBeUndefined();
+      expect(newProposal.finalCheckConfirmations).toBeUndefined();
     });
 
     it('should set status to Draft', async () => {

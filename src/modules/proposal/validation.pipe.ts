@@ -84,9 +84,14 @@ export class ProposalValidationPipe implements PipeTransform<any> {
       groups.push(ProposalValidation.IsBiosampleType);
     }
 
-    // If DIFE is selected, add DIFE validation group
-    if (object.selectedDataSources?.includes(PlatformIdentifier.DIFE)) {
+    // If DIFE is selected, add DIFE validation group. Kept until delivery B (PHASE1-RULES decision 16).
+    if (object.selectedDataSources?.includes(PlatformIdentifier.LegacyDife)) {
       groups.push(ProposalValidation.IsDIFEDataSource);
+    }
+
+    // FDPG-7: the switchable basic fields follow the configured data source's settings, not today's rules.
+    if (object.configuredDataSources?.length) {
+      groups.push(ProposalValidation.IsConfiguredDataSource);
     }
 
     // If MII is selected, add MII validation group

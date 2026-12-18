@@ -29,7 +29,9 @@ import { validateFdpgCheckStatus } from '../../utils/validate-fdpg-check-status.
 import { updateFdpgChecklist } from '../../utils/add-fdpg-checklist.util';
 import { findByKeyNested } from 'src/shared/utils/find-by-key-nested.util';
 import { getError } from 'test/get-error';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+import { LEGACY_DIFE_READ_ONLY_MESSAGE } from '../../utils/legacy-dife.util';
 import { ProposalTypeOfUse } from '../../enums/proposal-type-of-use.enum';
 import { SchedulerService } from 'src/modules/scheduler/scheduler.service';
 import { DueDateEnum } from '../../enums/due-date.enum';
@@ -532,6 +534,51 @@ describe('ProposalMiscService', () => {
       expect(eventEngineService.handleProposalStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({ status: newStatus }),
       );
+    });
+
+    describe('hand-in of a configured application (FDPG-6)', () => {
+      const configuredDocument = (status: ProposalStatus) => {
+        const proposalDocument = getProposalDocument();
+        proposalDocument.status = status;
+        proposalDocument.configuredDataSources = [{ key: 'GEMTEX', formVersion: 1, answers: {} }];
+        return proposalDocument;
+      };
+
+      test.each([ProposalStatus.Draft, ProposalStatus.Rework])(
+        'from %s is refused here, because this route does not check the content, and nothing is saved',
+        async (oldStatus) => {
+          const proposalDocument = configuredDocument(oldStatus);
+          proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+          await expect(
+            proposalMiscService.setStatus(proposalId, ProposalStatus.FdpgCheck, request.user),
+          ).rejects.toThrow(BadRequestException);
+
+          expect(statusChangeService.handleEffects).not.toHaveBeenCalled();
+          expect(proposalDocument.save).not.toHaveBeenCalled();
+          expect(proposalDocument.status).toBe(oldStatus);
+        },
+      );
+
+      it('leaves the hand-in of an MII application as today', async () => {
+        const proposalDocument = getProposalDocument();
+        proposalDocument.status = ProposalStatus.Draft;
+        proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+        await proposalMiscService.setStatus(proposalId, ProposalStatus.FdpgCheck, request.user);
+
+        expect(proposalDocument.save).toHaveBeenCalled();
+        expect(proposalDocument.finalCheckConfirmations).toBeUndefined();
+      });
+
+      it('allows other status changes of a configured application', async () => {
+        const proposalDocument = configuredDocument(ProposalStatus.FdpgCheck);
+        proposalCrudService.findDocument.mockResolvedValueOnce(proposalDocument);
+
+        await proposalMiscService.setStatus(proposalId, ProposalStatus.Rework, request.user);
+
+        expect(proposalDocument.save).toHaveBeenCalled();
+      });
     });
 
     it('should set ignore the same status', async () => {
@@ -2206,6 +2253,41 @@ describe('ProposalMiscService', () => {
       await expect(
         proposalMiscService.updateDizDetails(proposalId, dizDetailsId, updateDto, request.user),
       ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
+  describe('the read-only lock of old DIfE applications on the site write paths (decision 2, S7)', () => {
+    const dizUser = {
+      userId: 'userId',
+      roles: [Role.DizMember],
+      singleKnownRole: Role.DizMember,
+      miiLocation: 'UKL',
+      isFromLocation: true,
+      isKnownLocation: true,
+    } as any;
+    const legacyDife = () =>
+      ({
+        ...getProposalDocument(),
+        selectedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife],
+        dizDetails: [{ _id: 'dizDetailsId', location: 'UKL' }],
+        dizApprovedLocations: ['UKL'],
+        uacApprovedLocations: ['UKL'],
+      }) as any;
+
+    it.each([
+      [
+        'updateAdditionalInformationForLocation',
+        () => proposalMiscService.updateAdditionalInformationForLocation(proposalId, {} as any, dizUser),
+      ],
+      ['setDeadlines', () => proposalMiscService.setDeadlines(proposalId, {} as any, dizUser)],
+      ['createDizDetails', () => proposalMiscService.createDizDetails(proposalId, {} as any, dizUser)],
+      ['updateDizDetails', () => proposalMiscService.updateDizDetails(proposalId, 'dizDetailsId', {} as any, dizUser)],
+    ])('refuses %s for a site and saves nothing', async (_name, call) => {
+      const proposal = legacyDife();
+      proposalCrudService.findDocument.mockResolvedValueOnce(proposal);
+
+      await expect(call()).rejects.toThrow(new BadRequestException(LEGACY_DIFE_READ_ONLY_MESSAGE));
+      expect(proposal.save).not.toHaveBeenCalled();
     });
   });
 });

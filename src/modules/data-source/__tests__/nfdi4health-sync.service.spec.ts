@@ -31,6 +31,9 @@ describe('Nfdi4HealthSyncService', () => {
     },
   ] as any;
 
+  /** What the Hub fetch returns: the records and the total the Hub reported. */
+  const fetched = (items: any[], total: number = items.length) => ({ items, total });
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -46,6 +49,7 @@ describe('Nfdi4HealthSyncService', () => {
           useValue: {
             findByExternalIdentifier: jest.fn(),
             upsertByExternalIdentifier: jest.fn(),
+            markWithdrawnExcept: jest.fn().mockResolvedValue(0),
           },
         },
       ],
@@ -75,7 +79,7 @@ describe('Nfdi4HealthSyncService', () => {
       nfdi4HealthService.getAll.mockImplementation(
         () =>
           new Promise((resolve) => {
-            setTimeout(() => resolve([]), 100);
+            setTimeout(() => resolve(fetched([])), 100);
           }),
       );
 
@@ -100,7 +104,7 @@ describe('Nfdi4HealthSyncService', () => {
       nfdi4HealthService.getAll.mockImplementation(
         () =>
           new Promise((resolve) => {
-            setTimeout(() => resolve([]), 100);
+            setTimeout(() => resolve(fetched([])), 100);
           }),
       );
 
@@ -117,7 +121,7 @@ describe('Nfdi4HealthSyncService', () => {
 
   describe('syncData', () => {
     it('should successfully sync new data sources', async () => {
-      nfdi4HealthService.getAll.mockResolvedValue(mockNfdi4HealthData);
+      nfdi4HealthService.getAll.mockResolvedValue(fetched(mockNfdi4HealthData));
       dataSourceCrudService.findByExternalIdentifier.mockResolvedValue(null);
       dataSourceCrudService.upsertByExternalIdentifier.mockResolvedValue({
         created: true,
@@ -131,6 +135,7 @@ describe('Nfdi4HealthSyncService', () => {
         updated: 0,
         skipped: 0,
         errors: 0,
+        withdrawn: 0,
       });
 
       expect(nfdi4HealthService.getAll).toHaveBeenCalledWith(20, undefined);
@@ -139,7 +144,7 @@ describe('Nfdi4HealthSyncService', () => {
     });
 
     it('should update existing data sources', async () => {
-      nfdi4HealthService.getAll.mockResolvedValue(mockNfdi4HealthData);
+      nfdi4HealthService.getAll.mockResolvedValue(fetched(mockNfdi4HealthData));
       dataSourceCrudService.findByExternalIdentifier.mockResolvedValue({
         externalIdentifier: 'NFDI-001',
         status: DataSourceStatus.APPROVED,
@@ -156,6 +161,7 @@ describe('Nfdi4HealthSyncService', () => {
         updated: 2,
         skipped: 0,
         errors: 0,
+        withdrawn: 0,
       });
     });
 
@@ -170,7 +176,7 @@ describe('Nfdi4HealthSyncService', () => {
         },
       ];
 
-      nfdi4HealthService.getAll.mockResolvedValue(dataWithError as any);
+      nfdi4HealthService.getAll.mockResolvedValue(fetched(dataWithError));
       dataSourceCrudService.findByExternalIdentifier.mockResolvedValue(null);
       dataSourceCrudService.upsertByExternalIdentifier
         .mockResolvedValueOnce({
@@ -186,7 +192,7 @@ describe('Nfdi4HealthSyncService', () => {
     });
 
     it('should respect maxResults parameter', async () => {
-      nfdi4HealthService.getAll.mockResolvedValue([]);
+      nfdi4HealthService.getAll.mockResolvedValue(fetched([]));
 
       await service.syncData(50);
 
@@ -197,7 +203,7 @@ describe('Nfdi4HealthSyncService', () => {
       nfdi4HealthService.getAll.mockImplementation(
         () =>
           new Promise((resolve) => {
-            setTimeout(() => resolve([]), 100);
+            setTimeout(() => resolve(fetched([])), 100);
           }),
       );
 
@@ -210,7 +216,7 @@ describe('Nfdi4HealthSyncService', () => {
     });
 
     it('should release lock after sync completes', async () => {
-      nfdi4HealthService.getAll.mockResolvedValue([]);
+      nfdi4HealthService.getAll.mockResolvedValue(fetched([]));
 
       expect(service.isSyncInProgress()).toBe(false);
 
@@ -232,7 +238,7 @@ describe('Nfdi4HealthSyncService', () => {
     });
 
     it('should create data sources with PENDING status', async () => {
-      nfdi4HealthService.getAll.mockResolvedValue([mockNfdi4HealthData[0]]);
+      nfdi4HealthService.getAll.mockResolvedValue(fetched([mockNfdi4HealthData[0]]));
       dataSourceCrudService.findByExternalIdentifier.mockResolvedValue(null);
       dataSourceCrudService.upsertByExternalIdentifier.mockResolvedValue({
         created: true,
@@ -245,7 +251,7 @@ describe('Nfdi4HealthSyncService', () => {
     });
 
     it('should preserve existing status when updating', async () => {
-      nfdi4HealthService.getAll.mockResolvedValue([mockNfdi4HealthData[0]]);
+      nfdi4HealthService.getAll.mockResolvedValue(fetched([mockNfdi4HealthData[0]]));
       dataSourceCrudService.findByExternalIdentifier.mockResolvedValue({
         externalIdentifier: 'NFDI-001',
         status: DataSourceStatus.APPROVED,
@@ -258,6 +264,63 @@ describe('Nfdi4HealthSyncService', () => {
 
       const upsertCall = dataSourceCrudService.upsertByExternalIdentifier.mock.calls[0];
       expect(upsertCall[1].status).toBe(DataSourceStatus.APPROVED);
+    });
+  });
+
+  describe('records that left the Hub (F1)', () => {
+    beforeEach(() => {
+      dataSourceCrudService.findByExternalIdentifier.mockResolvedValue(null);
+      dataSourceCrudService.upsertByExternalIdentifier.mockResolvedValue({ created: false });
+    });
+
+    it('marks every other record as withdrawn after a complete run', async () => {
+      nfdi4HealthService.getAll.mockResolvedValue(fetched(mockNfdi4HealthData));
+      dataSourceCrudService.markWithdrawnExcept.mockResolvedValue(3);
+
+      const stats = await service.syncData();
+
+      expect(dataSourceCrudService.markWithdrawnExcept).toHaveBeenCalledWith(
+        DataSourceOrigin.NFDI4HEALTH,
+        ['NFDI-001', 'NFDI-002'],
+        expect.any(Date),
+      );
+      expect(stats.withdrawn).toBe(3);
+    });
+
+    it('marks nothing when an item failed', async () => {
+      nfdi4HealthService.getAll.mockResolvedValue(fetched(mockNfdi4HealthData));
+      dataSourceCrudService.upsertByExternalIdentifier
+        .mockResolvedValueOnce({ created: false })
+        .mockRejectedValueOnce(new Error('Mapping error'));
+
+      const stats = await service.syncData();
+
+      expect(dataSourceCrudService.markWithdrawnExcept).not.toHaveBeenCalled();
+      expect(stats.withdrawn).toBe(0);
+    });
+
+    it('marks nothing when the run had a limit', async () => {
+      nfdi4HealthService.getAll.mockResolvedValue(fetched(mockNfdi4HealthData));
+
+      await service.syncData(2);
+
+      expect(dataSourceCrudService.markWithdrawnExcept).not.toHaveBeenCalled();
+    });
+
+    it('marks nothing when fewer records came back than the Hub reported', async () => {
+      nfdi4HealthService.getAll.mockResolvedValue(fetched(mockNfdi4HealthData, 3));
+
+      await service.syncData();
+
+      expect(dataSourceCrudService.markWithdrawnExcept).not.toHaveBeenCalled();
+    });
+
+    it('marks nothing when the Hub returned no record at all', async () => {
+      nfdi4HealthService.getAll.mockResolvedValue(fetched([], 0));
+
+      await service.syncData();
+
+      expect(dataSourceCrudService.markWithdrawnExcept).not.toHaveBeenCalled();
     });
   });
 });

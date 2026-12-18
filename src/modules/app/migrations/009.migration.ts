@@ -13,7 +13,7 @@ export class Migration009 implements IDbMigration {
 
     try {
       await this.dataPrivacyConfigModel.updateOne(
-        { platform: PlatformIdentifier.DIFE },
+        { platform: PlatformIdentifier.LegacyDife },
         {
           $set: {
             ...DataPrivacySeedDife,
@@ -35,7 +35,7 @@ export class Migration009 implements IDbMigration {
     console.log('Running migration 009 down: Reverting DIFE data privacy configuration');
 
     try {
-      await this.dataPrivacyConfigModel.deleteOne({ platform: PlatformIdentifier.DIFE });
+      await this.dataPrivacyConfigModel.deleteOne({ platform: PlatformIdentifier.LegacyDife });
       console.log('Successfully reverted DIFE data privacy configuration');
     } catch (error) {
       console.error('Error reverting DIFE data privacy configuration:', error);

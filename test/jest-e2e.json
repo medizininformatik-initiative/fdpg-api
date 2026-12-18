@@ -1,13 +1,18 @@
 {
   "moduleFileExtensions": ["js", "json", "ts"],
   "testRegex": ".(e2e|int)-spec.ts$",
+  "testPathIgnorePatterns": ["/node_modules/", "clamav-daemon\\.int-spec\\.ts$"],
   "testEnvironment": "node",
   "testTimeout": 30000,
   "forceExit": true,
   "detectOpenHandles": false,
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
+    "^.+\\.ts$": "ts-jest",
+    "^.+\\.js$": ["ts-jest", { "tsconfig": { "allowJs": true } }]
   },
+  "transformIgnorePatterns": [
+    "/node_modules/(?!(htmlparser2|domhandler|domutils|dom-serializer|domelementtype|entities)/)"
+  ],
   "rootDir": "../",
   "modulePaths": ["<rootDir>"],
   "modulePathIgnorePatterns": ["<rootDir>/dist/"],

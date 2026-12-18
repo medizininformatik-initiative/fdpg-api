@@ -1,7 +1,7 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClassTransformOptions, plainToClass } from 'class-transformer';
-import { Model } from 'mongoose';
+import { Error as MongooseError, Model } from 'mongoose';
 import { SharedService } from 'src/shared/shared.service';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { getOwner } from 'src/shared/utils/get-owner.util';
@@ -23,12 +23,25 @@ import { getProposalFilter } from '../utils/proposal-filter/proposal-filter.util
 import { addHistoryItemForStatus } from '../utils/proposal-history.util';
 import { validateProposalAccess } from '../utils/validate-access.util';
 import { validateStatusChange } from '../utils/validate-status-change.util';
+import {
+  addFinalCheckConfirmation,
+  isConfiguredHandIn,
+  refuseConfiguredHandInOutsidePageNine,
+} from '../utils/final-check.util';
+import { GuideService, IConfirmedFinalCheck, IDataSourceStatements } from 'src/modules/guide/guide.service';
 import { isReturnFromFinished } from '../utils/return-from-finished.util';
 import { CheckUniqueProposalDto } from '../dto/check-unique-proposal.dto';
 import { Role } from 'src/shared/enums/role.enum';
 import { ProposalFormService } from 'src/modules/proposal-form/proposal-form.service';
-import { PlatformIdentifier } from '../../admin/enums/platform-identifier.enum';
-import { generateDataSourceLocaleId } from '../utils/generate-data-source-locale-id.util';
+import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
+import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
+import { VariablesSettingsService } from 'src/modules/form-definition/variables-settings.service';
+import { normalizeDataSourceKey } from 'src/shared/constants/data-source-key.constants';
+import {
+  ConfiguredDataSourcePart,
+  ConfiguredVariableFile,
+} from '../schema/sub-schema/configured-data-source-part.schema';
+import { refuseNewLegacyDife, refuseWriteToLegacyDife } from '../utils/legacy-dife.util';
 import { ProposalType } from '../enums/proposal-type.enum';
 import { SyncStatus } from '../enums/sync-status.enum';
 import { ModificationContext } from '../enums/modification-context.enum';
@@ -39,6 +52,8 @@ import { fdpgAllowedQuery } from '../utils/proposal-filter/fdpg/fdpg-filter.util
 import { dizAllowedQuery } from '../utils/proposal-filter/diz/diz-filter.util';
 import { uacAllowedQuery } from '../utils/proposal-filter/uac/uac-filter.util';
 import { isSameEmail } from 'src/shared/utils/email.util';
+import { ResearcherDictionaryService } from 'src/modules/data-dictionary/service/researcher-dictionary.service';
+import { hasText } from '../utils/optional-basic-fields.util';
 
 @Injectable()
 export class ProposalCrudService {
@@ -53,10 +68,27 @@ export class ProposalCrudService {
     private proposalFormService: ProposalFormService,
     private proposalSyncService: ProposalSyncService,
     private locationService: LocationService,
+    private dataSourceConfigService: DataSourceConfigService,
+    private guideService: GuideService,
+    private formDefinitionService: FormDefinitionService,
+    private variablesSettingsService: VariablesSettingsService,
+    private researcherDictionaryService: ResearcherDictionaryService,
   ) {}
 
-  async create(createProposalDto: ProposalCreateDto, user: IRequestUser): Promise<ProposalGetDto> {
+  /**
+   * @param copiedParts for a duplicate only: the original's configured parts, so the copy keeps the wave files the
+   * original chose from (FDPG-32), as the original does after a new release
+   */
+  async create(
+    createProposalDto: ProposalCreateDto,
+    user: IRequestUser,
+    copiedParts: ConfiguredDataSourcePart[] = [],
+  ): Promise<ProposalGetDto> {
+    refuseNewLegacyDife(createProposalDto);
     const createdProposal = new this.proposalModel(createProposalDto) as ProposalDocument;
+    await this.checkConfiguredDataSources(createdProposal, [], false, copiedParts);
+    refuseConfiguredHandInOutsidePageNine([createdProposal], null, createdProposal.status);
+    await this.checkConfiguredAnswers(createdProposal, false, copiedParts.length > 0);
     this.keepServerOwnedRegisterInfo(createdProposal.registerInfo, false);
     // Only "Register Project" makes a copy, and it does not use create. A proposal made here (also a
     // duplicate of a copied registration) is never linked to an original project.
@@ -69,11 +101,6 @@ export class ProposalCrudService {
     createdProposal.ownerName = user.fullName;
     createdProposal.owner = getOwner(user);
     createdProposal.formVersion = await this.proposalFormService.getCurrentVersion();
-
-    // Generate DIFE ID if DIFE is selected as a data source
-    if (createdProposal.selectedDataSources?.includes(PlatformIdentifier.DIFE)) {
-      createdProposal.dataSourceLocaleId = await generateDataSourceLocaleId(this.proposalModel);
-    }
 
     addHistoryItemForStatus(createdProposal, user);
     await this.statusChangeService.handleEffects(createdProposal, null, user);
@@ -90,6 +117,198 @@ export class ProposalCrudService {
       groups: [ProposalValidation.IsOutput],
       selectedDataSources: [...(saveResult.selectedDataSources ? saveResult.selectedDataSources : [])],
     } as ClassTransformOptions);
+  }
+
+  /**
+   * Page 1's rules for configured data sources, checked on the server (FDPG-26, PHASE1-RULES decision 1). An
+   * application holds MII as today or exactly one configured data source, never both; registering forms take none
+   * in delivery A. A configured data source joins an application only while researchers can choose it, and with its
+   * released form version, which never changes afterwards. One that was paused stays in applications that hold it.
+   * The variables chosen from a Method B data dictionary are checked against its released wave files (FDPG-32).
+   * @param proposal the application as it will be saved
+   * @param storedParts the configured parts it held before this change; empty for a new application
+   * @param handIn whether this change hands the application in
+   * @param copiedParts a duplicate's original parts: their wave selections count as held, their form version does not
+   */
+  private async checkConfiguredDataSources(
+    proposal: ProposalDocument,
+    storedParts: ConfiguredDataSourcePart[] = [],
+    handIn = false,
+    copiedParts: ConfiguredDataSourcePart[] = [],
+  ): Promise<void> {
+    const parts = proposal.configuredDataSources ?? [];
+    if (!parts.length) {
+      return;
+    }
+    if (parts.length > 1) {
+      throw new BadRequestException('An application holds at most one configured data source');
+    }
+    if (proposal.selectedDataSources?.length) {
+      throw new BadRequestException(
+        'An application holds either MII or one configured data source; it cannot combine them',
+      );
+    }
+    if (proposal.type === ProposalType.RegisteringForm) {
+      throw new BadRequestException('A registering form cannot take a configured data source');
+    }
+
+    const [part] = parts;
+    part.key = normalizeDataSourceKey(part.key);
+    const stored = storedParts.find((storedPart) => storedPart.key === part.key);
+    if (stored) {
+      part.formVersion = stored.formVersion;
+      // Server-owned, written by the page-3 upload route alone: a saved application never carries it.
+      part.variableFile = stored.variableFile;
+    } else {
+      part.variableFile = undefined;
+      const formVersion = await this.dataSourceConfigService.findOfferedFormVersion(part.key);
+      if (formVersion === undefined) {
+        throw new BadRequestException(`The data source ${part.key} cannot be chosen for a new application`);
+      }
+      part.formVersion = formVersion;
+    }
+    const held = stored ?? copiedParts.find((copiedPart) => normalizeDataSourceKey(copiedPart.key) === part.key);
+    part.dataHolderIds = await this.checkChosenDataHolders(part, held);
+    part.waveSelections = await this.researcherDictionaryService.checkSelections(
+      part.key,
+      part.waveSelections,
+      held?.waveSelections,
+      handIn,
+    );
+  }
+
+  /** FDPG-6: the statements of each configured data-source part, from the released form version the part holds. */
+  private async dataSourceStatementsOf(
+    parts: readonly { key: string; formVersion: number }[],
+  ): Promise<IDataSourceStatements[]> {
+    const forms = await Promise.all(
+      parts.map((part) => this.formDefinitionService.getReleasedVersion(part.key, part.formVersion)),
+    );
+    return forms.map((form, index) => ({
+      key: parts[index].key,
+      formVersion: parts[index].formVersion,
+      statements: (form.statements ?? []).map(({ statementId, text }) => ({
+        statementId,
+        text: { de: text?.de, en: text?.en },
+      })),
+    }));
+  }
+
+  /**
+   * The data holders a researcher chose for a configured data source (FDPG-26). None chosen means "All data
+   * holders". Only the data source's own data holders are accepted, plus those the part already held, so a data
+   * holder removed later never blocks a save. A data source with one data holder offers no choice, so none is kept.
+   * @param held the part as stored before this change, or a duplicate's original part
+   */
+  private async checkChosenDataHolders(
+    part: ConfiguredDataSourcePart,
+    held: ConfiguredDataSourcePart | undefined,
+  ): Promise<string[] | undefined> {
+    const chosen = [...new Set(part.dataHolderIds ?? [])];
+    if (!chosen.length) {
+      return undefined;
+    }
+    const config = await this.dataSourceConfigService.findByKey(part.key);
+    const own = new Set([config?.firstDataHolderId, ...(config?.dataHolderIds ?? [])].filter(Boolean));
+    const alreadyHeld = new Set(held?.dataHolderIds ?? []);
+    if (chosen.some((id) => !own.has(id) && !alreadyHeld.has(id))) {
+      throw new BadRequestException(`A chosen data holder does not hold the data source ${part.key}`);
+    }
+    return own.size > 1 || alreadyHeld.size > 0 ? chosen : undefined;
+  }
+
+  /**
+   * The answers of the configured data-source part, checked on the server against the form version the part
+   * holds (FDPG-7, FDPG-10, NF-A18). Every save checks their shape; the hand-in on page 9 also requires every
+   * required question, every basic field the data source made required, and drops the answers of hidden
+   * follow-up questions (FDPG-11). The free-text answer of page 3 is checked with them: its length on every
+   * save, and at the hand-in that it is there when the data source asks for it.
+   * @param requireComplete true for the hand-in
+   * @param isDuplicate true for a duplicate: it takes the newest form version, so the original's answers that this
+   *   version no longer takes are left out
+   */
+  private async checkConfiguredAnswers(
+    proposal: ProposalDocument,
+    requireComplete: boolean,
+    isDuplicate = false,
+  ): Promise<void> {
+    for (const part of proposal.configuredDataSources ?? []) {
+      const answers = await this.formDefinitionService.checkConfiguredAnswers(part, {
+        requireComplete,
+        application: requireComplete ? (proposal.toObject?.() ?? proposal) : undefined,
+        ...(isDuplicate ? { dropUnfit: true } : {}),
+      });
+      if (requireComplete || isDuplicate) {
+        part.answers = answers;
+      }
+      part.variableText = await this.variablesSettingsService.checkText(part, requireComplete);
+    }
+  }
+
+  /**
+   * Writes or clears the page-3 marked file of one configured part, and nothing else, in one atomic update
+   * (S4). The application is never saved as a whole here, so a save of the wizard that runs at the same time
+   * neither fails on it nor is overwritten by it.
+   * @param editableStatuses the statuses in which the file may change; checked in the same update
+   * @returns the file the part held before, or `null` when the application left those statuses or no longer
+   *   holds the part
+   */
+  async replaceVariableFile(
+    proposalId: string,
+    key: string,
+    variableFile: ConfiguredVariableFile | undefined,
+    editableStatuses: readonly ProposalStatus[],
+  ): Promise<{ previous?: ConfiguredVariableFile } | null> {
+    const before = await this.proposalModel
+      .findOneAndUpdate(
+        { _id: proposalId, status: { $in: editableStatuses }, configuredDataSources: { $elemMatch: { key } } },
+        variableFile
+          ? { $set: { 'configuredDataSources.$.variableFile': variableFile, updatedAt: new Date() } }
+          : { $unset: { 'configuredDataSources.$.variableFile': 1 }, $set: { updatedAt: new Date() } },
+        { new: false, projection: { configuredDataSources: 1 } },
+      )
+      .lean();
+    if (!before) {
+      return null;
+    }
+    const part = (before.configuredDataSources ?? []).find((candidate) => candidate.key === key);
+    return { previous: part?.variableFile ?? undefined };
+  }
+
+  /**
+   * The wizard's save carries the marked file it loaded, because the parts are written as a whole. A file the
+   * upload route wrote after that load must not be overwritten by it (S4): the save then finds no document and
+   * answers 409, and the wizard's next save starts from the current state.
+   */
+  private guardVariableFiles(proposal: ProposalDocument, storedParts: ConfiguredDataSourcePart[]): void {
+    const guarded = storedParts.filter((stored) =>
+      (proposal.configuredDataSources ?? []).some((part) => part.key === stored.key),
+    );
+    if (!guarded.length) {
+      return;
+    }
+    proposal.$where = {
+      $and: guarded.map((stored) => ({
+        configuredDataSources: {
+          $elemMatch: {
+            key: stored.key,
+            'variableFile.blobName': stored.variableFile?.blobName ?? { $exists: false },
+          },
+        },
+      })),
+    };
+  }
+
+  /** True when a part's marked file is no longer the one the save loaded. */
+  private async hasVariableFileChanged(proposalId: string, storedParts: ConfiguredDataSourcePart[]): Promise<boolean> {
+    if (!storedParts.length) {
+      return false;
+    }
+    const current = await this.proposalModel.findById(proposalId, { configuredDataSources: 1 }).lean();
+    return storedParts.some((stored) => {
+      const part = (current?.configuredDataSources ?? []).find((candidate) => candidate.key === stored.key);
+      return part?.variableFile?.blobName !== stored.variableFile?.blobName;
+    });
   }
 
   // Only RegistrationFormCopyService marks a registration as copied, so the
@@ -153,6 +372,9 @@ export class ProposalCrudService {
       const userLocationDoc = await this.locationService.findById(user.miiLocation);
       const userLocation = userLocationDoc?.toObject() as Location;
       validateProposalAccess(proposal, user, userLocation, willBeModified, modificationContext);
+      if (willBeModified && modificationContext !== ModificationContext.Delete) {
+        refuseWriteToLegacyDife(proposal, user);
+      }
       return proposal;
     } else {
       throw new NotFoundException();
@@ -187,14 +409,25 @@ export class ProposalCrudService {
 
   async update(proposalId: string, updateProposalDto: ProposalUpdateDto, user: IRequestUser): Promise<ProposalGetDto> {
     validateMatchingId(proposalId, updateProposalDto._id);
+    // The ticked statements are not part of the application; only their confirmation is stored (FDPG-6).
+    const finalCheck = updateProposalDto.finalCheck;
+    delete updateProposalDto.finalCheck;
 
     const toBeUpdated = await this.findDocument(proposalId, user, undefined, true);
+    refuseNewLegacyDife(updateProposalDto, toBeUpdated);
+    const storedConfiguredParts = [...(toBeUpdated.configuredDataSources ?? [])];
     const oldStatus = toBeUpdated.status;
     const isStatusChange = updateProposalDto.status !== oldStatus;
     const isReturn = isReturnFromFinished(oldStatus, updateProposalDto.status);
+    let confirmedFinalCheck: IConfirmedFinalCheck | undefined;
+    let isConfiguredHandInNow = false;
 
     if (isStatusChange) {
       validateStatusChange(toBeUpdated, updateProposalDto.status, user);
+      // FDPG-6: an application to a configured data source is handed in on page 9 with every statement ticked.
+      if (isConfiguredHandIn([toBeUpdated, updateProposalDto], oldStatus, updateProposalDto.status)) {
+        isConfiguredHandInNow = true;
+      }
     }
 
     // Without registerInfo in the body the merge would clear it and turn a copied
@@ -207,14 +440,14 @@ export class ProposalCrudService {
       toBeUpdated.registerInfo?.isInternalRegistration ?? false,
     );
     mergeProposal(toBeUpdated, updateProposalDto);
-
-    // Handle DIFE dataSourceLocaleId
-    if (toBeUpdated.selectedDataSources?.includes(PlatformIdentifier.DIFE)) {
-      if (!toBeUpdated.dataSourceLocaleId) {
-        toBeUpdated.dataSourceLocaleId = await generateDataSourceLocaleId(this.proposalModel);
-      }
-    } else if (toBeUpdated.dataSourceLocaleId?.startsWith('DIFE_')) {
-      toBeUpdated.dataSourceLocaleId = undefined;
+    await this.checkConfiguredDataSources(toBeUpdated, storedConfiguredParts, isConfiguredHandInNow);
+    await this.checkConfiguredAnswers(toBeUpdated, isConfiguredHandInNow);
+    if (isConfiguredHandInNow) {
+      // FDPG-6: the shared statements and those of each chosen data source's form version, every one ticked.
+      confirmedFinalCheck = await this.guideService.confirmFinalCheck(
+        finalCheck,
+        await this.dataSourceStatementsOf(toBeUpdated.configuredDataSources ?? []),
+      );
     }
 
     // If FDPG edits a Published registering form that was Synced, mark it as OutOfSync
@@ -230,9 +463,23 @@ export class ProposalCrudService {
     }
 
     await this.statusChangeService.handleEffects(toBeUpdated, oldStatus, user);
+    addFinalCheckConfirmation(toBeUpdated, confirmedFinalCheck, user);
     addHistoryItemForStatus(toBeUpdated, user, oldStatus);
 
-    const saveResult = await toBeUpdated.save();
+    this.guardVariableFiles(toBeUpdated, storedConfiguredParts);
+    let saveResult: ProposalDocument;
+    try {
+      saveResult = await toBeUpdated.save();
+    } catch (error) {
+      const missed =
+        error instanceof MongooseError.DocumentNotFoundError || error instanceof MongooseError.VersionError;
+      if (missed && (await this.hasVariableFileChanged(proposalId, storedConfiguredParts))) {
+        throw new ConflictException(
+          'The marked file on page 3 changed while this application was saved. Nothing was saved; save again.',
+        );
+      }
+      throw error;
+    }
 
     if (isStatusChange) {
       if (!isReturn) {
@@ -271,8 +518,9 @@ export class ProposalCrudService {
     const document = await this.findDocument(
       proposalId,
       user,
-      { uploads: 1, reports: 1, owner: 1, status: 1, registerInfo: 1, type: 1 },
+      { uploads: 1, reports: 1, owner: 1, status: 1, registerInfo: 1, type: 1, configuredDataSources: 1 },
       true,
+      ModificationContext.Delete,
     );
     await this.sharedService.deleteProposalWithDependencies(document, user);
   }
@@ -283,23 +531,31 @@ export class ProposalCrudService {
     const plain = proposal.toObject();
     const toBeSaved = plainToClass(ProposalCreateDto, plain, { strategy: 'excludeAll' });
 
-    // Determine duplicate number
-    let i = 0;
+    // An application to a configured data source without an abbreviation is copied without one (FDPG-7).
+    if (hasText(proposal.projectAbbreviation)) {
+      // Determine duplicate number
+      let i = 0;
 
-    do {
-      i++;
-    } while (
-      !(await this.checkUnique({
-        projectAbbreviation: `${proposal.projectAbbreviation}-Copy(${i})`,
-      }))
-    );
+      do {
+        i++;
+      } while (
+        !(await this.checkUnique({
+          projectAbbreviation: `${proposal.projectAbbreviation}-Copy(${i})`,
+        }))
+      );
 
-    toBeSaved.projectAbbreviation = `${proposal.projectAbbreviation}-Copy(${i})`;
+      toBeSaved.projectAbbreviation = `${proposal.projectAbbreviation}-Copy(${i})`;
+    }
 
-    return this.create(toBeSaved, user);
+    return this.create(toBeSaved, user, plain.configuredDataSources ?? []);
   }
 
   async checkUnique(checkUniqueProposalDto: CheckUniqueProposalDto, id?: string): Promise<boolean> {
+    // An empty abbreviation is never stored, so it clashes with none (FDPG-7). Without this, the query would lose
+    // its only condition and find any application.
+    if (!hasText(checkUniqueProposalDto.projectAbbreviation)) {
+      return true;
+    }
     const queryFilter: Partial<Record<keyof Proposal, any>> = {
       ...checkUniqueProposalDto,
     };

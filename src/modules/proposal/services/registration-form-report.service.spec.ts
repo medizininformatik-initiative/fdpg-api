@@ -3,9 +3,13 @@ import { RegistrationFormReportService } from './registration-form-report.servic
 import { PublicStorageService } from 'src/modules/storage';
 import { RegistrationFormCrudService } from './registration-form-crud.service';
 import { ProposalType } from '../enums/proposal-type.enum';
+import { UseCaseUpload } from '../enums/upload-type.enum';
 import { SyncStatus } from '../enums/sync-status.enum';
 import { Role } from 'src/shared/enums/role.enum';
 import { ReportCreateDto, ReportUpdateDto } from '../dto/proposal/report.dto';
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
+import { VirusDetectedException, VirusScannerUnavailableException } from 'src/exceptions/upload/upload.exception';
+import { getError } from 'test/get-error';
 
 describe('RegistrationFormReportService', () => {
   let service: RegistrationFormReportService;
@@ -50,6 +54,11 @@ describe('RegistrationFormReportService', () => {
     deleteManyBlobs: jest.fn().mockResolvedValue(undefined),
   };
 
+  const mockAntivirusService = {
+    assertFileIsAcceptable: jest.fn().mockResolvedValue(undefined),
+    assertFilesAreAcceptable: jest.fn().mockResolvedValue(undefined),
+  };
+
   const mockRegistrationFormCrudService = {
     checkProposalType: jest.fn().mockReturnValue(true),
     getRegistration: jest.fn().mockResolvedValue(mockRegistration),
@@ -67,6 +76,10 @@ describe('RegistrationFormReportService', () => {
         {
           provide: RegistrationFormCrudService,
           useValue: mockRegistrationFormCrudService,
+        },
+        {
+          provide: AntivirusService,
+          useValue: mockAntivirusService,
         },
       ],
     }).compile();
@@ -192,13 +205,18 @@ describe('RegistrationFormReportService', () => {
               _id: { toString: () => 'upload-1' },
               blobName: 'blob-1',
               fileName: 'file1.pdf',
+              type: UseCaseUpload.ReportUpload,
             },
             {
               _id: { toString: () => 'upload-2' },
               blobName: 'blob-2',
               fileName: 'file2.pdf',
+              type: UseCaseUpload.ReportUpload,
             },
           ],
+          toObject() {
+            return { ...this, uploads: this.uploads.map((upload) => ({ ...upload })) };
+          },
         },
       ];
     });
@@ -342,6 +360,139 @@ describe('RegistrationFormReportService', () => {
 
       expect(mockPublicStorageService.deleteManyBlobs).not.toHaveBeenCalled();
       expect(mockRegistration.save).toHaveBeenCalled();
+    });
+  });
+
+  describe('antivirus gate on the public-read path', () => {
+    const fileOf = (name: string) =>
+      ({
+        originalname: name,
+        mimetype: 'application/pdf',
+        size: 1024,
+        buffer: Buffer.from(name),
+      }) as Express.Multer.File;
+
+    it('scans every file before any public write', async () => {
+      const order: string[] = [];
+      mockAntivirusService.assertFilesAreAcceptable.mockImplementationOnce(async () => {
+        order.push('scan');
+      });
+      mockPublicStorageService.uploadFile.mockImplementation(async () => {
+        order.push('upload');
+      });
+
+      const dto = new ReportCreateDto();
+      dto.title = 'Report';
+      await service.handleReportCreate(mockProposal as any, dto, [fileOf('a.pdf'), fileOf('b.pdf')], mockUser);
+
+      expect(order[0]).toBe('scan');
+      expect(mockAntivirusService.assertFilesAreAcceptable).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.objectContaining({ purpose: UseCaseUpload.ReportUpload }),
+      );
+    });
+
+    it('writes nothing to the public bucket when one file is infected', async () => {
+      mockAntivirusService.assertFilesAreAcceptable.mockRejectedValueOnce(new VirusDetectedException());
+
+      const dto = new ReportCreateDto();
+      dto.title = 'Report';
+      const error = await getError(
+        async () =>
+          await service.handleReportCreate(
+            mockProposal as any,
+            dto,
+            [fileOf('clean.pdf'), fileOf('eicar.pdf')],
+            mockUser,
+          ),
+      );
+
+      expect(error).toBeInstanceOf(VirusDetectedException);
+      expect(mockPublicStorageService.uploadFile).not.toHaveBeenCalled();
+      expect(mockRegistration.save).not.toHaveBeenCalled();
+    });
+
+    it('propagates a scan rejection raised inside the settled upload tasks', async () => {
+      mockPublicStorageService.uploadFile.mockRejectedValueOnce(new VirusScannerUnavailableException());
+
+      const dto = new ReportCreateDto();
+      dto.title = 'Report';
+      const error = await getError(
+        async () => await service.handleReportCreate(mockProposal as any, dto, [fileOf('a.pdf')], mockUser),
+      );
+
+      expect(error).toBeInstanceOf(VirusScannerUnavailableException);
+    });
+
+    describe('on update, before the removed attachments are dropped', () => {
+      beforeEach(() => {
+        mockRegistration.reports = [
+          {
+            _id: { toString: () => 'report-123' },
+            title: 'Original Report',
+            uploads: [
+              { _id: { toString: () => 'upload-1' }, blobName: 'blob-1', fileName: 'file1.pdf' },
+              { _id: { toString: () => 'upload-2' }, blobName: 'blob-2', fileName: 'file2.pdf' },
+            ],
+            toObject() {
+              return { ...this, uploads: this.uploads.map((upload) => ({ ...upload })) };
+            },
+          },
+        ];
+      });
+
+      const updateDto: ReportUpdateDto = {
+        title: 'Updated Report',
+        content: 'Updated Content',
+        keepUploads: ['upload-1'],
+      };
+
+      it('scans before deleting the blobs the update would replace', async () => {
+        const order: string[] = [];
+        mockAntivirusService.assertFilesAreAcceptable.mockImplementationOnce(async () => {
+          order.push('scan');
+        });
+        mockPublicStorageService.deleteManyBlobs.mockImplementationOnce(async () => {
+          order.push('delete');
+        });
+
+        await service.handleReportUpdate(mockProposal as any, 'report-123', updateDto, [], mockUser);
+
+        expect(order).toEqual(['scan', 'delete']);
+      });
+
+      it('deletes nothing and keeps the attachment references when the scan rejects', async () => {
+        mockAntivirusService.assertFilesAreAcceptable.mockRejectedValueOnce(new VirusDetectedException());
+
+        const error = await getError(
+          async () =>
+            await service.handleReportUpdate(
+              mockProposal as any,
+              'report-123',
+              updateDto,
+              [fileOf('eicar.pdf')],
+              mockUser,
+            ),
+        );
+
+        expect(error).toBeInstanceOf(VirusDetectedException);
+        expect(mockPublicStorageService.deleteManyBlobs).not.toHaveBeenCalled();
+        expect(mockRegistration.reports[0].uploads.map((upload) => upload.blobName)).toEqual(['blob-1', 'blob-2']);
+        expect(mockRegistration.save).not.toHaveBeenCalled();
+      });
+
+      it('keeps the attachment references when the scanner is unreachable', async () => {
+        mockAntivirusService.assertFilesAreAcceptable.mockRejectedValueOnce(new VirusScannerUnavailableException());
+
+        const error = await getError(
+          async () =>
+            await service.handleReportUpdate(mockProposal as any, 'report-123', updateDto, [fileOf('a.pdf')], mockUser),
+        );
+
+        expect(error).toBeInstanceOf(VirusScannerUnavailableException);
+        expect(mockPublicStorageService.deleteManyBlobs).not.toHaveBeenCalled();
+        expect(mockRegistration.reports[0].uploads).toHaveLength(2);
+      });
     });
   });
 

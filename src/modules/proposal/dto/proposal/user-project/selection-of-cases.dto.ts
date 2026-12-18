@@ -13,10 +13,11 @@ export class SelectionOfCasesDto extends WithIdForObjectDto {
   @IsOptional({ groups: [ProposalValidation.IsDraft] })
   @UiNested(() => DifeSelectionOfCasesDto)
   @ValidateNested()
-  @ExposeForDataSources([PlatformIdentifier.DIFE])
+  // Legacy DIfE display (PHASE1-RULES decision 2)
+  @ExposeForDataSources([PlatformIdentifier.LegacyDife])
   @ValidateIf((o, context) => {
     const proposal = context?.object;
-    return proposal?.selectedDataSources?.includes(PlatformIdentifier.DIFE);
+    return proposal?.selectedDataSources?.includes(PlatformIdentifier.LegacyDife);
   })
   difeSelectionOfCases: DifeSelectionOfCasesDto;
 }

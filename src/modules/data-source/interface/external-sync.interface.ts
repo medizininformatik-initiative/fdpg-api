@@ -9,6 +9,8 @@ export interface ISyncStats {
   updated: number;
   skipped: number;
   errors: number;
+  /** Records marked as withdrawn because they no longer came back from a complete run (F1). */
+  withdrawn?: number;
 }
 
 /**

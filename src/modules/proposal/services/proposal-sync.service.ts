@@ -7,6 +7,7 @@ import { AcptPluginClient } from '../../app/acpt-plugin/acpt-plugin.client';
 import { LocationService } from '../../location/service/location.service';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
 import { Role } from 'src/shared/enums/role.enum';
+import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
 import { ProposalType } from '../enums/proposal-type.enum';
 import { SyncStatus } from '../enums/sync-status.enum';
 import { ProposalStatus } from '../enums/proposal-status.enum';
@@ -14,6 +15,7 @@ import { AcptMetaField, AcptProjectDto, AcptResearcherDto, AcptLocationDto } fro
 import { getPublishedProposalStatus } from '../utils/published-proposal-status.util';
 import { SyncResultDto, BulkSyncResultsDto, SyncErrorDto } from '../dto/sync-result.dto';
 import { StorageService } from '../../storage/storage.service';
+import { sanitizeForLog } from 'src/shared/utils/sanitize-for-log.util';
 import { DirectUpload } from '../enums/upload-type.enum';
 import { LocationDto } from 'src/modules/location/dto/location.dto';
 import { BiosampleCode } from '../enums/biosample-code.enum';
@@ -249,7 +251,7 @@ export class ProposalSyncService {
           }
 
           try {
-            this.logger.log(`Copying project logo to public bucket: ${projectLogo.fileName}`);
+            this.logger.log(`Copying project logo to public bucket: ${sanitizeForLog(projectLogo.fileName)}`);
             const targetBlobName = `${projectLogo.blobName}-${projectLogo.fileName}`;
             const publicLogoUrl = await this.storageService.copyToPublicBucketWithName(
               projectLogo.blobName,
@@ -304,7 +306,7 @@ export class ProposalSyncService {
               if (attachment?.blobName) {
                 try {
                   this.logger.log(
-                    `Copying report ${reportIndex + 1} attachment to public bucket: ${attachment.fileName}`,
+                    `Copying report ${reportIndex + 1} attachment to public bucket: ${sanitizeForLog(attachment.fileName)}`,
                   );
                   const targetBlobName = `${attachment.blobName}-${attachment.fileName}`;
                   const publicAttachmentUrl = await this.storageService.copyToPublicBucketWithName(
@@ -319,11 +321,11 @@ export class ProposalSyncService {
                   uploadedIds.push(result.id);
 
                   this.logger.log(
-                    `✓ Uploaded report ${reportIndex + 1} attachment: ${attachment.fileName} (WordPress ID: ${result.id})`,
+                    `✓ Uploaded report ${reportIndex + 1} attachment: ${sanitizeForLog(attachment.fileName)} (WordPress ID: ${result.id})`,
                   );
                 } catch (error) {
                   this.logger.error(
-                    `Failed to upload report ${reportIndex + 1} attachment ${attachment.fileName}: ${error.message}`,
+                    `Failed to upload report ${reportIndex + 1} attachment ${sanitizeForLog(attachment.fileName)}: ${sanitizeForLog(error.message)}`,
                     error.stack,
                   );
                 }
@@ -535,8 +537,9 @@ export class ProposalSyncService {
     locationIdentifier: string,
     type: 'miiLocation' | 'instituteName' = 'miiLocation',
   ): Promise<string | null> {
-    // Special case: DIFE is not in the locations API, use it as-is
-    if (locationIdentifier === 'DIFE') {
+    // Legacy DIfE display (PHASE1-RULES decision 2): an old DIfE registration lists `DIFE` among its locations.
+    // DIFE is not in the locations API, so it is used as-is; re-syncing the registration keeps it on the website.
+    if (locationIdentifier === PlatformIdentifier.LegacyDife) {
       const existingId = await this.acptPluginClient.findLocationByName('DIFE');
 
       if (existingId) {

@@ -35,7 +35,7 @@ describe('convertUserToGroups', () => {
     const user = {
       userId: 'user-789',
       singleKnownRole: Role.DataSourceMember,
-      assignedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.DIFE],
+      assignedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife],
     } as any as IRequestUser;
 
     const groups = convertUserToGroups(user);
@@ -51,7 +51,7 @@ describe('convertUserToGroups', () => {
       userId: 'user-000',
       singleKnownRole: Role.UacMember,
       miiLocation: 'UKL',
-      assignedDataSources: [PlatformIdentifier.DIFE, PlatformIdentifier.Mii],
+      assignedDataSources: [PlatformIdentifier.LegacyDife, PlatformIdentifier.Mii],
     } as any as IRequestUser;
 
     const groups = convertUserToGroups(user);

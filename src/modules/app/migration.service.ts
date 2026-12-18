@@ -21,6 +21,7 @@ import {
   Migration020,
   Migration021,
   Migration023,
+  Migration024,
 } from './migrations';
 import { Migration, MigrationDocument } from './schema/migration.schema';
 import { IDbMigration } from './types/db-migration.interface';
@@ -79,12 +80,13 @@ export class MigrationService implements OnModuleInit {
       21: new Migration021(this.proposalModel),
       22: new Migration022(this.proposalFormService),
       23: new Migration023(this.proposalModel),
+      24: new Migration024(this.proposalModel),
     };
   }
 
   private readonly logger = new Logger(MigrationService.name);
 
-  private readonly desiredDbVersion = 23;
+  private readonly desiredDbVersion = 24;
 
   // Migration downgrades are not supported while downgrading the software version. So it's disabled by default.
   private readonly preventDowngrade = true;

@@ -28,21 +28,38 @@ export class GeneralProjectInformationDto extends WithIdForObjectDto {
     groups: [ProposalValidation.IsNotDraftAndNotRegister],
   })
   @IsOptional({
-    groups: [ProposalValidation.IsDraft, ProposalValidation.IsDIFEDataSource, ProposalValidation.IsRegister],
+    groups: [
+      ProposalValidation.IsDraft,
+      ProposalValidation.IsDIFEDataSource,
+      ProposalValidation.IsRegister,
+      ProposalValidation.IsConfiguredDataSource,
+    ],
   })
   @UiWidget({ type: 'datepicker' })
   desiredStartTime: Date;
 
   @Expose()
   @IsNumber()
-  @IsOptional({ groups: [ProposalValidation.IsDraft, ProposalValidation.IsDIFEDataSource] })
+  @IsOptional({
+    groups: [
+      ProposalValidation.IsDraft,
+      ProposalValidation.IsDIFEDataSource,
+      ProposalValidation.IsConfiguredDataSource,
+    ],
+  })
   @UiWidget({ type: 'textfield', format: 'number' })
   projectDuration: number;
 
   @Expose()
   @MaxLengthHtml(10000)
   @IsNotEmptyString({ groups: [ProposalValidation.IsNotDraft] })
-  @IsOptional({ groups: [ProposalValidation.IsDraft, ProposalValidation.IsDIFEDataSource] })
+  @IsOptional({
+    groups: [
+      ProposalValidation.IsDraft,
+      ProposalValidation.IsDIFEDataSource,
+      ProposalValidation.IsConfiguredDataSource,
+    ],
+  })
   @UiWidget({ type: 'richtext' })
   projectFunding: string;
 
@@ -55,14 +72,25 @@ export class GeneralProjectInformationDto extends WithIdForObjectDto {
   @Expose()
   @IsNotEmptyString({ groups: [ProposalValidation.IsNotDraft] })
   @IsOptional({
-    groups: [ProposalValidation.IsDraft, ProposalValidation.IsDIFEDataSource, ProposalValidation.IsRegister],
+    groups: [
+      ProposalValidation.IsDraft,
+      ProposalValidation.IsDIFEDataSource,
+      ProposalValidation.IsRegister,
+      ProposalValidation.IsConfiguredDataSource,
+    ],
   })
   @UiWidget({ type: 'select', format: 'single' })
   desiredStartTimeType: string;
 
   @Expose()
   @IsArray()
-  @IsOptional({ groups: [ProposalValidation.IsDraft, ProposalValidation.IsDIFEDataSource] })
+  @IsOptional({
+    groups: [
+      ProposalValidation.IsDraft,
+      ProposalValidation.IsDIFEDataSource,
+      ProposalValidation.IsConfiguredDataSource,
+    ],
+  })
   @IsNotEmptyString({ each: true, groups: [ProposalValidation.IsNotDraft] })
   @UiWidget({ type: 'textfield', format: 'multiple' })
   keywords: string[];

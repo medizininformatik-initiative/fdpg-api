@@ -32,6 +32,7 @@ import { ProposalPdfService } from './services/proposal-pdf.service';
 import { ProposalSyncService } from './services/proposal-sync.service';
 import { AcptPluginClient } from '../app/acpt-plugin/acpt-plugin.client';
 import { ProposalFormModule } from '../proposal-form/proposal-form.module';
+import { DataSourceConfigModule } from '../data-source-config/data-source-config.module';
 import { LocationModule } from '../location/location.module';
 import { Connection } from 'mongoose';
 import { Location } from '../location/schema/location.schema';
@@ -46,6 +47,9 @@ import { SyncDeliveryInfoCronService } from './cron/sync-delivery-info-cron.serv
 import { RegistrationFormCrudService } from './services/registration-form-crud.service';
 import { RegistrationFormPublicationService } from './services/registration-form-publication.service';
 import { RegistrationFormReportService } from './services/registration-form-report.service';
+import { GuideModule } from '../guide/guide.module';
+import { FormDefinitionModule } from '../form-definition/form-definition.module';
+import { DataDictionaryModule } from '../data-dictionary/data-dictionary.module';
 @Module({
   imports: [
     LocationModule,
@@ -70,6 +74,11 @@ import { RegistrationFormReportService } from './services/registration-form-repo
     SchedulerModule,
     AdminModule,
     ProposalFormModule,
+    DataSourceConfigModule,
+    GuideModule,
+    // The answers of a configured data source are checked against its form version (FDPG-7, FDPG-10).
+    FormDefinitionModule,
+    DataDictionaryModule,
   ],
   controllers: [
     ProposalCrudController,

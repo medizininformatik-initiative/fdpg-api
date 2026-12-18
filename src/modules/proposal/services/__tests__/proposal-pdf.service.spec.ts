@@ -3,6 +3,8 @@ import { ProposalStatus } from '../../enums/proposal-status.enum';
 import { ProposalTypeOfUse } from '../../enums/proposal-type-of-use.enum';
 import { ProposalDocument } from '../../schema/proposal.schema';
 import { ProposalPdfService } from '../proposal-pdf.service';
+import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
+import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
 import { StorageService } from 'src/modules/storage/storage.service';
 import { PdfEngineService } from 'src/modules/pdf-engine/pdf-engine.service';
 import { SchedulerRegistry } from '@nestjs/schedule';
@@ -15,6 +17,9 @@ import { UseCaseUpload } from '../../enums/upload-type.enum';
 import { SupportedMimetype } from '../../enums/supported-mime-type.enum';
 import { ParticipantType } from '../../enums/participant-type.enum';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
+import { getModelToken } from '@nestjs/mongoose';
+import { Proposal } from '../../schema/proposal.schema';
+import { addUpload } from '../../utils/proposal.utils';
 
 jest.mock('class-transformer', () => {
   const original = jest.requireActual('class-transformer');
@@ -44,6 +49,7 @@ describe('ProposalPdfService', () => {
   let schedulerRegistry: jest.Mocked<SchedulerRegistry>;
   let feasibilityService: jest.Mocked<FeasibilityService>;
   let adminConfigService: jest.Mocked<AdminConfigService>;
+  const proposalModel = { updateOne: jest.fn() };
 
   const request = {
     user: {
@@ -128,6 +134,7 @@ describe('ProposalPdfService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ProposalPdfService,
+        { provide: getModelToken(Proposal.name), useValue: proposalModel },
         {
           provide: StorageService,
           useValue: {
@@ -157,6 +164,11 @@ describe('ProposalPdfService', () => {
           useValue: {
             getDataPrivacyConfig: jest.fn().mockResolvedValue(privacyTextMock),
           },
+        },
+        { provide: FormDefinitionService, useValue: { getReleasedVersion: jest.fn() } },
+        {
+          provide: DataSourceConfigService,
+          useValue: { findByKey: jest.fn(), findForResearchers: jest.fn().mockResolvedValue(null) },
         },
       ],
       imports: [],
@@ -200,6 +212,218 @@ describe('ProposalPdfService', () => {
         proposalDocument.selectedDataSources,
       );
       expect(pdfEngineService.createProposalPdf).not.toBeUndefined();
+    });
+  });
+
+  describe('createProposalPdf', () => {
+    const runScheduledTasks = async () => {
+      const timeouts = schedulerRegistry.addTimeout.mock.calls.length;
+      jest.advanceTimersByTime(600);
+      // The task awaits several promises; let them settle.
+      for (let i = 0; i < 20; i++) {
+        await Promise.resolve();
+      }
+      return timeouts;
+    };
+
+    it('pushes the PDF in one atomic write and never saves the stale document (TC-32)', async () => {
+      const proposal = {
+        ...getProposalDocument(),
+        _id: 'proposalId',
+        selectedDataSources: [PlatformIdentifier.Mii],
+        toObject: () => ({}),
+      } as any as ProposalDocument;
+
+      await proposalPdfService.createProposalPdf(proposal, request.user);
+      expect(await runScheduledTasks()).toBe(1);
+
+      expect(storageService.uploadFile).toHaveBeenCalledWith(
+        'blobName',
+        expect.objectContaining({ mimetype: SupportedMimetype.Pdf }),
+        request.user,
+      );
+      expect(proposalModel.updateOne).toHaveBeenCalledTimes(1);
+      expect(proposalModel.updateOne).toHaveBeenCalledWith(
+        { _id: 'proposalId' },
+        {
+          $push: {
+            uploads: expect.objectContaining({ blobName: 'blobName', type: UseCaseUpload.ProposalPDF }),
+          },
+          $set: { updatedAt: expect.any(Date) },
+        },
+      );
+      expect(proposal.save).not.toHaveBeenCalled();
+      expect(addUpload).not.toHaveBeenCalled();
+    });
+
+    it('writes one upload per data source, each atomically', async () => {
+      const proposal = {
+        ...getProposalDocument(),
+        _id: 'proposalId',
+        selectedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife],
+        toObject: () => ({}),
+      } as any as ProposalDocument;
+
+      await proposalPdfService.createProposalPdf(proposal, request.user);
+      expect(await runScheduledTasks()).toBe(2);
+
+      expect(proposalModel.updateOne).toHaveBeenCalledTimes(2);
+      expect(proposal.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['the PDF service', () => pdfEngineService.createProposalPdf.mockRejectedValueOnce(new Error('unreachable'))],
+      ['the storage', () => storageService.uploadFile.mockRejectedValueOnce(new Error('unreachable'))],
+    ])('logs a failure of %s inside the timer and stores no upload, without throwing', async (_where, fail) => {
+      fail();
+      const logError = jest.spyOn((proposalPdfService as any).logger, 'error').mockImplementation(() => undefined);
+      const proposal = {
+        ...getProposalDocument(),
+        _id: 'proposalId',
+        selectedDataSources: [PlatformIdentifier.Mii],
+        toObject: () => ({}),
+      } as any as ProposalDocument;
+
+      await proposalPdfService.createProposalPdf(proposal, request.user);
+      expect(await runScheduledTasks()).toBe(1);
+
+      expect(logError).toHaveBeenCalledWith(
+        'Could not create the PDF of proposal proposalId for MII',
+        expect.stringContaining('unreachable'),
+      );
+      expect(proposalModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('lets the timer callback itself resolve when the task fails', async () => {
+      pdfEngineService.createProposalPdf.mockRejectedValueOnce(new Error('unreachable'));
+      jest.spyOn((proposalPdfService as any).logger, 'error').mockImplementation(() => undefined);
+      const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+      const proposal = {
+        ...getProposalDocument(),
+        _id: 'proposalId',
+        selectedDataSources: [PlatformIdentifier.Mii],
+        toObject: () => ({}),
+      } as any as ProposalDocument;
+
+      await proposalPdfService.createProposalPdf(proposal, request.user);
+      const callback = setTimeoutSpy.mock.calls.at(-1)[0] as () => Promise<void>;
+      await expect(callback()).resolves.toBeUndefined();
+      setTimeoutSpy.mockRestore();
+    });
+  });
+
+  describe('the configured part in the PDF (review finding B4)', () => {
+    const released = {
+      basicFields: [{ key: 'projectAbbreviation', enabled: false, required: false }],
+      elements: [{ fieldId: 'q1', page: 4, order: 0, type: 'SHORT_TEXT', label: { en: 'Cohort' } }],
+      variables: { freeTextRequired: true },
+      state: 'RELEASED',
+      version: 2,
+    };
+
+    it('sends each part with its names, method, released form version and marked file name', async () => {
+      const formDefinitionService = (proposalPdfService as any).formDefinitionService;
+      const dataSourceConfigService = (proposalPdfService as any).dataSourceConfigService;
+      formDefinitionService.getReleasedVersion.mockResolvedValue(released);
+      dataSourceConfigService.findByKey.mockResolvedValue({
+        key: 'GEMTEX',
+        shortName: 'GeMTeX',
+        name: { en: 'GeMTeX cohort' },
+        variableMethod: 'A',
+      });
+      const proposal = {
+        ...getProposalDocument(),
+        selectedDataSources: [],
+        configuredDataSources: [
+          { key: 'GEMTEX', formVersion: 2, answers: { q1: 'x' }, variableFile: { fileName: 'marked.csv' } },
+        ],
+        toObject: () => ({}),
+      } as any as ProposalDocument;
+
+      await proposalPdfService.createPdfBuffer(proposal, [], []);
+
+      expect(formDefinitionService.getReleasedVersion).toHaveBeenCalledWith('GEMTEX', 2);
+      const [sent] = pdfEngineService.createProposalPdf.mock.calls[0];
+      expect((sent as any).printConfiguredParts).toEqual([
+        {
+          key: 'GEMTEX',
+          formVersion: 2,
+          shortName: 'GeMTeX',
+          name: { en: 'GeMTeX cohort' },
+          variableMethod: 'A',
+          form: { basicFields: released.basicFields, elements: released.elements, variables: released.variables },
+          variableFileName: 'marked.csv',
+        },
+      ]);
+    });
+
+    const readNothingElse = () => {
+      (proposalPdfService as any).formDefinitionService.getReleasedVersion.mockResolvedValue(undefined);
+      (proposalPdfService as any).dataSourceConfigService.findByKey.mockResolvedValue(null);
+    };
+
+    it('sends the chosen data holders by name, and "All data holders" when none is chosen (FDPG-26)', async () => {
+      readNothingElse();
+      const dataSourceConfigService = (proposalPdfService as any).dataSourceConfigService;
+      dataSourceConfigService.findForResearchers.mockResolvedValue({
+        key: 'GEMTEX',
+        dataHolders: [
+          { _id: 'h1', name: { en: 'Leipzig' } },
+          { _id: 'h2', name: { en: 'Munich' } },
+        ],
+      });
+
+      const [chosen, all] = await proposalPdfService.printConfiguredParts([
+        { key: 'GEMTEX', formVersion: 2, dataHolderIds: ['h2', 'gone'] } as any,
+        { key: 'GEMTEX', formVersion: 2 } as any,
+      ]);
+
+      expect(chosen.dataHolderChoice).toEqual({ all: false, names: [{ en: 'Munich' }, { de: 'gone', en: 'gone' }] });
+      expect(all.dataHolderChoice).toEqual({ all: true, names: [] });
+    });
+
+    it('sends no data-holder line for a data source with one data holder', async () => {
+      readNothingElse();
+      (proposalPdfService as any).dataSourceConfigService.findForResearchers.mockResolvedValue({
+        key: 'GEMTEX',
+        dataHolders: [{ _id: 'h1', name: { en: 'Leipzig' } }],
+      });
+
+      const [part] = await proposalPdfService.printConfiguredParts([{ key: 'GEMTEX', formVersion: 2 } as any]);
+
+      expect(part.dataHolderChoice).toBeUndefined();
+    });
+
+    it('still makes the PDF when the form or the record cannot be read, without them', async () => {
+      (proposalPdfService as any).formDefinitionService.getReleasedVersion.mockRejectedValue(new Error('gone'));
+      (proposalPdfService as any).dataSourceConfigService.findByKey.mockRejectedValue(new Error('gone'));
+
+      expect(await proposalPdfService.printConfiguredParts([{ key: 'GEMTEX', formVersion: 2 } as any])).toEqual([
+        {
+          key: 'GEMTEX',
+          formVersion: 2,
+          shortName: undefined,
+          name: undefined,
+          variableMethod: undefined,
+          form: undefined,
+          variableFileName: undefined,
+        },
+      ]);
+    });
+
+    it('sends nothing extra for an MII application', async () => {
+      const proposal = {
+        ...getProposalDocument(),
+        selectedDataSources: [PlatformIdentifier.Mii],
+        configuredDataSources: undefined,
+        toObject: () => ({}),
+      } as any as ProposalDocument;
+
+      await proposalPdfService.createPdfBuffer(proposal, [], [PlatformIdentifier.Mii]);
+
+      const [sent] = pdfEngineService.createProposalPdf.mock.calls[0];
+      expect('printConfiguredParts' in (sent as any)).toBe(false);
+      expect((proposalPdfService as any).formDefinitionService.getReleasedVersion).not.toHaveBeenCalled();
     });
   });
 

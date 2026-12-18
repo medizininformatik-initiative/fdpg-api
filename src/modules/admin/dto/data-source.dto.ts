@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString } from 'class-validator';
+import { IsBoolean, IsString } from 'class-validator';
 import { PlatformIdentifier } from '../enums/platform-identifier.enum';
 
 export class DataSourceItemDto {
@@ -14,6 +14,12 @@ export class DataSourceItemDto {
   @ApiProperty({ description: 'External link translation key for the data source' })
   @IsString()
   externalLink: string;
+
+  @ApiProperty({
+    description: 'Whether new applications can take the data source; false for the retired built-in DIfE',
+  })
+  @IsBoolean()
+  offered: boolean;
 }
 
 export type DataSourceDto = {

@@ -14,6 +14,9 @@ import { removeInPlaceAndReturnRemoved } from 'src/shared/utils/array.utils';
 import { plainToInstance } from 'class-transformer';
 import { ProposalType } from '../enums/proposal-type.enum';
 import { SyncStatus } from '../enums/sync-status.enum';
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
+import { rethrowUploadRejection } from 'src/shared/utils/rethrow-upload-rejection.util';
+import { sanitizeForLog } from 'src/shared/utils/sanitize-for-log.util';
 
 @Injectable()
 export class RegistrationFormReportService {
@@ -22,6 +25,7 @@ export class RegistrationFormReportService {
   constructor(
     private readonly publicStorageService: PublicStorageService,
     private readonly registrationFormCrudService: RegistrationFormCrudService,
+    private readonly antivirusService: AntivirusService,
   ) {}
 
   async handleReportCreate(
@@ -41,17 +45,26 @@ export class RegistrationFormReportService {
     );
 
     const report = new ReportDto(reportCreateDto);
+
+    // Nothing is written until every file in the request has been through the gate, so one
+    // refusal leaves no attachment behind in the anonymously readable bucket.
+    await this.antivirusService.assertFilesAreAcceptable(files, {
+      context: `registration report ${report._id}`,
+      purpose: UseCaseUpload.ReportUpload,
+    });
+
     const uploadTasks = files.map(async (file) => {
       const uploadType = UseCaseUpload.ReportUpload;
       const blobName = getBlobName(proposal._id, uploadType, report._id);
 
-      this.logger.debug(`Uploading report file - blobName: ${blobName}, files count: ${files.length}`);
-      await this.publicStorageService.uploadFile(blobName, file);
-      const upload = new UploadDto(blobName, file, uploadType, user);
+      this.logger.debug(`Uploading report file - blobName: ${sanitizeForLog(blobName)}, files count: ${files.length}`);
+      const scan = await this.publicStorageService.uploadFile(blobName, file, uploadType);
+      const upload = new UploadDto(blobName, file, uploadType, user, scan);
       return upload;
     });
 
     const taskResults = await Promise.allSettled(uploadTasks);
+    rethrowUploadRejection(taskResults);
     taskResults.forEach((result) => {
       if (result.status === 'fulfilled') {
         addReportUpload(report, result.value);
@@ -111,6 +124,13 @@ export class RegistrationFormReportService {
 
     const { keepUploads, ...updateDto } = reportUpdateDto;
 
+    // Scanned before the removed attachments are dropped: a rejected update must not have already
+    // deleted the blobs the caller is replacing.
+    await this.antivirusService.assertFilesAreAcceptable(files, {
+      context: `registration report ${reportId}`,
+      purpose: UseCaseUpload.ReportUpload,
+    });
+
     // Remove uploads that are not in keepUploads
     const conditionToRemove = (upload: Upload) => !keepUploads.includes(upload._id.toString());
     const removedUploads = removeInPlaceAndReturnRemoved(registration.reports[reportIdx].uploads, conditionToRemove);
@@ -123,30 +143,34 @@ export class RegistrationFormReportService {
     const uploadTasks = files.map(async (file) => {
       const uploadType = UseCaseUpload.ReportUpload;
       const blobName = getBlobName(proposal._id, uploadType, reportId);
-      await this.publicStorageService.uploadFile(blobName, file);
-      const upload = new UploadDto(blobName, file, uploadType, user);
+      const scan = await this.publicStorageService.uploadFile(blobName, file, uploadType);
+      const upload = new UploadDto(blobName, file, uploadType, user, scan);
       return upload;
     });
 
     const taskResults = await Promise.allSettled(uploadTasks);
+    rethrowUploadRejection(taskResults);
     taskResults.forEach((result) => {
       if (result.status === 'fulfilled') {
         registration.reports[reportIdx].uploads.push(result.value);
       }
     });
 
-    // Update report content
-    registration.reports[reportIdx] = {
-      ...registration.reports[reportIdx],
-      ...updateDto,
-      _id: reportId,
-      updatedAt: new Date(),
-    };
+    // Updated in place. A Mongoose subdocument carries its data in an internal cache rather than
+    // in own properties, so replacing the array entry with a spread of it stores an entry without
+    // uploads: both the kept attachments and the ones just uploaded would be dropped on save.
+    const report = registration.reports[reportIdx] as ReportDocument;
+    report.title = updateDto.title;
+    report.content = updateDto.content;
 
     await registration.save();
 
+    // Detached from the stored document before the download URLs are attached, so a transient
+    // field is never written back by a later save of the same document.
+    const plainReport = report.toObject();
+
     const downloadTasks: Promise<void>[] = [];
-    registration.reports[reportIdx].uploads.forEach((upload) => {
+    plainReport.uploads.forEach((upload) => {
       const task = async () => {
         const downloadUrl = await this.publicStorageService.getPublicUrl(upload.blobName);
         (upload as UploadGetDto).downloadUrl = downloadUrl;
@@ -161,7 +185,6 @@ export class RegistrationFormReportService {
     );
     await this.registrationFormCrudService.setRegistrationOutOfSync(registration._id);
 
-    const plainReport = registration.reports[reportIdx];
     return plainToInstance(ReportGetDto, plainReport, { strategy: 'excludeAll' });
   }
 

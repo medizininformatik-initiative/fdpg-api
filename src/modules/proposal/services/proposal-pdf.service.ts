@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
 import { AdminConfigService } from 'src/modules/admin/admin-config.service';
 import { FeasibilityService } from 'src/modules/feasibility/feasibility.service';
 import { IRequestUser } from 'src/shared/types/request-user.interface';
@@ -11,20 +13,33 @@ import { Proposal, ProposalDocument } from '../schema/proposal.schema';
 import { ClassTransformOptions, plainToClass } from 'class-transformer';
 import { OutputGroup } from 'src/shared/enums/output-group.enum';
 import { ProposalValidation } from '../enums/porposal-validation.enum';
+import { isConfiguredApplication } from '../utils/legacy-dife.util';
 import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
 import { PdfEngineService } from 'src/modules/pdf-engine/pdf-engine.service';
 import { ProposalGetDto } from '../dto/proposal/proposal.dto';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { SelectedCohort } from '../schema/sub-schema/user-project/selected-cohort.schema';
+import { projectFileName } from '../utils/project-name.util';
+import { FormDefinitionService } from 'src/modules/form-definition/form-definition.service';
+import { DataSourceConfigService } from 'src/modules/data-source-config/service/data-source-config.service';
+import { ConfiguredDataSourcePart } from '../schema/sub-schema/configured-data-source-part.schema';
+import { IConfiguredPrintPart } from '../types/configured-print-part.interface';
+import { printDataHolderChoice } from '../utils/data-holder-choice.util';
 
 @Injectable()
 export class ProposalPdfService {
+  private readonly logger = new Logger(ProposalPdfService.name);
+
   constructor(
+    @InjectModel(Proposal.name)
+    private proposalModel: Model<ProposalDocument>,
     private feasibilityService: FeasibilityService,
     private adminConfigService: AdminConfigService,
     private storageService: StorageService,
     private pdfEngineService: PdfEngineService,
     private schedulerRegistry: SchedulerRegistry,
+    private formDefinitionService: FormDefinitionService,
+    private dataSourceConfigService: DataSourceConfigService,
   ) {}
 
   async fetchAndGenerateFeasibilityPdf(proposal: Proposal, user: IRequestUser) {
@@ -105,22 +120,39 @@ export class ProposalPdfService {
           const pdfBuffer = await this.createPdfBuffer(proposal, dataPrivacyTextForUsage, [dataSource]);
           const pdfFile: Express.Multer.File = {
             buffer: pdfBuffer,
-            originalname: `${proposal.projectAbbreviation}_proposal_${dataSource}.pdf`,
+            originalname: `${projectFileName(proposal)}_proposal_${dataSource}.pdf`,
             mimetype: SupportedMimetype.Pdf,
             size: Buffer.byteLength(pdfBuffer),
           } as Express.Multer.File;
           const pdfBlobName = getBlobName(proposal._id, UseCaseUpload.ProposalPDF);
           await this.storageService.uploadFile(pdfBlobName, pdfFile, user);
           const pdfUpload = new UploadDto(pdfBlobName, pdfFile, UseCaseUpload.ProposalPDF, user);
-          addUpload(proposal, pdfUpload);
 
-          await proposal.save();
+          // One atomic push, never a save of `proposal`: by now that document is stale. Saving it raised the
+          // version, so a vote or status change that had loaded the application in the meantime failed with a
+          // VersionError (TC-32). The push leaves the version alone and also serves two timers of one application.
+          // `updatedAt` moves as the save's hook moved it.
+          await this.proposalModel.updateOne(
+            { _id: proposal._id },
+            { $push: { uploads: pdfUpload }, $set: { updatedAt: new Date() } },
+          );
         };
 
         // We schedule the task to release the thread
         const milliseconds = 500;
         const name = `ContractTimeout-${proposal._id}_${dataSource}`;
-        const timeout = setTimeout(async () => await task(), milliseconds);
+        // A failure here (PDF service, storage, database) must not escape the timer: an unhandled rejection
+        // stops the API process. It is logged; the application keeps its status without the PDF upload.
+        const timeout = setTimeout(async () => {
+          try {
+            await task();
+          } catch (error) {
+            this.logger.error(
+              `Could not create the PDF of proposal ${proposal._id} for ${dataSource}`,
+              error?.stack ?? error,
+            );
+          }
+        }, milliseconds);
         this.schedulerRegistry.addTimeout(name, timeout);
       }),
     );
@@ -144,8 +176,44 @@ export class ProposalPdfService {
       selectedDataSources: [...(proposal.selectedDataSources ? proposal.selectedDataSources : [])],
     } as ClassTransformOptions);
 
+    // B4: the configured data source's own part goes into the PDF. The print page cannot call the API, so it gets
+    // the released form version and the data source's names with the data. MII and DIfE applications get none.
+    const printConfiguredParts = await this.printConfiguredParts(proposal.configuredDataSources);
+    if (printConfiguredParts.length) {
+      Object.assign(getDto, { printConfiguredParts });
+    }
     const pdfBuffer = await this.pdfEngineService.createProposalPdf(getDto, dataPrivacyTextForUsage, dataSources);
     return pdfBuffer;
+  }
+
+  /**
+   * What the print page needs to show each configured data source's part (review finding B4): its names and
+   * method, the released form version the application holds, and the name of a Method A marked file. The
+   * answers themselves are in the application's `configuredDataSources`. A form or record that cannot be read
+   * leaves its fields out, so the print page says the part could not be shown instead of failing the PDF.
+   */
+  async printConfiguredParts(parts: ConfiguredDataSourcePart[] | undefined): Promise<IConfiguredPrintPart[]> {
+    return Promise.all(
+      (parts ?? []).map(async (part) => {
+        const [form, config, offered] = await Promise.all([
+          this.formDefinitionService.getReleasedVersion(part.key, part.formVersion).catch(() => undefined),
+          this.dataSourceConfigService.findByKey(part.key).catch(() => null),
+          this.dataSourceConfigService.findForResearchers(part.key).catch(() => null),
+        ]);
+        return {
+          key: part.key,
+          formVersion: part.formVersion,
+          shortName: config?.shortName,
+          name: config?.name,
+          variableMethod: config?.variableMethod,
+          form: form
+            ? { basicFields: form.basicFields, elements: form.elements, variables: form.variables }
+            : undefined,
+          variableFileName: part.variableFile?.fileName,
+          dataHolderChoice: printDataHolderChoice(part.dataHolderIds, offered?.dataHolders ?? []),
+        };
+      }),
+    );
   }
 
   async createPrivacyTextForUsage(proposal: Proposal): Promise<any[]> {
@@ -155,8 +223,10 @@ export class ProposalPdfService {
 
       dataPrivacyTextForUsage = proposal.userProject.typeOfUse.usage.map((usage) => MiiDataPrivacyText.messages[usage]);
     }
-    if (proposal.userProject.typeOfUse.difeUsage.length !== 0) {
-      const DifeDataPrivacyText = await this.adminConfigService.getDataPrivacyConfig(PlatformIdentifier.DIFE);
+    // Legacy DIfE display (PHASE1-RULES decision 2): the DIfE privacy text belongs to old applications only; an
+    // application to a configured data source (the configured DIfE included) has its own texts in its form.
+    if (!isConfiguredApplication(proposal) && proposal.userProject.typeOfUse.difeUsage?.length) {
+      const DifeDataPrivacyText = await this.adminConfigService.getDataPrivacyConfig(PlatformIdentifier.LegacyDife);
       dataPrivacyTextForUsage.push(DifeDataPrivacyText.messages.all);
     }
     return dataPrivacyTextForUsage.filter(Boolean);

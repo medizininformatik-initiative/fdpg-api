@@ -55,14 +55,14 @@ describe('project-components.util', () => {
     });
 
     it.each(Object.entries(DIFE_NAMES))('maps the DIfE type of use %s', (difeUsage, name) => {
-      expect(buildInitialProjectComponentNames(withTypeOfUse([PlatformIdentifier.DIFE], [], [difeUsage]))).toEqual([
-        name,
-      ]);
+      expect(
+        buildInitialProjectComponentNames(withTypeOfUse([PlatformIdentifier.LegacyDife], [], [difeUsage])),
+      ).toEqual([name]);
     });
 
     it('lists all six types of use in map order, MII first', () => {
       const proposal = withTypeOfUse(
-        [PlatformIdentifier.DIFE, PlatformIdentifier.Mii],
+        [PlatformIdentifier.LegacyDife, PlatformIdentifier.Mii],
         [ProposalTypeOfUse.Biosample, ProposalTypeOfUse.Distributed, ProposalTypeOfUse.Centralized],
         [DIFEProposalTypeOfUse.INTERNAL_SR, DIFEProposalTypeOfUse.DATA_SHIELD, DIFEProposalTypeOfUse.EXTERNAL_SR],
       );
@@ -79,7 +79,7 @@ describe('project-components.util', () => {
 
     it('ignores usage when MII is not selected', () => {
       const proposal = withTypeOfUse(
-        [PlatformIdentifier.DIFE],
+        [PlatformIdentifier.LegacyDife],
         [ProposalTypeOfUse.Distributed],
         [DIFEProposalTypeOfUse.DATA_SHIELD],
       );
@@ -109,7 +109,7 @@ describe('project-components.util', () => {
 
     it('skips NONE and unknown values', () => {
       const proposal = withTypeOfUse(
-        [PlatformIdentifier.Mii, PlatformIdentifier.DIFE],
+        [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife],
         ['NONE', ProposalTypeOfUse.Biosample, 'SOMETHING'],
         ['NONE'],
       );

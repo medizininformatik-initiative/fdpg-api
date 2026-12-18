@@ -5,6 +5,8 @@ export enum SupportedMimetype {
   MsPowerpoint = 'application/mspowerpoint',
   MsWord = 'application/msword',
   MsPowerpointX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  /** Windows reports this for a .csv as well as for a .xls, so the content has to say which it is. */
+  MsExcelLegacy = 'application/vnd.ms-excel',
   MsExcelX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   MsWordX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   Pdf = 'application/pdf',
@@ -28,6 +30,7 @@ export enum SupportedMimetype {
   Tiff = 'image/tiff',
   Gif = 'image/gif',
   Text = 'text/plain',
+  Csv = 'text/csv',
   RichText = 'text/richtext',
   RtfText = 'text/rtf',
   XmlText = 'text/xml',

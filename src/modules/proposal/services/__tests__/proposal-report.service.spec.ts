@@ -17,6 +17,10 @@ import { Upload } from '../../schema/sub-schema/upload.schema';
 import { Report } from '../../schema/sub-schema/report.schema';
 import { getError } from 'test/get-error';
 import { NotFoundException } from '@nestjs/common';
+import { ValidationException } from 'src/exceptions/validation/validation.exception';
+import { ValidationErrorInfo } from 'src/shared/dto/validation/validation-error-info.dto';
+import { BadRequestError } from 'src/shared/enums/bad-request-error.enum';
+import { AntivirusService } from 'src/modules/antivirus/antivirus.service';
 
 jest.mock('../../utils/proposal.utils', () => ({
   addReport: jest.fn(),
@@ -115,6 +119,13 @@ describe('ProposalReportService', () => {
           },
         },
         {
+          provide: AntivirusService,
+          useValue: {
+            assertFileIsAcceptable: jest.fn().mockResolvedValue(undefined),
+            assertFilesAreAcceptable: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
           provide: RegistrationFormReportService,
           useValue: {
             handleReportCreate: jest.fn(),
@@ -135,6 +146,26 @@ describe('ProposalReportService', () => {
       RegistrationFormReportService,
     ) as jest.Mocked<RegistrationFormReportService>;
   });
+
+  const getRefusal = () =>
+    new ValidationException([
+      new ValidationErrorInfo({
+        constraint: 'matchingContentType',
+        message: 'The content of the file does not match its type',
+        property: 'file',
+        code: BadRequestError.UploadContentTypeMismatch,
+      }),
+    ]);
+
+  const getUploadFile = () =>
+    ({
+      fieldname: 'file',
+      originalname: 'file',
+      encoding: '7bit',
+      mimetype: 'application/pdf',
+      buffer: Buffer.from(''),
+      size: 0,
+    }) as any as Express.Multer.File;
 
   it('should be defined', () => {
     expect(proposalReportService).toBeDefined();
@@ -173,7 +204,12 @@ describe('ProposalReportService', () => {
       expect(result.title).toBe('title');
       expect(result.uploads[0].downloadUrl).toBe('downloadUrl');
       expect(getBlobName).toHaveBeenCalledWith(proposalId, UseCaseUpload.ReportUpload, result._id);
-      expect(storageService.uploadFile).toHaveBeenCalledWith('blobName', file, request.user);
+      expect(storageService.uploadFile).toHaveBeenCalledWith(
+        'blobName',
+        file,
+        request.user,
+        UseCaseUpload.ReportUpload,
+      );
       expect(addReportUpload).toHaveBeenCalledWith(
         expect.objectContaining({ title: 'title' }),
         expect.objectContaining({ blobName: 'blobName' }),
@@ -185,6 +221,63 @@ describe('ProposalReportService', () => {
         expect.objectContaining({ title: 'title' }),
       );
       expect(storageService.getSasUrl).toHaveBeenCalledWith('blobName', true);
+    });
+    it('reports a refused file instead of dropping it from the report', async () => {
+      const proposalDocument = getProposalDocument();
+      proposalDocument.reports = [];
+      proposalCrudService.findDocument.mockResolvedValue(proposalDocument);
+
+      const reportCreateDto = new ReportCreateDto();
+      reportCreateDto.title = 'title';
+      reportCreateDto.content = 'content';
+
+      const refusal = getRefusal();
+      storageService.uploadFile.mockRejectedValueOnce(refusal);
+
+      const call = proposalReportService.createReport(proposalId, reportCreateDto, [getUploadFile()], request.user);
+
+      await expect(call).rejects.toThrow(refusal);
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+    });
+
+    it('keeps a refused file out of the public bucket', async () => {
+      const proposalDocument = getProposalDocument();
+      proposalDocument.reports = [];
+      proposalCrudService.findDocument.mockResolvedValue(proposalDocument);
+
+      const reportCreateDto = new ReportCreateDto();
+      reportCreateDto.title = 'title';
+      reportCreateDto.content = 'content';
+
+      storageService.uploadFile.mockRejectedValueOnce(getRefusal());
+
+      await getError(async () =>
+        proposalReportService.createReport(proposalId, reportCreateDto, [getUploadFile()], request.user),
+      );
+
+      expect(registrationFormReportService.handleReportCreate).not.toHaveBeenCalled();
+    });
+
+    it('still skips a file the storage backend failed to write', async () => {
+      const proposalDocument = getProposalDocument();
+      proposalDocument.reports = [];
+      proposalCrudService.findDocument.mockResolvedValue(proposalDocument);
+
+      const reportCreateDto = new ReportCreateDto();
+      reportCreateDto.title = 'title';
+      reportCreateDto.content = 'content';
+
+      storageService.uploadFile.mockRejectedValueOnce(new Error());
+
+      const result = await proposalReportService.createReport(
+        proposalId,
+        reportCreateDto,
+        [getUploadFile()],
+        request.user,
+      );
+
+      expect(result.uploads).toHaveLength(0);
+      expect(proposalDocument.save).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -481,6 +574,43 @@ describe('ProposalReportService', () => {
         true,
         ModificationContext.Report,
       );
+    });
+    it('reports a refused file instead of dropping it from the report', async () => {
+      const proposalDocument = getProposalDocument();
+      const reportId = 'reportId';
+      const reportUpdateDto = new ReportUpdateDto();
+      reportUpdateDto.title = 'updatedTitle';
+      reportUpdateDto.content = 'content';
+      reportUpdateDto.keepUploads = [];
+
+      proposalDocument.reports = [
+        {
+          _id: { toString: () => reportId },
+          title: 'title',
+          content: 'content',
+          uploads: [],
+          toObject: function () {
+            return JSON.parse(JSON.stringify(this));
+          },
+        } as any as Report,
+      ];
+
+      proposalCrudService.findDocument.mockResolvedValue(proposalDocument);
+
+      const refusal = getRefusal();
+      storageService.uploadFile.mockRejectedValueOnce(refusal);
+
+      const call = proposalReportService.updateReport(
+        proposalId,
+        reportId,
+        reportUpdateDto,
+        [getUploadFile()],
+        request.user,
+      );
+
+      await expect(call).rejects.toThrow(refusal);
+      expect(proposalDocument.save).not.toHaveBeenCalled();
+      expect(registrationFormReportService.handleReportUpdate).not.toHaveBeenCalled();
     });
   });
 

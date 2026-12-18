@@ -320,6 +320,50 @@ describe('ProposalSyncService', () => {
       });
     });
 
+    describe('an old DIfE registration (Legacy DIfE display, PHASE1-RULES decision 2)', () => {
+      const syncOldDife = async () => {
+        const oldDife = {
+          ...mockProposal,
+          registerInfo: { ...mockProposal.registerInfo, locations: ['DIFE'], acptPluginId: undefined },
+          save: jest.fn().mockResolvedValue(mockProposal),
+        };
+        mockFindById.mockResolvedValue(oldDife);
+        mockFindResearcherByName.mockResolvedValue('researcher-wp-id');
+        mockCreateProject.mockResolvedValue({ id: 'project-wp-id' });
+        await service.syncProposal('proposal-123', mockFdpgUser);
+      };
+
+      it('keeps the DIFE location, used as-is, when it exists in WordPress', async () => {
+        mockFindLocationByName.mockResolvedValue('dife-wp-id');
+
+        await syncOldDife();
+
+        expect(mockFindLocationByName).toHaveBeenCalledWith('DIFE');
+        expect(mockCreateLocation).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'DIFE' }));
+        expect(mockCreateProject).toHaveBeenCalledWith(
+          expect.objectContaining({
+            acpt: expect.objectContaining({
+              meta: expect.arrayContaining([expect.objectContaining({ value: ['dife-wp-id'] })]),
+            }),
+          }),
+        );
+      });
+
+      it('creates the DIFE location when WordPress does not have it', async () => {
+        mockFindLocationByName.mockResolvedValue(null);
+        mockCreateLocation.mockResolvedValue({ id: 'new-dife-id' });
+
+        await syncOldDife();
+
+        expect(mockCreateLocation).toHaveBeenCalledWith({
+          title: 'DIFE',
+          status: 'publish',
+          content: '',
+          acpt: { meta: [{ box: 'location-fields', field: 'fdpgx-name', value: 'DIFE' }] },
+        });
+      });
+    });
+
     it('should throw ForbiddenException if user is not FDPG member', async () => {
       const researcherUser: IRequestUser = {
         ...mockFdpgUser,

@@ -28,6 +28,13 @@ export class Upload {
   @Prop({ type: OwnerSchema })
   owner: Owner;
 
+  /**
+   * Set only on a file kept without a completed malware scan, so a later scan can find it without
+   * reading every object. Absent on everything else, old uploads included: nothing is back-filled.
+   */
+  @Prop({ type: Boolean, required: false })
+  unscanned?: boolean;
+
   @Prop({
     type: Date,
     default: Date.now,

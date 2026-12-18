@@ -5,7 +5,7 @@ import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.
 import { DataPrivacyConfig } from 'src/modules/admin/schema/data-privacy/data-privacy-config.schema';
 
 export const DataPrivacySeedDife = {
-  platform: PlatformIdentifier.DIFE,
+  platform: PlatformIdentifier.LegacyDife,
   type: ConfigType.DataPrivacy,
   messages: {
     all: {

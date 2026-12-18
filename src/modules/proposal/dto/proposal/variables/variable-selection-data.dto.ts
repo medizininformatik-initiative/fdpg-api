@@ -25,7 +25,8 @@ export class DifeVariableSelectionDataDto {
 }
 
 export class VariableSelectionDataDto extends WithIdForObjectDto {
-  @ExposeForDataSources([PlatformIdentifier.DIFE])
+  // Legacy DIfE display (PHASE1-RULES decision 2)
+  @ExposeForDataSources([PlatformIdentifier.LegacyDife])
   @IsOptional({ groups: [ProposalValidation.IsDraft, ProposalValidation.IsMiiDataSource] })
   @UiNested(() => DifeVariableSelectionDataDto, { isArray: false })
   @IsObject()

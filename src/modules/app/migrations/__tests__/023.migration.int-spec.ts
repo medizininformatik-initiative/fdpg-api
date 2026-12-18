@@ -65,7 +65,7 @@ describeWithMongo(
       await proposalModel.collection.insertMany([
         proposal(ids.locationCheckMii, ProposalStatus.LocationCheck),
         proposal(ids.contractingMiiAndDife, ProposalStatus.Contracting, {
-          selectedDataSources: [PlatformIdentifier.DIFE, PlatformIdentifier.Mii],
+          selectedDataSources: [PlatformIdentifier.LegacyDife, PlatformIdentifier.Mii],
           userProject: {
             typeOfUse: {
               usage: [ProposalTypeOfUse.Centralized],

@@ -35,11 +35,31 @@ import { DataDelivery, DataDeliverySchema } from './sub-schema/data-delivery/dat
 import { SubDeliverySchema } from './sub-schema/data-delivery/sub-delivery.schema';
 import { ProjectAssignee, ProjectAssigneeSchema } from './sub-schema/project-assignee.schema';
 import { ProjectComponent, ProjectComponentSchema } from './sub-schema/project-component.schema';
+import { FinalCheckConfirmation, FinalCheckConfirmationSchema } from './sub-schema/final-check-confirmation.schema';
+import {
+  ConfiguredDataSourcePart,
+  ConfiguredDataSourcePartSchema,
+} from './sub-schema/configured-data-source-part.schema';
 
 export type ProposalDocument = Proposal & Document;
+
+/**
+ * The project abbreviation is unique among the applications that have one. An application to a configured data source
+ * may leave it empty (FDPG-7); the partial filter keeps those out of the index, so any number of them can exist.
+ * Replaces today's `projectAbbreviation_1`, which migration 024 drops.
+ */
+export const PROJECT_ABBREVIATION_INDEX = {
+  keys: { projectAbbreviation: 1 },
+  options: {
+    name: 'projectAbbreviation_unique_when_set',
+    unique: true,
+    partialFilterExpression: { projectAbbreviation: { $gt: '' } },
+  },
+} as const;
 @Schema()
 export class Proposal {
-  @Prop({ unique: true })
+  /** Unique where set (`PROJECT_ABBREVIATION_INDEX`). An application to a configured data source may have none (FDPG-7). */
+  @Prop()
   projectAbbreviation: string;
 
   @Prop({ type: String, enum: PlatformIdentifier, default: PlatformIdentifier.Mii })
@@ -147,6 +167,7 @@ export class Proposal {
   @Prop({ type: String, enum: ProposalStatus })
   statusBeforeFinish?: ProposalStatus;
 
+  // Legacy DIfE display (PHASE1-RULES decision 2)
   @Prop({ type: String, unique: true, sparse: true })
   dataSourceLocaleId: string;
 
@@ -210,6 +231,15 @@ export class Proposal {
   @Prop({ type: [ProjectComponentSchema], default: undefined })
   projectComponents?: ProjectComponent[];
 
+  // Parts of configured data sources (Phase 1, FDPG-7). Absent on MII and DIfE applications; no back-fill.
+  @Prop({ type: [ConfiguredDataSourcePartSchema], default: undefined })
+  configuredDataSources?: ConfiguredDataSourcePart[];
+
+  // Final-check statements confirmed at each hand-in of an application to a configured data source (FDPG-6).
+  // Absent on MII and DIfE applications; no back-fill.
+  @Prop({ type: [FinalCheckConfirmationSchema], default: undefined })
+  finalCheckConfirmations?: FinalCheckConfirmation[];
+
   // Reasons for Location to not participate
   @Prop({ type: [DeclineReasonSchema], default: [] })
   declineReasons: DeclineReason[];
@@ -272,6 +302,8 @@ const getProposalSchemaFactory = (LocationModel: Model<Location>) => {
     this.updatedAt = new Date();
     next();
   });
+
+  ProposalSchema.index(PROJECT_ABBREVIATION_INDEX.keys, PROJECT_ABBREVIATION_INDEX.options);
 
   // Indexes for get by user and sort by key. Will be used by Researcher
   ProposalSchema.index({ ownerId: 1, status: 1, _id: 1 });

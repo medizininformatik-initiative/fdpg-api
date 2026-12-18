@@ -9,6 +9,7 @@ import { ProposalCrudService } from './proposal-crud.service';
 import { StatusChangeService } from './status-change.service';
 import { ProposalFormService } from 'src/modules/proposal-form/proposal-form.service';
 import { addHistoryItemForCopyAsInternalRegistration } from '../utils/proposal-history.util';
+import { holdsLegacyDife, LEGACY_DIFE_NO_REGISTRATION_COPY_MESSAGE } from '../utils/legacy-dife.util';
 
 @Injectable()
 export class RegistrationFormCopyService {
@@ -22,6 +23,9 @@ export class RegistrationFormCopyService {
 
   async copyAsInternalRegistration(proposalId: string, user: IRequestUser): Promise<string> {
     const original = await this.proposalCrudService.findDocument(proposalId, user);
+    if (holdsLegacyDife(original)) {
+      throw new BadRequestException(LEGACY_DIFE_NO_REGISTRATION_COPY_MESSAGE);
+    }
 
     const validStatuses = [
       ProposalStatus.Contracting,
@@ -72,7 +76,14 @@ export class RegistrationFormCopyService {
       ...originalObj,
       _id: undefined,
       projectAbbreviation: newAbbreviation,
-      dataSourceLocaleId: undefined, // Clear DIFE ID - not needed for registration and must be unique
+      // Legacy DIfE display (PHASE1-RULES decision 2): the old DIfE serial has a unique index. Old DIfE applications
+      // cannot be copied, but clearing it keeps a stale serial on any other application from breaking the copy.
+      dataSourceLocaleId: undefined,
+      // The final-check statements belong to the hand-ins of the application, not to its registration (FDPG-6).
+      finalCheckConfirmations: undefined,
+      // A registering form takes no configured data source in delivery A (FDPG-26), so it is registered as today:
+      // the API would refuse every save of a copy that held one, and the copy needs no final check (FDPG-6).
+      configuredDataSources: undefined,
       type: ProposalType.RegisteringForm,
       registerInfo: {
         isInternalRegistration: true,

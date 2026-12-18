@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { Logger, NotFoundException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { plainToClass } from 'class-transformer';
@@ -14,6 +14,27 @@ import { TermsConfig, TermsConfigDocument } from '../schema/terms/terms-config.s
 import { AlertConfigDocument } from '../schema/alert/alert-config.schema';
 import { StorageService } from '../../storage/storage.service';
 import { Cache, CACHE_MANAGER } from '@nestjs/cache-manager';
+import { ValidationException } from 'src/exceptions/validation/validation.exception';
+
+// file-type is ESM only and is loaded through load-esm, which ts-jest cannot resolve. The stub
+// reads the signatures these tests rely on, so the upload check sees real verdicts.
+jest.mock('load-esm', () => ({
+  loadEsm: jest.fn().mockResolvedValue({
+    fileTypeFromBuffer: (bytes: Uint8Array) => {
+      const head = Buffer.from(bytes);
+      if (head.subarray(0, 4).toString('ascii') === '%PDF') {
+        return Promise.resolve({ mime: 'application/pdf', ext: 'pdf' });
+      }
+      if (head.subarray(1, 4).toString('ascii') === 'PNG') {
+        return Promise.resolve({ mime: 'image/png', ext: 'png' });
+      }
+      return Promise.resolve(undefined);
+    },
+  }),
+}));
+import { ConfigUpload } from 'src/shared/enums/upload-purpose.enum';
+import { AntivirusService } from '../../antivirus/antivirus.service';
+import { VirusDetectedException, VirusScannerUnavailableException } from 'src/exceptions/upload/upload.exception';
 
 jest.mock('class-transformer', () => {
   const original = jest.requireActual('class-transformer');
@@ -40,6 +61,7 @@ describe('AdminConfigService', () => {
   let dataPrivacyModel: Model<DataPrivacyConfigDocument>;
   let alertConfigModel: Model<AlertConfigDocument>;
   let cacheManager: Cache;
+  let antivirusService: jest.Mocked<AntivirusService>;
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -87,6 +109,13 @@ describe('AdminConfigService', () => {
             clear: jest.fn(),
           },
         },
+        {
+          provide: AntivirusService,
+          useValue: {
+            assertFileIsAcceptable: jest.fn().mockResolvedValue(undefined),
+            assertFilesAreAcceptable: jest.fn().mockResolvedValue(undefined),
+          },
+        },
       ],
       imports: [],
     }).compile();
@@ -95,6 +124,7 @@ describe('AdminConfigService', () => {
     termsConfigModel = module.get<Model<TermsConfigDocument>>(getModelToken('TermsConfig'));
     dataPrivacyModel = module.get<Model<DataPrivacyConfigDocument>>(getModelToken('DataPrivacyConfig'));
     alertConfigModel = module.get<Model<AlertConfigDocument>>(getModelToken('AlertConfig'));
+    antivirusService = module.get(AntivirusService);
   });
 
   it('should be defined', () => {
@@ -222,16 +252,23 @@ describe('AdminConfigService', () => {
     it('should return available data sources', async () => {
       const result = await service.getDataSources();
 
-      expect(result).toHaveProperty(PlatformIdentifier.DIFE);
+      expect(result).toHaveProperty(PlatformIdentifier.LegacyDife);
       expect(result).toHaveProperty(PlatformIdentifier.Mii);
 
-      expect(result[PlatformIdentifier.DIFE]).toHaveProperty('title', 'proposal.dife_title');
-      expect(result[PlatformIdentifier.DIFE]).toHaveProperty('description', 'proposal.dife_description');
-      expect(result[PlatformIdentifier.DIFE]).toHaveProperty('externalLink', 'proposal.dife_link');
+      expect(result[PlatformIdentifier.LegacyDife]).toHaveProperty('title', 'proposal.dife_title');
+      expect(result[PlatformIdentifier.LegacyDife]).toHaveProperty('description', 'proposal.dife_description');
+      expect(result[PlatformIdentifier.LegacyDife]).toHaveProperty('externalLink', 'proposal.dife_link');
 
       expect(result[PlatformIdentifier.Mii]).toHaveProperty('title', 'proposal.mii_title');
       expect(result[PlatformIdentifier.Mii]).toHaveProperty('description', 'proposal.mii_description');
       expect(result[PlatformIdentifier.Mii]).toHaveProperty('externalLink', 'proposal.mii_link');
+    });
+
+    it('offers MII to new applications and lists the built-in DIfE only for old ones', async () => {
+      const result = await service.getDataSources();
+
+      expect(result[PlatformIdentifier.Mii].offered).toBe(true);
+      expect(result[PlatformIdentifier.LegacyDife].offered).toBe(false);
     });
   });
 
@@ -296,6 +333,71 @@ describe('AdminConfigService', () => {
       );
     });
 
+    describe('a logo whose content does not match its declared type', () => {
+      const pdfBytesCalledPng = {
+        originalname: 'logo.png',
+        buffer: Buffer.from('%PDF-1.4 1 0 obj<</Type/Catalog>>endobj', 'ascii'),
+        mimetype: 'image/png',
+        size: 38,
+      } as Express.Multer.File;
+
+      const originalMode = process.env.UPLOAD_TYPE_CHECK_MODE;
+      let warn: jest.SpyInstance;
+
+      beforeEach(() => {
+        jest.spyOn(alertConfigModel, 'updateOne').mockResolvedValue(undefined);
+        warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        warn.mockRestore();
+        if (originalMode === undefined) {
+          delete process.env.UPLOAD_TYPE_CHECK_MODE;
+        } else {
+          process.env.UPLOAD_TYPE_CHECK_MODE = originalMode;
+        }
+      });
+
+      it('is stored and logged in the default mode', async () => {
+        delete process.env.UPLOAD_TYPE_CHECK_MODE;
+
+        await service.updateAlertConfig({ message: 'Test', isVisible: true }, pdfBytesCalledPng);
+
+        expect(alertConfigModel.updateOne).toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(
+          expect.objectContaining({ event: 'file-content-type-detection', verdict: 'mismatch' }),
+        );
+      });
+
+      it('is refused in enforce mode', async () => {
+        process.env.UPLOAD_TYPE_CHECK_MODE = 'enforce';
+
+        await expect(
+          service.updateAlertConfig({ message: 'Test', isVisible: true }, pdfBytesCalledPng),
+        ).rejects.toThrow(ValidationException);
+
+        expect(alertConfigModel.updateOne).not.toHaveBeenCalled();
+      });
+    });
+
+    it('stores a logo whose content matches its declared type', async () => {
+      jest.spyOn(alertConfigModel, 'updateOne').mockResolvedValue(undefined);
+
+      const png = {
+        originalname: 'logo.png',
+        buffer: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+          'base64',
+        ),
+        mimetype: 'image/png',
+        size: 70,
+      } as Express.Multer.File;
+
+      await service.updateAlertConfig({ message: 'Test', isVisible: true }, png);
+
+      expect(alertConfigModel.updateOne).toHaveBeenCalled();
+    });
+
     it('should update alert config without logo when no file provided', async () => {
       jest.spyOn(alertConfigModel, 'updateOne').mockResolvedValue(undefined);
 
@@ -342,6 +444,146 @@ describe('AdminConfigService', () => {
         },
         { upsert: true },
       );
+    });
+
+    describe('antivirus gate on the banner logo', () => {
+      const alertConfig = { message: 'Test alert message', isVisible: true };
+
+      const logoFile = (name = 'logo.png') =>
+        ({
+          originalname: name,
+          buffer: Buffer.from('image-bytes'),
+          mimetype: 'image/png',
+          size: 11,
+        }) as Express.Multer.File;
+
+      const persistedLogo = 'data:image/png;base64,existing';
+
+      beforeEach(() => {
+        jest.spyOn(alertConfigModel, 'updateOne').mockResolvedValue(undefined);
+        jest.spyOn(alertConfigModel, 'findOne').mockResolvedValue({
+          toObject: () => ({ logoBase64: persistedLogo, isVisible: true, message: 'Old message' }),
+        });
+      });
+
+      it('scans a clean logo before it is encoded or persisted', async () => {
+        const order: string[] = [];
+        antivirusService.assertFileIsAcceptable.mockImplementationOnce(async () => {
+          order.push('scan');
+          return { scanned: true };
+        });
+        jest.spyOn(alertConfigModel, 'updateOne').mockImplementationOnce((() => {
+          order.push('persist');
+          return Promise.resolve(undefined);
+        }) as never);
+
+        await service.updateAlertConfig(alertConfig, logoFile());
+
+        expect(order).toEqual(['scan', 'persist']);
+        expect(antivirusService.assertFileIsAcceptable).toHaveBeenCalledWith(
+          expect.objectContaining({ originalname: 'logo.png' }),
+          expect.objectContaining({ purpose: ConfigUpload.AlertBannerLogo }),
+        );
+      });
+
+      it('rejects an infected logo with 422 and leaves the persisted logo unchanged', async () => {
+        antivirusService.assertFileIsAcceptable.mockRejectedValueOnce(new VirusDetectedException());
+
+        const error = (await getError(
+          async () => await service.updateAlertConfig(alertConfig, logoFile('eicar.png')),
+        )) as VirusDetectedException;
+
+        expect(error).toBeInstanceOf(VirusDetectedException);
+        expect(error.getStatus()).toBe(422);
+        expect(alertConfigModel.updateOne).not.toHaveBeenCalled();
+
+        const stored = await alertConfigModel.findOne({ type: ConfigType.Alert });
+        expect(stored.toObject().logoBase64).toBe(persistedLogo);
+      });
+
+      it('rejects with 503 and persists nothing when the scanner cannot be reached', async () => {
+        antivirusService.assertFileIsAcceptable.mockRejectedValueOnce(new VirusScannerUnavailableException());
+
+        const error = (await getError(
+          async () => await service.updateAlertConfig(alertConfig, logoFile()),
+        )) as VirusScannerUnavailableException;
+
+        expect(error).toBeInstanceOf(VirusScannerUnavailableException);
+        expect(error.getStatus()).toBe(503);
+        expect(alertConfigModel.updateOne).not.toHaveBeenCalled();
+      });
+
+      it('does not contact the scanner when no logo is uploaded', async () => {
+        await service.updateAlertConfig(alertConfig, undefined);
+
+        expect(antivirusService.assertFileIsAcceptable).not.toHaveBeenCalled();
+        expect(alertConfigModel.updateOne).toHaveBeenCalled();
+      });
+
+      describe('with logoBase64 in the request body', () => {
+        const bodyLogo = 'data:image/svg+xml;base64,PHN2Zz48c2NyaXB0Lz48L3N2Zz4=';
+
+        const persistedUpdate = () => {
+          const [, update] = (alertConfigModel.updateOne as jest.Mock).mock.calls[0];
+          return update.$set;
+        };
+
+        it('keeps the stored logo and persists nothing from the body', async () => {
+          await service.updateAlertConfig({ ...alertConfig, logoBase64: bodyLogo }, undefined);
+
+          expect(persistedUpdate()).not.toHaveProperty('logoBase64');
+          expect(antivirusService.assertFileIsAcceptable).not.toHaveBeenCalled();
+        });
+
+        /**
+         * Mongoose strips an undefined value out of a $set, so an omitted field cannot clear
+         * anything. Removal is an explicit empty value and reaches the database as an $unset.
+         */
+        it('removes the stored logo on an empty value, through $unset', async () => {
+          await service.updateAlertConfig({ ...alertConfig, logoBase64: '' }, undefined);
+
+          const [, update] = (alertConfigModel.updateOne as jest.Mock).mock.calls[0];
+          expect(update.$unset).toEqual({ logoBase64: 1 });
+          expect(update.$set).not.toHaveProperty('logoBase64');
+          expect(antivirusService.assertFileIsAcceptable).not.toHaveBeenCalled();
+        });
+
+        it('leaves the stored logo alone when the field is omitted', async () => {
+          await service.updateAlertConfig(alertConfig, undefined);
+
+          const [, update] = (alertConfigModel.updateOne as jest.Mock).mock.calls[0];
+          expect(update).not.toHaveProperty('$unset');
+          expect(update.$set).not.toHaveProperty('logoBase64');
+        });
+
+        it('keeps the uploaded logo when the body also asks for removal', async () => {
+          await service.updateAlertConfig({ ...alertConfig, logoBase64: '' }, logoFile());
+
+          const [, update] = (alertConfigModel.updateOne as jest.Mock).mock.calls[0];
+          expect(update).not.toHaveProperty('$unset');
+          expect(update.$set.logoBase64).toBe(`data:image/png;base64,${Buffer.from('image-bytes').toString('base64')}`);
+        });
+
+        it('persists the scanned upload rather than the body value when both are sent', async () => {
+          await service.updateAlertConfig({ ...alertConfig, logoBase64: bodyLogo }, logoFile());
+
+          expect(antivirusService.assertFileIsAcceptable).toHaveBeenCalledTimes(1);
+          expect(persistedUpdate().logoBase64).toBe(
+            `data:image/png;base64,${Buffer.from('image-bytes').toString('base64')}`,
+          );
+        });
+
+        it('still rejects an infected upload without falling back to the body value', async () => {
+          antivirusService.assertFileIsAcceptable.mockRejectedValueOnce(new VirusDetectedException());
+
+          const error = await getError(
+            async () => await service.updateAlertConfig({ ...alertConfig, logoBase64: bodyLogo }, logoFile()),
+          );
+
+          expect(error).toBeInstanceOf(VirusDetectedException);
+          expect(alertConfigModel.updateOne).not.toHaveBeenCalled();
+        });
+      });
     });
   });
 });

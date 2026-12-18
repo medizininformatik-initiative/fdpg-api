@@ -226,7 +226,7 @@ describe('StatusChangeService', () => {
         const proposalDocument = {
           ...getProposalDocument(),
           status: ProposalStatus.LocationCheck,
-          selectedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.DIFE],
+          selectedDataSources: [PlatformIdentifier.Mii, PlatformIdentifier.LegacyDife],
           userProject: {
             addressees: { desiredLocations: ['UKL'] },
             typeOfUse: {

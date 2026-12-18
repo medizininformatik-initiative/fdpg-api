@@ -179,6 +179,7 @@ describe('DataSourceSyncCoordinatorService', () => {
         updated: 8,
         skipped: 5,
         errors: 2,
+        withdrawn: 0,
       });
       expect(result.byOrigin[DataSourceOrigin.NFDI4HEALTH]).toEqual(nfdiStats);
       expect(result.byOrigin['OTHER_SOURCE']).toEqual(otherStats);
@@ -208,6 +209,7 @@ describe('DataSourceSyncCoordinatorService', () => {
         updated: 0,
         skipped: 0,
         errors: 1,
+        withdrawn: 0,
       });
       expect(result.byOrigin['OTHER_SOURCE']).toEqual(successStats);
 
@@ -230,6 +232,7 @@ describe('DataSourceSyncCoordinatorService', () => {
         updated: 0,
         skipped: 0,
         errors: 0,
+        withdrawn: 0,
       });
       expect(result.byOrigin).toEqual({});
     });

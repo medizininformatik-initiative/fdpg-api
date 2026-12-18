@@ -4,6 +4,7 @@ import { Document } from 'mongoose';
 
 export type SelectionOfCasesDocument = SelectionOfCases & Document;
 
+// Legacy DIfE display (PHASE1-RULES decision 2)
 @Schema({ _id: false })
 export class DifeSelectionOfCases {
   @Prop()
@@ -17,6 +18,7 @@ export const DifeSelectionOfCasesSchema = SchemaFactory.createForClass(DifeSelec
 
 @Schema()
 export class SelectionOfCases {
+  // Legacy DIfE display (PHASE1-RULES decision 2)
   @Prop({ type: DifeSelectionOfCasesSchema })
   difeSelectionOfCases?: DifeSelectionOfCases;
 

@@ -32,6 +32,7 @@ import { getIsDoneOverview } from '../../utils/is-done-overview.util';
 import { getProjectComponentsForOutput } from '../../utils/project-components.util';
 import { getMostAdvancedState } from '../../utils/validate-access.util';
 import { IsUniqueAbbreviation } from '../../validators/is-unique-abbreviation.validator';
+import { isAbbreviationLeftEmpty, mustValidateResponsible } from '../../utils/optional-basic-fields.util';
 import { IsDoneOverviewGetDto } from '../is-done-overview';
 import { UploadGetDto } from '../upload.dto';
 import { ApplicantDto } from './applicant.dto';
@@ -58,6 +59,9 @@ import { ExposeForDataSources } from 'src/shared/decorators/data-source.decorato
 import { DataDeliveryGetDto } from './data-delivery/data-delivery.dto';
 import { ProjectAssigneeDto } from './project-assignee.dto';
 import { ProjectComponentGetDto } from './project-component.dto';
+import { ConfiguredDataSourcePartDto } from './configured-data-source-part.dto';
+import { FinalCheckConfirmationGetDto } from './final-check-confirmation.dto';
+import { FinalCheckHandInDto } from 'src/modules/guide/dto/guide.dto';
 import { UiNested, UiWidget } from 'src/shared/decorators/ui-widget.decorator';
 import { getSubstatus } from '../../utils/map-sub-status.util';
 import { ProjectAssignee } from '../../schema/sub-schema/project-assignee.schema';
@@ -89,7 +93,13 @@ const getSignedTransform = (proposal: ProposalGetDto) => {
 
 @Exclude()
 export class ProposalBaseDto {
+  /**
+   * Required for MII and DIfE as today. An application to a configured data source may leave it empty (FDPG-7); an
+   * empty one is not stored, so the unique index, which covers only stored abbreviations, never refuses it.
+   */
   @Expose()
+  @Transform(({ value, obj }) => (isAbbreviationLeftEmpty({ ...obj, projectAbbreviation: value }) ? undefined : value))
+  @ValidateIf((o: ProposalBaseDto) => !isAbbreviationLeftEmpty(o))
   @IsNotEmptyString()
   @MaxLength(25)
   @Matches(PROPOSAL_SHORTCUT_REGEX)
@@ -109,7 +119,9 @@ export class ProposalBaseDto {
   @UiNested(() => ApplicantDto)
   applicant: ApplicantDto;
 
+  /** Required for MII and DIfE as today; checked for a configured data source only once answered (FDPG-7). */
   @Expose()
+  @ValidateIf((o: ProposalBaseDto) => mustValidateResponsible(o))
   @ValidateNested()
   @IsObject()
   @UiNested(() => ProjectResponsibleDto)
@@ -154,6 +166,7 @@ export class ProposalBaseDto {
   @UiWidget({ type: 'select', format: 'multiple' })
   selectedDataSources: PlatformIdentifier[];
 
+  // Legacy DIfE display (PHASE1-RULES decision 2)
   @Expose()
   @IsString()
   @IsOptional()
@@ -177,6 +190,26 @@ export class ProposalBaseDto {
   @IsString()
   @IsOptional()
   registerFormId?: string;
+
+  /**
+   * Parts of configured data sources (Phase 1, FDPG-7). Absent on MII and DIfE applications. Kept out of
+   * MII's form-schema snapshot (`proposal-form` module), so that snapshot stays as it is.
+   */
+  @Expose()
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ConfiguredDataSourcePartDto)
+  @Transform(({ value, options }) => {
+    if (
+      options?.groups?.includes(OutputGroup.FormSchemaOnly) ||
+      options?.groups?.includes(OutputGroup.WithFormSchema)
+    ) {
+      return undefined;
+    }
+    return value;
+  })
+  configuredDataSources?: ConfiguredDataSourcePartDto[];
 }
 
 export class ProposalCreateDto extends ProposalBaseDto {}
@@ -185,6 +218,16 @@ export class ProposalUpdateDto extends ProposalBaseDto {
   @ExposeId()
   @IsValidId()
   _id: string;
+
+  /**
+   * The hand-in of an application to a configured data source (status `FDPG_CHECK`): the final-check statements the
+   * researcher ticked on page 9 (FDPG-6). Not stored as sent; ignored for MII and old DIfE applications.
+   */
+  @Expose()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => FinalCheckHandInDto)
+  finalCheck?: FinalCheckHandInDto;
 }
 
 export class ProposalGetDto extends ProposalBaseDto {
@@ -207,6 +250,23 @@ export class ProposalGetDto extends ProposalBaseDto {
   @Expose()
   @Transform(({ obj }) => getProjectComponentsForOutput(obj))
   projectComponents: ProjectComponentGetDto[];
+
+  /**
+   * The final-check statements confirmed at each hand-in (FDPG-6), written by the API. Absent on MII and DIfE
+   * applications. Printed in the PDF; kept out of MII's form-schema snapshot like `configuredDataSources`.
+   */
+  @Expose()
+  @Type(() => FinalCheckConfirmationGetDto)
+  @Transform(({ value, options }) => {
+    if (
+      options?.groups?.includes(OutputGroup.FormSchemaOnly) ||
+      options?.groups?.includes(OutputGroup.WithFormSchema)
+    ) {
+      return undefined;
+    }
+    return value;
+  })
+  finalCheckConfirmations?: FinalCheckConfirmationGetDto[];
 
   @Expose({ groups: [Role.FdpgMember, Role.DataSourceMember] })
   @Transform((params) => initChecklist(params.obj[params.key]))

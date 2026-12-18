@@ -28,6 +28,7 @@ const MII_TYPE_OF_USE_NAMES: ReadonlyArray<[ProposalTypeOfUse, string]> = [
   [ProposalTypeOfUse.Centralized, 'Data is brought together and analyzed centrally'],
   [ProposalTypeOfUse.Biosample, 'Biological samples are analysed'],
 ];
+// Legacy DIfE display (PHASE1-RULES decision 2)
 const DIFE_TYPE_OF_USE_NAMES: ReadonlyArray<[DIFEProposalTypeOfUse, string]> = [
   [DIFEProposalTypeOfUse.DATA_SHIELD, 'DataSHIELD'],
   [DIFEProposalTypeOfUse.EXTERNAL_SR, 'External Server'],
@@ -106,7 +107,8 @@ export const buildInitialProjectComponentNames = (proposal: ProposalTypeOfUseSou
   const typeOfUse = proposal?.userProject?.typeOfUse;
   // Older proposals have no data source and are MII proposals.
   const isMii = selectedDataSources.length === 0 || selectedDataSources.includes(PlatformIdentifier.Mii);
-  const isDife = selectedDataSources.includes(PlatformIdentifier.DIFE);
+  // Legacy DIfE display (PHASE1-RULES decision 2)
+  const isDife = selectedDataSources.includes(PlatformIdentifier.LegacyDife);
 
   return [
     ...(isMii ? pickNames(MII_TYPE_OF_USE_NAMES, typeOfUse?.usage) : []),

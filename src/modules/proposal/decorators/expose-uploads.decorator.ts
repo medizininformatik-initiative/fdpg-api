@@ -4,7 +4,6 @@ import { parseGroupToUser, PartialUser } from 'src/shared/utils/user-group.utils
 
 import { UploadDto, UploadGetDto } from '../dto/upload.dto';
 import { DirectUpload, UploadType, UseCaseUpload } from '../enums/upload-type.enum';
-import { PlatformIdentifier } from 'src/modules/admin/enums/platform-identifier.enum';
 
 const generalAccessTypes = [
   DirectUpload.EthicVote,
@@ -18,6 +17,10 @@ const generalAccessTypes = [
   UseCaseUpload.ProposalPDF,
   UseCaseUpload.ReportUpload,
 ] as UploadType[];
+
+/** The keys `PlatformIdentifier` had before FDPG-26 (`Object.keys` of `{ Mii: 'MII', DIFE: 'DIFE' }`). */
+const LEGACY_PLATFORM_KEYS = ['Mii', 'DIFE'] as const;
+
 export const ExposeUpload = () => (target: object, propertyKey: string) => {
   Expose()(target, propertyKey);
   Transform((params) => {
@@ -41,11 +44,9 @@ const checkAccessForUser = (user: PartialUser, upload: UploadDto): boolean => {
     (user.singleKnownRole === Role.FdpgMember || user.singleKnownRole === Role.DataSourceMember) &&
     upload.type === UseCaseUpload.ProposalPDF
   ) {
-    if (
-      !Object.keys(PlatformIdentifier).some(
-        (source) => upload.blobName.endsWith(source) || upload.fileName.endsWith(source),
-      )
-    ) {
+    // MII exactly as today: this compares with the enum's former keys, `Mii` and `DIFE`. FDPG-26 renamed the key
+    // `DIFE` to `LegacyDife`, so the old names are written out to keep who sees which proposal PDF unchanged.
+    if (!LEGACY_PLATFORM_KEYS.some((source) => upload.blobName.endsWith(source) || upload.fileName.endsWith(source))) {
       // legacy compatibility
       return true;
     } else {

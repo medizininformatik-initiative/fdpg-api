@@ -47,6 +47,7 @@ import {
 } from '../utils/project-components.util';
 import { validateContractSign, validateContractSkip } from '../utils/validate-contract-sign.util';
 import { validateStatusChange } from '../utils/validate-status-change.util';
+import { validateUploadDeletion } from '../utils/validate-upload-deletion.util';
 import {
   validateDizApproval,
   validateDizConditionApproval,
@@ -99,8 +100,8 @@ export class ProposalContractingService {
     const upload: UploadDto | undefined = await (async () => {
       if (!!file?.buffer) {
         const blobName = getBlobName(toBeUpdated.id, UseCaseUpload.ContractCondition);
-        await this.storageService.uploadFile(blobName, file, user);
-        const upload = new UploadDto(blobName, file, UseCaseUpload.ContractCondition, user);
+        const scan = await this.storageService.uploadFile(blobName, file, user, UseCaseUpload.ContractCondition);
+        const upload = new UploadDto(blobName, file, UseCaseUpload.ContractCondition, user, scan);
         addUpload(toBeUpdated, upload);
         return upload;
       } else {
@@ -233,8 +234,8 @@ export class ProposalContractingService {
       validateStatusChange(toBeUpdated, ProposalStatus.Contracting, user, throwValidation);
 
       const blobName = getBlobName(toBeUpdated.id, fileType);
-      await this.storageService.uploadFile(blobName, file, user);
-      const upload = new UploadDto(blobName, file, fileType, user);
+      const scan = await this.storageService.uploadFile(blobName, file, user, fileType);
+      const upload = new UploadDto(blobName, file, fileType, user, scan);
 
       addUpload(toBeUpdated, upload);
 
@@ -272,11 +273,22 @@ export class ProposalContractingService {
       throw new ValidationException([errorInfo]);
     }
 
-    await this.proposalUploadService.deleteUpload(toBeUpdated, uploadIdToBeReplaced, user);
+    // Whether the caller may remove the old draft is checked before anything is stored, so a refusal leaves no new
+    // file behind (S11).
+    const replaced = (toBeUpdated.uploads ?? []).find((stored) => stored._id.toString() === uploadIdToBeReplaced);
+    if (replaced) {
+      validateUploadDeletion(toBeUpdated, replaced, user);
+    }
 
+    // The replacement is stored before the old draft is removed: uploadFile rejects infected or
+    // oversized files, and a refused replacement must leave the existing draft in place. Blob names
+    // end in a uuid, so the new object never overwrites the one being replaced, and deleteUpload
+    // resolves the old object by upload id.
     const blobName = getBlobName(toBeUpdated.id, UseCaseUpload.ContractDraft);
-    await this.storageService.uploadFile(blobName, file, user);
-    const upload = new UploadDto(blobName, file, UseCaseUpload.ContractDraft, user);
+    const scan = await this.storageService.uploadFile(blobName, file, user, UseCaseUpload.ContractDraft);
+    const upload = new UploadDto(blobName, file, UseCaseUpload.ContractDraft, user, scan);
+
+    await this.proposalUploadService.deleteUpload(toBeUpdated, uploadIdToBeReplaced, user);
 
     addUpload(toBeUpdated, upload);
     addHistoryItemForContractUpdate(toBeUpdated, user);
@@ -298,8 +310,8 @@ export class ProposalContractingService {
       const uploadType =
         user.singleKnownRole === Role.Researcher ? UseCaseUpload.ResearcherContract : UseCaseUpload.LocationContract;
       const blobName = getBlobName(toBeUpdated.id, uploadType);
-      await this.storageService.uploadFile(blobName, file, user);
-      const upload = new UploadDto(blobName, file, uploadType, user);
+      const scan = await this.storageService.uploadFile(blobName, file, user, uploadType);
+      const upload = new UploadDto(blobName, file, uploadType, user, scan);
       addUpload(toBeUpdated, upload);
     }
 
