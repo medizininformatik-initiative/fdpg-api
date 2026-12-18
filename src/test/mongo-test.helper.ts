@@ -92,7 +92,20 @@ export function describeWithMongo(
 
         Object.assign(context, { container });
 
-        await container.exec(['mongosh', '--eval', 'rs.initiate()']);
+        // rs.initiate() returns before the node is elected primary, and writes made before that fail with
+        // "not primary". The container's own health check may initiate the set first, which is not an error here.
+        // The wait is bounded so a container that never becomes primary fails the suite instead of hanging it.
+        const initiated = await container.exec([
+          'mongosh',
+          '--quiet',
+          '--eval',
+          'try { rs.initiate(); } catch (e) {} ' +
+            'for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) { sleep(100); } ' +
+            'if (!db.hello().isWritablePrimary) { quit(1); }',
+        ]);
+        if (initiated.exitCode !== 0) {
+          throw new Error(`MongoDB did not become primary within 30 s: ${initiated.output}`);
+        }
 
         const host = 'localhost';
         const port = container.getMappedPort(27017);
